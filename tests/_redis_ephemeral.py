@@ -18,7 +18,7 @@ import subprocess
 import time
 from collections.abc import Iterator
 
-from tests._pg_ephemeral import free_port, run_label_args
+from tests._pg_ephemeral import free_port, owner_label_args, run_label_args
 
 #: The chart's rendered Redis image (one constant; same on every chart cell).
 REDIS_TEST_IMAGE = "docker.io/bitnamilegacy/redis:7.2.5-debian-12-r4"
@@ -47,6 +47,7 @@ def ephemeral_redis(name_prefix: str) -> Iterator[str]:
                 "--name",
                 name,
                 *run_label_args(),
+                *owner_label_args(),
                 "-e",
                 "ALLOW_EMPTY_PASSWORD=yes",
                 "-p",

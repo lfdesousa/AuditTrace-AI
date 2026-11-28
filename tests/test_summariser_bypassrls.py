@@ -48,11 +48,8 @@ than asserted to one specific shape.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
-import sys
 import time
-import warnings
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -70,45 +67,13 @@ from scripts.ci.pg_image import PG_TEST_IMAGE
 
 # ───────────────────── ephemeral postgres scaffolding ────────────────────
 # Same convention as test_acl_ownership_rls.py / test_rls_isolation.py /
-# test_console_store_rls_postgres.py: a throwaway Postgres (PG_TEST_IMAGE) brought up at
-# collection, torn down at exit, or AUDITTRACE_TEST_POSTGRES_URL used when
-# set (the target is a parameter, never a hardcoded host).
+# test_console_store_rls_postgres.py: the session fixture ``shared_postgres_url``
+# (tests/conftest.py) -- a throwaway Postgres (PG_TEST_IMAGE) started on first use,
+# or AUDITTRACE_TEST_POSTGRES_URL when set (the target is a parameter, never a
+# hardcoded host).
 
 _BYPASS_ROLE = "summariser_wu_bypass"
 _NOBYPASS_ROLE = "summariser_wu_nobypass"
-
-
-def _resolve_admin_url() -> str | None:
-    env_url = os.environ.get("AUDITTRACE_TEST_POSTGRES_URL")
-    if env_url:
-        return env_url
-    from tests._pg_ephemeral import start_ephemeral_postgres
-
-    return start_ephemeral_postgres(
-        "audittrace-summariser-wu-pg-",
-        "summariser_wu_ephemeral_pw",  # noqa: S106 - throwaway container credential
-        "audittrace_summariser_wu",
-    )
-
-
-_ADMIN_URL = _resolve_admin_url()
-
-_SKIP_REASON = (
-    "REAL-Postgres BYPASSRLS proof SKIPPED (v1.29.5 summariser ownership-"
-    "scoping fix, AC4) — Docker and AUDITTRACE_TEST_POSTGRES_URL are both "
-    "unavailable. SQLite does not enforce RLS or BYPASSRLS: this proof is "
-    "REQUIRED, not optional, before the fix's Postgres-level claim can be "
-    "trusted. Set AUDITTRACE_TEST_POSTGRES_URL or make Docker available so "
-    "a throwaway postgres:18.3 can be started."
-)
-if _ADMIN_URL is None:
-    warnings.warn(_SKIP_REASON, UserWarning, stacklevel=1)
-    print(
-        f"\n{'=' * 78}\n[AC4-SKIPPED] {_SKIP_REASON}\n{'=' * 78}\n",
-        file=sys.stderr,
-    )
-
-pytestmark = pytest.mark.skipif(_ADMIN_URL is None, reason=_SKIP_REASON)
 
 
 def _resolved_postgres_image_digest() -> str:
@@ -137,7 +102,7 @@ def _resolved_postgres_image_digest() -> str:
         return f"unresolved ({exc})"
 
 
-def _build_schema() -> str:
+def _build_schema(admin_url: str) -> str:
     """Create the throwaway roles (if absent) + a fresh schema with the
     REAL ``sessions``/``interactions`` ORM DDL (from ``Base.metadata`` —
     not a hand-retyped copy, so this harness cannot silently drift from
@@ -150,8 +115,7 @@ def _build_schema() -> str:
     ``configmap-summariser-sql.yaml:47``/``:48`` grants mirrored onto
     BOTH the BYPASS and NOBYPASS roles (the NOBYPASS control needs the
     SAME grants so what blocks it is RLS, not absent privilege)."""
-    assert _ADMIN_URL is not None
-    admin = create_engine(_ADMIN_URL, pool_pre_ping=True)
+    admin = create_engine(admin_url, pool_pre_ping=True)
     schema = f"summariser_wu_{datetime.now().strftime('%H%M%S_%f')}"
     tables = [Base.metadata.tables["interactions"], Base.metadata.tables["sessions"]]
     with admin.begin() as conn:
@@ -216,15 +180,14 @@ def _build_schema() -> str:
     return schema
 
 
-def _drop_schema(schema: str) -> None:
-    assert _ADMIN_URL is not None
-    admin = create_engine(_ADMIN_URL, pool_pre_ping=True)
+def _drop_schema(admin_url: str, schema: str) -> None:
+    admin = create_engine(admin_url, pool_pre_ping=True)
     with admin.begin() as conn:
         conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
     admin.dispose()
 
 
-def _drop_roles() -> None:
+def _drop_roles(admin_url: str) -> None:
     """F8 / A1 §2 — the throwaway role is "dropped at teardown". The
     schema itself was already dropped (``_drop_schema``, above); this
     drops the two roles themselves so neither ``summariser_wu_bypass``
@@ -237,8 +200,7 @@ def _drop_roles() -> None:
     ``SET ROLE`` to either name when this runs. ``DROP ROLE IF EXISTS``
     is idempotent — safe even if a concurrent test run already dropped
     it, and safe to re-create on the next test's ``_build_schema()``."""
-    assert _ADMIN_URL is not None
-    admin = create_engine(_ADMIN_URL, pool_pre_ping=True)
+    admin = create_engine(admin_url, pool_pre_ping=True)
     with admin.begin() as conn:
         for role in (_BYPASS_ROLE, _NOBYPASS_ROLE):
             conn.execute(text(f"DROP ROLE IF EXISTS {role}"))
@@ -246,15 +208,14 @@ def _drop_roles() -> None:
 
 
 def _role_session_factory(
-    schema: str, role: str
+    admin_url: str, schema: str, role: str
 ) -> tuple[async_sessionmaker[Any], Any]:
     """Async session factory connected as the ephemeral container's admin
     (a superuser), with a ``connect`` pool-event listener that issues
     ``SET ROLE <role>`` on every new DBAPI connection — K1's restated
     mechanism. Returns ``(factory, engine)``; the caller disposes the
     engine."""
-    assert _ADMIN_URL is not None
-    async_url = _ADMIN_URL.replace("postgresql+psycopg2://", "postgresql+asyncpg://")
+    async_url = admin_url.replace("postgresql+psycopg2://", "postgresql+asyncpg://")
     engine = create_async_engine(
         async_url,
         connect_args={"server_settings": {"search_path": schema}},
@@ -270,18 +231,18 @@ def _role_session_factory(
 
 
 @pytest_asyncio.fixture
-async def schema() -> Any:
-    name = _build_schema()
+async def schema(shared_postgres_url: str) -> Any:
+    name = _build_schema(shared_postgres_url)
     try:
         yield name
     finally:
-        _drop_schema(name)
-        _drop_roles()
+        _drop_schema(shared_postgres_url, name)
+        _drop_roles(shared_postgres_url)
 
 
 @pytest_asyncio.fixture
-async def bypass_factory(schema: str) -> Any:
-    factory, engine = _role_session_factory(schema, _BYPASS_ROLE)
+async def bypass_factory(schema: str, shared_postgres_url: str) -> Any:
+    factory, engine = _role_session_factory(shared_postgres_url, schema, _BYPASS_ROLE)
     try:
         yield factory
     finally:
@@ -289,8 +250,8 @@ async def bypass_factory(schema: str) -> Any:
 
 
 @pytest_asyncio.fixture
-async def nobypass_factory(schema: str) -> Any:
-    factory, engine = _role_session_factory(schema, _NOBYPASS_ROLE)
+async def nobypass_factory(schema: str, shared_postgres_url: str) -> Any:
+    factory, engine = _role_session_factory(shared_postgres_url, schema, _NOBYPASS_ROLE)
     try:
         yield factory
     finally:
@@ -303,7 +264,7 @@ _OWNER_A = "user-A"
 _OTHER_USER_B = "user-B"
 
 
-def _admin_exec(schema: str, stmt: str, params: Any) -> None:
+def _admin_exec(admin_url: str, schema: str, stmt: str, params: Any) -> None:
     """Seed rows as the ephemeral container's ADMIN (superuser), scoped to
     ``schema`` — NOT through either throwaway role's session factory.
 
@@ -317,18 +278,18 @@ def _admin_exec(schema: str, stmt: str, params: Any) -> None:
     unaffected by RLS or grants either way, exactly like any other
     fixture-seeding path in this repo's RLS-proof suites.
     """
-    assert _ADMIN_URL is not None
-    admin = create_engine(_ADMIN_URL, pool_pre_ping=True)
+    admin = create_engine(admin_url, pool_pre_ping=True)
     with admin.begin() as conn:
         conn.execute(text(f'SET search_path TO "{schema}"'))
         conn.execute(text(stmt), params)
     admin.dispose()
 
 
-async def _seed_collision(schema: str) -> None:
+async def _seed_collision(admin_url: str, schema: str) -> None:
     """A owns ``shared-sid`` (already summarised); B's turn lands under the
     SAME session_id — the classic cross-user collision shape."""
     _admin_exec(
+        admin_url,
         schema,
         "INSERT INTO interactions "
         "(project, source, question, answer, prompt_tokens, completion_tokens, "
@@ -354,6 +315,7 @@ async def _seed_collision(schema: str) -> None:
         ],
     )
     _admin_exec(
+        admin_url,
         schema,
         "INSERT INTO sessions "
         "(id, project, date, summary, key_points, model, user_id, summarized_at) "
@@ -480,13 +442,13 @@ class TestAC4RealPostgresBypassRls:
 
     @pytest.mark.asyncio
     async def test_i_pre_fix_control_produces_a_non_owner_write(
-        self, schema, bypass_factory
+        self, schema, bypass_factory, shared_postgres_url
     ):
         """K1 non-vacuity: the id-only lookup/upsert control, run under
         the BYPASSRLS role, MUST produce a non-owner write into the
         existing row — otherwise this harness is not discriminating and
         AC4 is not met."""
-        await _seed_collision(schema)
+        await _seed_collision(shared_postgres_url, schema)
 
         await _pre_fix_unscoped_persist(
             bypass_factory,
@@ -513,12 +475,12 @@ class TestAC4RealPostgresBypassRls:
 
     @pytest.mark.asyncio
     async def test_ii_fix_g1_owner_row_intact_under_bypassrls(
-        self, schema, bypass_factory
+        self, schema, bypass_factory, shared_postgres_url
     ):
         """(ii) — the REAL fixed SessionSummarizer, driven through the
         same BYPASSRLS role: A's row must stay untouched and zero LLM
         calls are made (G1/G2 under real Postgres)."""
-        await _seed_collision(schema)
+        await _seed_collision(shared_postgres_url, schema)
 
         llm_calls: list[str] = []
 
@@ -547,11 +509,14 @@ class TestAC4RealPostgresBypassRls:
         assert row[1] == _OWNER_A
 
     @pytest.mark.asyncio
-    async def test_ii_fix_g3_clean_group_not_displaced(self, schema, bypass_factory):
+    async def test_ii_fix_g3_clean_group_not_displaced(
+        self, schema, bypass_factory, shared_postgres_url
+    ):
         """(ii) G3 under real Postgres: the colliding group never takes
         the one slot from a clean, older-queued session."""
-        await _seed_collision(schema)
+        await _seed_collision(shared_postgres_url, schema)
         _admin_exec(
+            shared_postgres_url,
             schema,
             "INSERT INTO interactions "
             "(project, source, question, answer, prompt_tokens, completion_tokens, "
@@ -619,9 +584,10 @@ class TestAC4RealPostgresBypassRls:
 
     @pytest.mark.asyncio
     async def test_ii_fix_g6_null_owner_row_never_adopted_under_real_postgres(
-        self, schema, bypass_factory
+        self, schema, bypass_factory, shared_postgres_url
     ):
         _admin_exec(
+            shared_postgres_url,
             schema,
             "INSERT INTO interactions "
             "(project, source, question, answer, prompt_tokens, completion_tokens, "
@@ -667,14 +633,16 @@ class TestAC4RealPostgresBypassRls:
         assert row[1] is None
 
     @pytest.mark.asyncio
-    async def test_iii_nobypass_control_observed(self, schema, nobypass_factory):
+    async def test_iii_nobypass_control_observed(
+        self, schema, nobypass_factory, shared_postgres_url
+    ):
         """(iii) — the NOBYPASSRLS control attempts the identical
         pre-fix-shaped unscoped write. Its outcome is RECORDED AS OBSERVED
         (A1 §2: not a pre-stated assertion) — the expectation is an RLS
         policy error (not a PK violation) since this role is neither
         superuser nor BYPASSRLS and ``sessions``/``interactions`` are
         FORCE RLS."""
-        await _seed_collision(schema)
+        await _seed_collision(shared_postgres_url, schema)
 
         observed: dict[str, Any] = {"outcome": None, "detail": None}
         try:
@@ -722,7 +690,9 @@ async def test_resolved_versions_and_image_digest_recorded() -> None:
 
 
 @pytest.mark.asyncio
-async def test_find_eligible_duration_before_and_after(schema, bypass_factory):
+async def test_find_eligible_duration_before_and_after(
+    schema, bypass_factory, shared_postgres_url
+):
     """A1 §8 / advisory A1: per-cycle ``_find_eligible`` duration on real
     Postgres, with vs without a standing collision — recorded, not
     asserted (informational only)."""
@@ -735,7 +705,7 @@ async def test_find_eligible_duration_before_and_after(schema, bypass_factory):
     await summariser._find_eligible()
     before_s = time.perf_counter() - t0
 
-    await _seed_collision(schema)
+    await _seed_collision(shared_postgres_url, schema)
 
     t0 = time.perf_counter()
     await summariser._find_eligible()

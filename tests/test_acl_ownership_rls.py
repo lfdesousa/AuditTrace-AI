@@ -3,7 +3,7 @@
 
 Set-up mirrors ``tests/test_console_store_rls_postgres.py`` (itself
 mirroring ``tests/test_rls_isolation.py``): a throwaway ``postgres:18.3``
-container is brought UP at collection and torn DOWN at exit (or
+container is brought UP on first use and torn DOWN with the session (or
 ``AUDITTRACE_TEST_POSTGRES_URL`` is used when set — the target is a
 parameter, never a hardcoded host), and every test connects through a
 non-superuser, ``NOBYPASSRLS`` LOGIN role — superusers always bypass
@@ -90,9 +90,6 @@ the open, out-of-scope production finding this qualifies.
 from __future__ import annotations
 
 import importlib.util
-import os
-import sys
-import warnings
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -140,45 +137,11 @@ from audittrace.identity import UserContext  # noqa: E402
 from audittrace.services.console_acl import _audit  # noqa: E402
 from audittrace.services.console_store import ConsoleStoreScopeError  # noqa: E402
 
-# SPEC v3 §8 (fast neuter harness): the bring-up itself now lives in the
-# shared `tests/_pg_ephemeral.py` helper (all three RLS-proof files apply
-# the same non-durable flags there); container name and DSN shape are
-# unchanged. The known --collect-only atexit-cleanup gap this file used to
-# note inline is the shared helper's gap too (filed, not fixed, same as
-# before).
-
-
-def _resolve_admin_url() -> str | None:
-    env_url = os.environ.get("AUDITTRACE_TEST_POSTGRES_URL")
-    if env_url:
-        return env_url
-    from tests._pg_ephemeral import start_ephemeral_postgres
-
-    return start_ephemeral_postgres(
-        "audittrace-acl-wu2a-pg-",
-        "acl_wu2a_ephemeral_pw",  # noqa: S106 - throwaway container credential
-        "audittrace_acl_wu2a",
-    )
-
-
-_ADMIN_URL = _resolve_admin_url()
-
-_SKIP_REASON = (
-    "REAL-Postgres RLS proof SKIPPED (ACL WU-2a resource-ownership tests) — "
-    "Docker and AUDITTRACE_TEST_POSTGRES_URL are both unavailable. SQLite "
-    "does not enforce RLS: this proof is REQUIRED, not optional, before the "
-    "WU-2a ownership-tightening claim can be trusted. Set "
-    "AUDITTRACE_TEST_POSTGRES_URL or make Docker available so a throwaway "
-    "postgres:18.3 can be started."
-)
-if _ADMIN_URL is None:
-    warnings.warn(_SKIP_REASON, UserWarning, stacklevel=1)
-    print(
-        f"\n{'=' * 78}\n[RLS-PROOF-SKIPPED] {_SKIP_REASON}\n{'=' * 78}\n",
-        file=sys.stderr,
-    )
-
-pytestmark = pytest.mark.skipif(_ADMIN_URL is None, reason=_SKIP_REASON)
+# The throwaway Postgres is the session fixture ``shared_postgres_url``
+# (tests/conftest.py): started on first use, never at import or collection, and
+# reaped by the next session if this one is killed. A missing Postgres FAILS.
+# The helpers below take the admin URL as an argument; no module-level name
+# binds it (tests/test_pg_ephemeral_no_start_at_collection.py guards that).
 
 
 # ─────────────────── REAL migration execution (zero drift) ─────────────────
@@ -244,14 +207,13 @@ def _run_migration_upgrade(conn: Any, filename: str) -> None:
     module.upgrade()
 
 
-def _build_schema(*, apply_032: bool) -> str:
+def _build_schema(admin_url: str, *, apply_032: bool) -> str:
     """Create a fresh throwaway schema holding the REAL
     ``console_agents``/``console_prompt_groups`` DDL (from
     ``Base.metadata``) plus ``console_acl_entries`` built by RUNNING
     THE REAL migration 031 (and, when ``apply_032``, 032 on top).
     Returns the schema name; the caller owns dropping it."""
-    assert _ADMIN_URL is not None
-    admin = create_engine(_ADMIN_URL, pool_pre_ping=True)
+    admin = create_engine(admin_url, pool_pre_ping=True)
     name = f"acl_wu2a_{datetime.now().strftime('%H%M%S_%f')}"
     owner_tables = [
         Base.metadata.tables["console_agents"],
@@ -293,47 +255,45 @@ def _build_schema(*, apply_032: bool) -> str:
     return name
 
 
-def _drop_schema(name: str) -> None:
-    assert _ADMIN_URL is not None
-    admin = create_engine(_ADMIN_URL, pool_pre_ping=True)
+def _drop_schema(admin_url: str, name: str) -> None:
+    admin = create_engine(admin_url, pool_pre_ping=True)
     with admin.begin() as conn:
         conn.execute(text(f'DROP SCHEMA IF EXISTS "{name}" CASCADE'))
     admin.dispose()
 
 
 @pytest_asyncio.fixture
-async def app_factory_before() -> Any:
+async def app_factory_before(shared_postgres_url: str) -> Any:
     """Async session factory, connected AS THE APP ROLE, scoped to a
     throwaway schema with migration 031's ORIGINAL (vulnerable) ACL
     policy — the 'before' half of the acceptance evidence."""
-    schema = _build_schema(apply_032=False)
-    factory = _app_session_factory(schema)
+    schema = _build_schema(shared_postgres_url, apply_032=False)
+    factory = _app_session_factory(shared_postgres_url, schema)
     install_rls_listener()
     try:
         yield factory
     finally:
         await factory.kw["bind"].dispose()
-        _drop_schema(schema)
+        _drop_schema(shared_postgres_url, schema)
 
 
 @pytest_asyncio.fixture
-async def app_factory_after() -> Any:
+async def app_factory_after(shared_postgres_url: str) -> Any:
     """Async session factory, connected AS THE APP ROLE, scoped to a
     throwaway schema with migration 032's TIGHTENED ACL policy —
     the 'after' half of the acceptance evidence."""
-    schema = _build_schema(apply_032=True)
-    factory = _app_session_factory(schema)
+    schema = _build_schema(shared_postgres_url, apply_032=True)
+    factory = _app_session_factory(shared_postgres_url, schema)
     install_rls_listener()
     try:
         yield factory
     finally:
         await factory.kw["bind"].dispose()
-        _drop_schema(schema)
+        _drop_schema(shared_postgres_url, schema)
 
 
-def _app_session_factory(schema: str) -> Any:
-    assert _ADMIN_URL is not None
-    admin = _ADMIN_URL.replace("postgresql+psycopg2://", "postgresql+asyncpg://")
+def _app_session_factory(admin_url: str, schema: str) -> Any:
+    admin = admin_url.replace("postgresql+psycopg2://", "postgresql+asyncpg://")
     at = admin.index("@")
     app_url = f"postgresql+asyncpg://{_APP_ROLE}:{_APP_PASSWORD}{admin[at:]}"
     engine = create_async_engine(
@@ -1132,7 +1092,7 @@ _INTERACTIONS_MIGRATION_FILES: tuple[str, ...] = (
 )
 
 
-def _build_interactions_schema() -> str:
+def _build_interactions_schema(admin_url: str) -> str:
     """Fresh throwaway schema holding ``interactions``/``tool_calls``
     (built by running the REAL migration files listed in §8, in the
     exact order Alembic itself would apply them) plus
@@ -1140,8 +1100,7 @@ def _build_interactions_schema() -> str:
     connected AS THE APP ROLE, same NOBYPASSRLS discipline as
     :func:`_build_schema`. Returns the schema name; the caller owns
     dropping it."""
-    assert _ADMIN_URL is not None
-    admin = create_engine(_ADMIN_URL, pool_pre_ping=True)
+    admin = create_engine(admin_url, pool_pre_ping=True)
     name = f"acl_2b_core_b_{datetime.now().strftime('%H%M%S_%f')}"
     with admin.begin() as conn:
         conn.execute(
@@ -1195,18 +1154,18 @@ class _InteractionsHarness:
 
 
 @pytest_asyncio.fixture
-async def interactions_harness() -> Any:
+async def interactions_harness(shared_postgres_url: str) -> Any:
     """Async session factory, connected AS THE APP ROLE, scoped to a
     throwaway schema holding the REAL interactions/tool_calls/
     console_acl_entries schema (§8's exact migration list)."""
-    schema = _build_interactions_schema()
-    factory = _app_session_factory(schema)
+    schema = _build_interactions_schema(shared_postgres_url)
+    factory = _app_session_factory(shared_postgres_url, schema)
     install_rls_listener()
     try:
         yield _InteractionsHarness(schema=schema, factory=factory)
     finally:
         await factory.kw["bind"].dispose()
-        _drop_schema(schema)
+        _drop_schema(shared_postgres_url, schema)
 
 
 class _StaticPostgresFactory(PostgresFactory):
@@ -1850,7 +1809,7 @@ class TestAppendOnlyTriggerNeuter:
             set_current_user_id(None)
 
     async def test_neutering_the_trigger_lets_the_mutation_succeed_then_restore(
-        self, interactions_harness: _InteractionsHarness
+        self, interactions_harness: _InteractionsHarness, shared_postgres_url: str
     ) -> None:
         schema = interactions_harness.schema
         factory = interactions_harness.factory
@@ -1875,7 +1834,7 @@ class TestAppendOnlyTriggerNeuter:
         finally:
             set_current_user_id(None)
 
-        admin = create_engine(_ADMIN_URL, pool_pre_ping=True)
+        admin = create_engine(shared_postgres_url, pool_pre_ping=True)
         try:
             with admin.begin() as conn:
                 conn.execute(text(f'SET search_path TO "{schema}"'))

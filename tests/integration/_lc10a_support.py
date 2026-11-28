@@ -24,7 +24,6 @@ from sqlalchemy import create_engine, text
 _REPO = Path(__file__).resolve().parents[2]
 _PW = "lc10a_it_pw"  # noqa: S105 - throwaway role credential for a throwaway database
 _SENTINEL = "LC10A-SENTINEL-CONTENT-7f3a91c2d4"  # fixed so the 12-char check is exact
-_PREFIX = "audittrace-lc10a-it-pg-"
 _APP_ROLE, _READER_ROLE = "lc10a_app", "lc10a_rls_reader"
 
 

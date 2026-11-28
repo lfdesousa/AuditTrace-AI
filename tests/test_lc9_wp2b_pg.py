@@ -41,7 +41,7 @@ from audittrace import dependencies
 from audittrace.identity import UserContext
 from audittrace.services.memory_keys import LOGICAL_KEY_MAX
 from audittrace.services.memory_manifest import MemoryManifestService
-from tests.test_lc9_migration_034_pg import _ADMIN_URL, Schema, pg
+from tests.test_lc9_migration_034_pg import Schema
 from tests.test_lc9_wp2b_semantic_routes import BASE, CORPUS, REFUSAL, _Auth
 
 A, B, CURATOR = "user-a", "user-b", "curator-1"
@@ -60,9 +60,8 @@ def _ctx(sub: str) -> UserContext:
 
 
 @pytest.fixture
-def pgs() -> Iterator[Schema]:
-    assert _ADMIN_URL is not None
-    s = Schema(_ADMIN_URL)
+def pgs(shared_postgres_url: str) -> Iterator[Schema]:
+    s = Schema(shared_postgres_url)
     try:
         yield s
     finally:
@@ -225,7 +224,6 @@ def _live(pgs: Schema, key: str) -> bool:
 # ── RT-22 ────────────────────────────────────────────────────────────────────
 
 
-@pg
 class TestRt22FaultInjection:
     async def test_fault_after_step_1_no_half_state(
         self, pgs: Schema, monkeypatch: pytest.MonkeyPatch
@@ -312,7 +310,6 @@ class TestRt22FaultInjection:
 # ── the REAL race ────────────────────────────────────────────────────────────
 
 
-@pg
 class TestRealRace:
     @staticmethod
     def _both_resolve_before_either_commits(svc: MemoryManifestService, method: str):
@@ -412,7 +409,6 @@ class TestRealRace:
 # ── cap on the real column ───────────────────────────────────────────────────
 
 
-@pg
 class TestCapOnRealColumn:
     over = "d" * (LOGICAL_KEY_MAX + 1 - len("decisions/"))
     at_cap = "d" * (LOGICAL_KEY_MAX - len("decisions/"))
@@ -440,7 +436,6 @@ class TestCapOnRealColumn:
 # ── RT-1 / RT-2 / RT-5b / RT-10 with the 034 CHECK enforced ──────────────────
 
 
-@pg
 class TestIsolationOnPostgres:
     async def test_rt1_rt12_two_users_same_id_two_rows(
         self, pgs: Schema, monkeypatch: pytest.MonkeyPatch

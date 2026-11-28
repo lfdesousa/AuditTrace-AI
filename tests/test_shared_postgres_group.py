@@ -3,13 +3,18 @@
 Recomputes the set from the sources (AST, no imports run) and compares it with
 ``tests/_shared_postgres.SHARED_POSTGRES_MODULES``:
 
-* a ROOT is a module that reads ``AUDITTRACE_TEST_POSTGRES_URL`` and otherwise
-  starts an ephemeral container (the "env URL, else own container" pattern), or
-  any test module in a directory whose ``conftest.py`` does;
+* a ROOT is a module with a function or fixture that takes the parameter
+  ``shared_postgres_url`` (the one session fixture of ``tests/conftest.py``), OR
+  one that READS ``AUDITTRACE_TEST_POSTGRES_URL`` directly (``os.environ.get`` /
+  ``os.environ[...]`` / ``os.getenv``), OR the old "env name AND starts an
+  ephemeral container" pattern, or any test module in a directory whose
+  ``conftest.py`` does. The env-name arms stay so a future module that bypasses
+  the fixture cannot escape this guard (gate r2 C2);
 * a module is in the set when it is a root or imports (``tests.<module>``,
   transitively) a module that is.
 
 Neuter: delete a module from the set -> ``missing`` is non-empty, RED.
+Neuter (C2): drop the env-read arm of ``_is_root`` -> the scratch-module test is RED.
 """
 
 from __future__ import annotations
@@ -17,15 +22,59 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 from tests._shared_postgres import SHARED_POSTGRES_MODULES, XDIST_GROUP
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TESTS = REPO_ROOT / "tests"
 ENV_NAME = "AUDITTRACE_TEST_POSTGRES_URL"
+FIXTURE_NAME = "shared_postgres_url"
 
 
 def _parse(path: Path) -> ast.Module:
     return ast.parse(path.read_text())
+
+
+def _takes_shared_url(tree: ast.Module) -> bool:
+    return any(
+        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and any(
+            arg.arg == FIXTURE_NAME
+            for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+        )
+        for node in ast.walk(tree)
+    )
+
+
+def _is_os_environ(node: ast.expr) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr == "environ"
+
+
+def _reads_env_directly(tree: ast.Module) -> bool:
+    """``os.environ.get(ENV)``, ``os.environ[ENV]`` or ``os.getenv(ENV)`` (a plain
+    ``some_dict.get(ENV)`` is not a read of the process environment)."""
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value == ENV_NAME
+            and isinstance(node.func, ast.Attribute)
+            and (
+                (node.func.attr == "get" and _is_os_environ(node.func.value))
+                or node.func.attr == "getenv"
+            )
+        ):
+            return True
+        if (
+            isinstance(node, ast.Subscript)
+            and _is_os_environ(node.value)
+            and isinstance(node.slice, ast.Constant)
+            and node.slice.value == ENV_NAME
+        ):
+            return True
+    return False
 
 
 def _is_root(tree: ast.Module) -> bool:
@@ -43,7 +92,11 @@ def _is_root(tree: ast.Module) -> bool:
             )
             if name == "start_ephemeral_postgres":
                 starts_container = True
-    return has_env and starts_container
+    return (
+        _takes_shared_url(tree)
+        or _reads_env_directly(tree)
+        or (has_env and starts_container)
+    )
 
 
 def _test_imports(tree: ast.Module) -> set[str]:
@@ -131,3 +184,42 @@ def test_a_path_outside_the_repo_is_ignored():
     pytest_itemcollected(item)  # type: ignore[arg-type]
 
     assert item.markers == []
+
+
+@pytest.mark.parametrize(
+    ("source", "root"),
+    [
+        ("def test_x(shared_postgres_url):\n    pass\n", True),
+        (
+            "import pytest\n@pytest.fixture\nasync def h(a, shared_postgres_url):\n    pass\n",
+            True,
+        ),
+        (
+            "import os\ndef f():\n    return os.environ.get('AUDITTRACE_TEST_POSTGRES_URL')\n",
+            True,
+        ),
+        (
+            "import os\ndef f():\n    return os.environ['AUDITTRACE_TEST_POSTGRES_URL']\n",
+            True,
+        ),
+        (
+            "import os\ndef f():\n    return os.getenv('AUDITTRACE_TEST_POSTGRES_URL')\n",
+            True,
+        ),
+        (
+            "X = 'AUDITTRACE_TEST_POSTGRES_URL'\nstart_ephemeral_postgres('a', 'b', 'c')\n",
+            True,
+        ),
+        ("X = 'AUDITTRACE_TEST_POSTGRES_URL'\n", False),
+        ("def f(env):\n    return env.get('AUDITTRACE_TEST_POSTGRES_URL')\n", False),
+        ("start_ephemeral_postgres('a', 'b', 'c')\n", False),
+        ("def test_x(other):\n    pass\n", False),
+    ],
+)
+def test_is_root_recognises_every_way_a_module_reaches_the_shared_postgres(
+    source: str, root: bool
+):
+    """C2. Neuter: drop the env-read arm -> the three env-read rows go RED; drop the
+    fixture-parameter arm -> the first two go RED (a module that asks for the fixture
+    would escape the group)."""
+    assert _is_root(ast.parse(source)) is root

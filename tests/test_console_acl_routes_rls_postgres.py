@@ -63,12 +63,10 @@ from audittrace.services.console_acl._postgres import (
     PostgresConsoleAclEntriesService,
 )
 from tests.test_acl_ownership_rls import (
-    _ADMIN_URL,
     _APP_PASSWORD,
     _APP_ROLE,
     _ATTACKER,
     _OWNER,
-    _SKIP_REASON,
     _drop_schema,
     _run_migration_upgrade,
     _seed_owner_resources,
@@ -76,8 +74,6 @@ from tests.test_acl_ownership_rls import (
 )
 from tests.test_acl_write_path_rls import _build_acl_write_schema
 from tests.test_console_acl_write_routes import _identity
-
-pytestmark = pytest.mark.skipif(_ADMIN_URL is None, reason=_SKIP_REASON)
 
 _THIRD = "third-sub-0003"
 _FULL = "memory:acl:read-own memory:acl:write audittrace:audit"
@@ -104,12 +100,13 @@ def _body(principal: str, bits: int = 1, **over: Any) -> dict[str, Any]:
 class Harness:
     """The throwaway schema + the real app wired to it."""
 
-    def __init__(self, schema: str, factory: Any, client: TestClient) -> None:
-        assert _ADMIN_URL is not None
+    def __init__(
+        self, schema: str, factory: Any, client: TestClient, admin_url: str
+    ) -> None:
         self.schema = schema
         self.factory = factory
         self.client = client
-        self.admin = create_engine(_ADMIN_URL, pool_pre_ping=True)
+        self.admin = create_engine(admin_url, pool_pre_ping=True)
 
     # -- the route, as a subject ------------------------------------------
 
@@ -249,12 +246,13 @@ def _owner_only_select() -> list[str]:
 
 
 @pytest_asyncio.fixture
-async def h(app: Any) -> Any:
+async def h(app: Any, shared_postgres_url: str) -> Any:
     """The route harness. Binds the container's ``console_acl`` service and
     ``postgres_factory`` to the throwaway schema's NullPool factory."""
-    assert _ADMIN_URL is not None
-    schema = _build_acl_write_schema()
-    admin_url = _ADMIN_URL.replace("postgresql+psycopg2://", "postgresql+asyncpg://")
+    schema = _build_acl_write_schema(shared_postgres_url)
+    admin_url = shared_postgres_url.replace(
+        "postgresql+psycopg2://", "postgresql+asyncpg://"
+    )
     at = admin_url.index("@")
     app_url = f"postgresql+asyncpg://{_APP_ROLE}:{_APP_PASSWORD}{admin_url[at:]}"
     engine = create_async_engine(
@@ -276,14 +274,14 @@ async def h(app: Any) -> Any:
     async with factory() as session:
         current = (await session.execute(text("SELECT current_user"))).scalar_one()
     assert current == _APP_ROLE, f"harness connects as {current!r}, not {_APP_ROLE!r}"
-    harness = Harness(schema, factory, TestClient(app))
+    harness = Harness(schema, factory, TestClient(app), shared_postgres_url)
     try:
         yield harness
     finally:
         harness.client.close()
         harness.admin.dispose()
         await engine.dispose()
-        _drop_schema(schema)
+        _drop_schema(shared_postgres_url, schema)
 
 
 # ── the harness itself is not vacuous ──────────────────────────────────────

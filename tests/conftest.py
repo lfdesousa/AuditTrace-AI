@@ -14,6 +14,7 @@ import logging
 import os
 import stat
 import subprocess  # noqa: S404 — used only for chart-rendering test injection below
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -42,11 +43,56 @@ collect_ignore = ["neuter_fixture", "neuter_fixture_src"]
 from tests._neuter_test_evidence import (  # noqa: E402
     cleanup_root as _cleanup_neuter_test_evidence,
 )
+from tests._pg_ephemeral import (  # noqa: E402
+    ephemeral_postgres,
+    reap_dead_owner_containers,
+)
 
 
 def pytest_configure(config: pytest.Config) -> None:
     if not hasattr(config, "workerinput"):  # an xdist worker never cleans
         _cleanup_neuter_test_evidence()
+        # Throwaway containers whose owner process is provably gone (a SIGKILLed
+        # or SIGTERMed run skips atexit). Label-only, lock-free, local daemon only.
+        reap_dead_owner_containers()
+
+
+#: CI's shape: ONE server, ONE database named ``audittrace``, a superuser login.
+_SHARED_PG_PREFIX = "audittrace-shared-pg-"
+_SHARED_PG_PASSWORD = "shared_pg_ephemeral_pw"  # noqa: S105 - throwaway container credential
+_SHARED_PG_DB = "audittrace"
+
+
+def _shared_postgres_url_gen() -> Iterator[str]:
+    env_url = os.environ.get("AUDITTRACE_TEST_POSTGRES_URL")
+    if env_url:
+        yield env_url
+        return
+    try:
+        with ephemeral_postgres(
+            _SHARED_PG_PREFIX, _SHARED_PG_PASSWORD, _SHARED_PG_DB
+        ) as url:
+            yield url
+    except RuntimeError as exc:
+        pytest.fail(
+            "REAL-Postgres proof cannot run: AUDITTRACE_TEST_POSTGRES_URL is unset and "
+            f"no throwaway postgres:18.3 could be started ({exc}). SQLite does not "
+            "enforce RLS; this proof is REQUIRED, never skipped.",
+            pytrace=False,
+        )
+
+
+@pytest.fixture(scope="session")
+def shared_postgres_url() -> Iterator[str]:
+    """The suite's ONE Postgres admin DSN (psycopg2 scheme), started on first use.
+
+    ``AUDITTRACE_TEST_POSTGRES_URL`` first (CI's service container), else a
+    throwaway ``postgres:18.3`` that lives exactly as long as the session (removed
+    here, ``atexit`` as backstop, the next session's reaper for a crash), else a
+    FAILURE -- never a skip: the zero-skip gate has no place for a skipped RLS proof.
+    Nothing starts at import or collection: only a test that asks for this runs it.
+    """
+    yield from _shared_postgres_url_gen()
 
 
 def pytest_itemcollected(item: pytest.Item) -> None:

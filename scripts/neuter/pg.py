@@ -260,7 +260,9 @@ def poll_db_leak(
 
 
 #: Product-owned, DURABLE ephemeral-Postgres container name prefixes (the
-#: three RLS-proof test files' own bring-up, `tests/_pg_ephemeral.py`) --
+#: RLS-proof test files' bring-up, `tests/_pg_ephemeral.py`; the first three
+#: are the legacy per-module names, ``audittrace-shared-pg-`` the one
+#: session container of ``tests/conftest.py::shared_postgres_url``) --
 #: none of these may exist during a neuter run. A mock-engine (or any)
 #: worker that accidentally imports one of those test modules without the
 #: worker's own DSN pre-set would otherwise start one of these as an
@@ -269,6 +271,7 @@ PRODUCT_PG_CONTAINER_PREFIXES = (
     "audittrace-acl-wu2a-pg-",
     "audittrace-rls-pg-",
     "audittrace-console-store-pg-",
+    "audittrace-shared-pg-",
 )
 
 
