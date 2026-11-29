@@ -118,13 +118,27 @@ def owner_verdict(
 
 
 def hidepid_active(mounts_text: str) -> bool:
-    """True when ``/proc`` is mounted with any ``hidepid=`` value, or no ``/proc``
-    mount line is found (fail closed: a hidden pid reads ENOENT, i.e. DEAD)."""
-    for line in mounts_text.splitlines():
-        parts = line.split()
-        if len(parts) >= 4 and parts[1] == "/proc" and parts[2] == "proc":
-            return any(opt.startswith("hidepid=") for opt in parts[3].split(","))
-    return True
+    """True when ANY procfs mounted on ``/proc`` carries ``hidepid=`` (any value),
+    or no ``/proc`` mount line is found (fail closed: a hidden pid reads ENOENT,
+    i.e. DEAD).
+
+    ``/proc`` can be mounted more than once (systemd ``ProtectProc=``, a container
+    runtime, ``mount -t proc -o hidepid=... proc /proc``), and ``/proc/mounts``
+    lists the shadowed original first. Reading only the first line would call a
+    restricted ``/proc`` unrestricted, so every line counts: the effective mount
+    is among them, and one ``hidepid`` anywhere is enough to refuse."""
+    proc_lines = [
+        parts
+        for parts in (line.split() for line in mounts_text.splitlines())
+        if len(parts) >= 4 and parts[1] == "/proc" and parts[2] == "proc"
+    ]
+    if not proc_lines:
+        return True
+    return any(
+        opt.startswith("hidepid=")
+        for parts in proc_lines
+        for opt in parts[3].split(",")
+    )
 
 
 def read_proc_mounts() -> str | None:

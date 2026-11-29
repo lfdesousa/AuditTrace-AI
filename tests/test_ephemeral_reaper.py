@@ -277,3 +277,21 @@ def test_a_killed_runs_container_is_reaped_by_the_next_session_and_a_live_siblin
             child.kill()
             child.wait()
         subprocess.run(["docker", "rm", "-fv", child_name], capture_output=True)
+
+
+def test_reaper_does_nothing_when_a_stacked_proc_mount_carries_hidepid(
+    fake_docker: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """B1 (review r1): unrestricted first /proc line, hidepid second -> skip."""
+    (fake_docker / "ps").write_text("")
+    monkeypatch.setattr(
+        _ephemeral_reaper,
+        "read_proc_mounts",
+        lambda: (
+            "proc /proc proc rw,relatime 0 0\n"
+            "proc /proc proc rw,relatime,hidepid=invisible 0 0\n"
+        ),
+    )
+    report = reap_dead_owner_containers(emit=lambda _line: None)
+    assert report.skipped is not None and "hidepid" in report.skipped
+    assert not any(c.startswith("ps ") for c in _calls(fake_docker))

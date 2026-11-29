@@ -223,3 +223,28 @@ def test_ephemeral_container_carries_the_owner_label_and_is_gone_on_exit():
     if left:  # remove only what THIS test created, then fail
         subprocess.run(["docker", "rm", "-fv", *left], capture_output=True)
     assert left == []
+
+
+_STACKED_UNRESTRICTED_FIRST = (
+    "proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n"
+    "tmpfs /tmp tmpfs rw 0 0\n"
+    "proc /proc proc rw,relatime,hidepid=invisible 0 0\n"
+)
+
+
+def test_hidepid_is_active_when_a_later_stacked_proc_mount_carries_it():
+    """B1 (review r1): the effective procfs is the LAST mount on /proc. An
+    unrestricted first line must not hide a later ``hidepid`` line.
+
+    Neuter: return on the first ``/proc`` line only -> RED."""
+    assert hidepid_active(_STACKED_UNRESTRICTED_FIRST) is True
+
+
+def test_hidepid_is_active_when_the_first_stacked_proc_mount_carries_it():
+    mounts = "proc /proc proc rw,hidepid=2 0 0\nproc /proc proc rw,relatime 0 0\n"
+    assert hidepid_active(mounts) is True
+
+
+def test_hidepid_is_inactive_when_every_stacked_proc_mount_is_unrestricted():
+    mounts = "proc /proc proc rw,nosuid 0 0\nproc /proc proc rw,relatime 0 0\n"
+    assert hidepid_active(mounts) is False
