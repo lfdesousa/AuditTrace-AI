@@ -38,7 +38,7 @@ body:json {
     "method": "tools/call",
     "params": {
       "name": "{{mcpRecallTool}}",
-      "arguments": { "query": "{{mcpRecallQuery}}", "k": {{mcpRecallK}} }
+      "arguments": { "query": "{{mcpRecallQuery}}", "k": {{mcpRecallK}}, "offset": {{mcpRecallOffset}} }
     }
   }
 }
@@ -60,6 +60,9 @@ tests {
     expect(result.structuredContent.matches).to.be.an("array");
     expect(result.structuredContent.total).to.be.a("number");
     expect(result.structuredContent.has_more).to.be.a("boolean");
+  });
+  test("offset echoed (mcpRecallOffset)", function() {
+    expect(res.getBody().result.structuredContent.offset).to.equal(Number(bru.getEnvVar("mcpRecallOffset")));
   });
   test("content[0] mirrors structuredContent (MCP text-content contract)", function() {
     const result = res.getBody().result;
@@ -90,6 +93,10 @@ docs {
 
   `mcpRecallK` (default 3, in both environments) is the `k` sent in the tool arguments: the
   number of hits requested. Pass `--env-var mcpRecallK=10` to ask for more.
+
+  `mcpRecallOffset` (default 0 in both environments) is the page offset sent in the tool
+  arguments. `recall_decisions` and `recall_skills` ignore `k` and return the server's page of
+  5, so page with `--env-var mcpRecallOffset=5`, `=10` and so on; `recall_semantic` honours `k`.
 
   `mcpRecallQuery` defaults to a generic term so this passes on a
   fresh/empty semantic collection too — `total: 0, matches: []` is a
