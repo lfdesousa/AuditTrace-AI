@@ -66,13 +66,11 @@ from audittrace.services.console_acl._postgres import (
     _not_expired_clause as _real_not_expired_clause,
 )
 from tests.test_acl_ownership_rls import (
-    _ADMIN_URL,
     _APP_PASSWORD,
     _APP_ROLE,
     _ATTACKER,
     _INTERACTIONS_MIGRATION_FILES,
     _OWNER,
-    _SKIP_REASON,
     _VIEWER,
     _app_session_factory,
     _drop_schema,
@@ -84,12 +82,10 @@ from tests.test_acl_ownership_rls import (
     _wired_postgres_factory,
 )
 
-pytestmark = pytest.mark.skipif(_ADMIN_URL is None, reason=_SKIP_REASON)
-
 _OWNER_ONLY_TABLES = ("console_agents", "console_prompt_groups")
 
 
-def _build_acl_write_schema() -> str:
+def _build_acl_write_schema(admin_url: str) -> str:
     """A fresh throwaway schema holding EVERYTHING A1's write path
     touches: owner tables (``console_agents``/``console_prompt_groups``,
     WU-2a owner-only RLS) + the interactions migrations (016's
@@ -99,8 +95,7 @@ def _build_acl_write_schema() -> str:
     ``DELETE FROM console_acl_entries``, which 033's trigger would now
     refuse — D-S A-FWD-2). Returns the schema name; the caller drops it.
     """
-    assert _ADMIN_URL is not None
-    admin = create_engine(_ADMIN_URL, pool_pre_ping=True)
+    admin = create_engine(admin_url, pool_pre_ping=True)
     name = f"acl_2b_core_a1_{datetime.now().strftime('%H%M%S_%f')}"
     owner_tables = [
         Base.metadata.tables["console_agents"],
@@ -157,14 +152,15 @@ def _build_acl_write_schema() -> str:
 
 
 class _WriteHarness:
-    def __init__(self, schema: str, factory: Any) -> None:
+    def __init__(self, schema: str, factory: Any, admin_url: str) -> None:
         self.schema = schema
+        self.admin_url = admin_url
         self.factory = factory
         self.service = PostgresConsoleAclEntriesService(session_factory=factory)
 
 
 @pytest_asyncio.fixture
-async def write_harness() -> Any:
+async def write_harness(shared_postgres_url: str) -> Any:
     """**Deliberately TWO separate engines on the SAME schema** — one
     bound to ``write_harness.factory`` (the service's own session
     factory, and the ONE this file's rollback-event listeners attach
@@ -180,23 +176,24 @@ async def write_harness() -> Any:
     separating the two engines is the correct instrument: the shape
     pins in this file measure the CALLER's own connection, never a
     sibling session's pool housekeeping."""
-    schema = _build_acl_write_schema()
-    factory = _app_session_factory(schema)
-    denial_factory = _app_session_factory(schema)
+    schema = _build_acl_write_schema(shared_postgres_url)
+    factory = _app_session_factory(shared_postgres_url, schema)
+    denial_factory = _app_session_factory(shared_postgres_url, schema)
     install_rls_listener()
     try:
         await _seed_owner_resources(factory)
         with _wired_postgres_factory(denial_factory):
-            yield _WriteHarness(schema=schema, factory=factory)
+            yield _WriteHarness(
+                schema=schema, factory=factory, admin_url=shared_postgres_url
+            )
     finally:
         await factory.kw["bind"].dispose()
         await denial_factory.kw["bind"].dispose()
-        _drop_schema(schema)
+        _drop_schema(shared_postgres_url, schema)
 
 
-def _admin_engine() -> Any:
-    assert _ADMIN_URL is not None
-    return create_engine(_ADMIN_URL, pool_pre_ping=True)
+def _admin_engine(write_harness: Any) -> Any:
+    return create_engine(write_harness.admin_url, pool_pre_ping=True)
 
 
 def _interactions_rows(admin: Any, schema: str, *, resource_id: str) -> list[dict]:
@@ -467,7 +464,7 @@ class TestShapeThreeExpireActiveRefusal:
 
     async def test_shape_at_the_primitive_level(self, write_harness, sp_pin) -> None:
         owner = _new_user_context(_OWNER)
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             set_current_user_id(owner.user_id)
             await write_harness.service.grant_permission(
@@ -527,7 +524,7 @@ class TestShapeThreeExpireActiveRefusal:
         self, write_harness, sp_pin, monkeypatch
     ) -> None:
         owner = _new_user_context(_OWNER)
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             agents = Base.metadata.tables["console_agents"]
             with admin.begin() as conn:
@@ -625,7 +622,7 @@ class TestShapeOneFlushRefusal:
         self, write_harness, sp_pin
     ) -> None:
         owner = _new_user_context(_OWNER)
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             sync_engine = write_harness.factory.kw["bind"].sync_engine
             events, _, listener = _rollback_listener(sync_engine)
@@ -680,7 +677,7 @@ class TestShapeOneFlushRefusal:
         showing the identical shape-(1) pair the primitive-level test
         above measures in isolation."""
         attacker = _new_user_context(_ATTACKER)
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             probe = _RollbackSplitProbe(write_harness, admin, monkeypatch)
             set_current_user_id(attacker.user_id)
@@ -727,7 +724,7 @@ class TestO3ActiveGrantIndex:
         self, write_harness, sp_pin
     ) -> None:
         owner = _new_user_context(_OWNER)
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             set_current_user_id(owner.user_id)
             await write_harness.service.grant_permission(
@@ -856,7 +853,7 @@ class TestDuplicateGrantThenExpireKillsBit:
     ) -> None:
         owner = _new_user_context(_OWNER)
         viewer = _new_user_context(_VIEWER)
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             set_current_user_id(owner.user_id)
             first = await write_harness.service.grant_permission(
@@ -974,7 +971,7 @@ class TestDuplicateGrantThenExpireKillsBit:
     async def test_double_grant_downgrade_through_the_service_tenant_id_null(
         self, write_harness, sp_pin
     ) -> None:
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             await self._double_grant_downgrade(
                 write_harness, admin, resource_id="agent-1", tenant_id=None
@@ -985,7 +982,7 @@ class TestDuplicateGrantThenExpireKillsBit:
     async def test_double_grant_downgrade_through_the_service_tenant_id_set(
         self, write_harness, sp_pin
     ) -> None:
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             await self._double_grant_downgrade(
                 write_harness,
@@ -1049,7 +1046,7 @@ class TestR8GroupPrincipalRefused:
         type``. Neither solo-neuter reproduces a landed group row — a
         finding recorded here per spec §9's own rule, not silently
         treated as "the guard is redundant with itself"."""
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             for dropped, other in (
                 (
@@ -1107,7 +1104,7 @@ class TestR8GroupPrincipalRefused:
         class, ``failure_class``, ``db_error_class``, that no ACL row
         landed, and exactly one denial row."""
         owner = _new_user_context(_OWNER)
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             set_current_user_id(owner.user_id)
             try:
@@ -1181,7 +1178,7 @@ class TestR8GroupPrincipalRefused:
         satisfying it) — a different call SHAPE exposes a different
         member of the redundant set. All three are dropped/restored
         here, cmp-verified."""
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             constraint_names = (
                 "ck_console_acl_entries_principal_type",
@@ -1299,7 +1296,7 @@ class TestNoDeleteTriggerNeuter:
         self, write_harness, sp_pin
     ) -> None:
         owner = _new_user_context(_OWNER)
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             set_current_user_id(owner.user_id)
             row = await write_harness.service.grant_permission(
@@ -1399,7 +1396,7 @@ class TestBulkOpIndexVariants:
         resource_type). Asserts the FULL ADDENDUM X-1 pair (at-catch +
         further) via ``_RollbackSplitProbe``, not merely a total count."""
         owner = _new_user_context(_OWNER)
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             probe = _RollbackSplitProbe(write_harness, admin, monkeypatch)
             ops = [
@@ -1461,7 +1458,7 @@ class TestBulkOpIndexVariants:
         the same key hits 032's UPDATE WITH CHECK. Asserts the FULL
         ADDENDUM X-1 Core-refusal pair via ``_RollbackSplitProbe``."""
         owner = _new_user_context(_OWNER)
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             set_current_user_id(owner.user_id)
             await write_harness.service.grant_permission(
@@ -1523,7 +1520,7 @@ class TestAFBulkFlushNeuter:
         self, write_harness, sp_pin, monkeypatch
     ) -> None:
         owner = _new_user_context(_OWNER)
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             # NEUTER — patch AsyncSession.flush to a no-op FOR THE
             # DURATION of this bulk call only, so op i's own refusal no
@@ -1650,7 +1647,7 @@ class TestTraceIdLinkRealPostgres:
         )
 
         owner = _new_user_context(_OWNER)
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             provider = TracerProvider()
             provider.add_span_processor(SimpleSpanProcessor(InMemorySpanExporter()))
@@ -1701,7 +1698,7 @@ class TestP4ShapeTwoHelperSurvives:
         one place a savepoint is expected (the defensive proof of the
         helper, not of A's own code, which never opens one)."""
         owner = _new_user_context(_OWNER)
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         sync_engine = write_harness.factory.kw["bind"].sync_engine
         sp_events: dict[str, list[bool]] = {
             "savepoint": [],
@@ -2361,7 +2358,7 @@ class TestP1CallerScopedDeleteCrossOwner:
             "B's row is neither owned by A nor A-as-principal nor public "
             "— invisible to A's own SELECT too, not merely unexpirable"
         )
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             b_pair = await _acl_row_pair(admin, write_harness.schema, "row-b-attacker")
         finally:
@@ -2418,7 +2415,7 @@ class TestP1bVisibleButUnexpirable:
             "B's public row on B's own agent must stay effective — the "
             "count is a signal, never a proof of a skip (spec §4.5)"
         )
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             b_pair = await _acl_row_pair(admin, write_harness.schema, "row-b-public")
         finally:
@@ -2459,7 +2456,7 @@ class TestP2SoleOwnerConsequence:
             set_current_user_id(None)
 
         assert result["expired_ids"] != []
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             with admin.begin() as conn:
                 conn.execute(text(f'SET search_path TO "{write_harness.schema}"'))
@@ -2510,7 +2507,7 @@ class TestP3RevokeOnSoftDeletedResourceSFA:
         finally:
             set_current_user_id(None)
 
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             with admin.begin() as conn:
                 conn.execute(text(f'SET search_path TO "{write_harness.schema}"'))
@@ -2591,7 +2588,7 @@ class TestDA24RollbackAtPredicateI:
         self, write_harness: Any, sp_pin: Any
     ) -> None:
         owner = _new_user_context(_OWNER)
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             agents = Base.metadata.tables["console_agents"]
             with admin.begin() as conn:
@@ -2755,14 +2752,14 @@ class TestSFCAuditFailureOnKselTKey:
         finally:
             set_current_user_id(None)
 
-        probe_admin = _admin_engine()
+        probe_admin = _admin_engine(write_harness)
         try:
             pair = await _acl_row_pair(probe_admin, write_harness.schema, m["id"])
         finally:
             probe_admin.dispose()
         assert pair[0] is None, "the pre-existing row must still be ACTIVE"
 
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             rows = _interactions_rows(
                 admin, write_harness.schema, resource_id="agent-1"
@@ -2840,7 +2837,7 @@ class TestSFBExplainCapture:
         finally:
             set_current_user_id(None)
 
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             with admin.begin() as conn:
                 conn.execute(text(f'SET search_path TO "{write_harness.schema}"'))
@@ -2887,7 +2884,7 @@ from audittrace.services.console_store import _context as _clock_module  # noqa:
 def _seed_agent(write_harness: Any, agent_id: str) -> None:
     """Owner-owned agent, raw admin insert — some fix-round scenarios
     need a resource beyond A1's shipped ``agent-1``/``group-1``."""
-    admin = _admin_engine()
+    admin = _admin_engine(write_harness)
     try:
         agents = Base.metadata.tables["console_agents"]
         with admin.begin() as conn:
@@ -2911,7 +2908,7 @@ def _seed_prompt_group(write_harness: Any, group_id: str) -> None:
     needs a ``promptGroup``-typed resource sharing the STRING
     ``resource_id`` an ``agent`` row also uses (row F: ``promptGroup``/
     ``agent-1``), a different namespace entirely from the agent."""
-    admin = _admin_engine()
+    admin = _admin_engine(write_harness)
     try:
         groups = Base.metadata.tables["console_prompt_groups"]
         with admin.begin() as conn:
@@ -2996,7 +2993,7 @@ class TestBL1ModifyInsertRefusalIsPolicyDenial:
         assert excinfo.value.failure_class == _audit.FAILURE_CLASS_ACL_DENIED_POLICY
         assert excinfo.value.db_error_class == "23505", excinfo.value.db_error_class
 
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             rows = _interactions_rows(
                 admin, write_harness.schema, resource_id="agent-1"
@@ -3052,7 +3049,7 @@ class TestBL2TenantRenderedOnSuccessAuditRows:
             set_current_user_id(None)
         assert result["visible_matched_count"] == 1
 
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             rows = _interactions_rows(
                 admin, write_harness.schema, resource_id="agent-1"
@@ -3106,7 +3103,7 @@ class TestBL2TenantRenderedOnSuccessAuditRows:
             set_current_user_id(None)
         assert row is not None
 
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             rows = _interactions_rows(
                 admin, write_harness.schema, resource_id="agent-1"
@@ -3169,7 +3166,7 @@ class TestBL2TenantRenderedOnSuccessAuditRows:
             set_current_user_id(None)
         assert result["visible_matched_count"] == 1
 
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             rows = _interactions_rows(
                 admin, write_harness.schema, resource_id="agent-1"
@@ -3274,7 +3271,7 @@ class TestBL3MultiPredicateRealPostgres:
             "never id-only sorted, never cumulative"
         )
 
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             rows = _interactions_rows(
                 admin, write_harness.schema, resource_id="agent-mp"
@@ -3533,7 +3530,7 @@ class TestMPAToGVerbatimRealPostgres:
             ids["G"],
         ]
 
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             # NOT _interactions_rows (its LIKE %:<resource_id>% filter
             # would miss P1's and P3's rows — neither predicate names a
@@ -3770,7 +3767,9 @@ class TestBL4RemainingGuards:
             "E-A: the count is the pre-UPDATE SELECT, not len(expired_ids)"
         )
         assert result["expired_ids"] == [], "A cannot expire B's row"
-        b_pair = await _acl_row_pair(_admin_engine(), write_harness.schema, "b-public")
+        b_pair = await _acl_row_pair(
+            _admin_engine(write_harness), write_harness.schema, "b-public"
+        )
         assert b_pair[0] is None
 
     async def test_w1_trace_id_and_stamps_on_modify_insert(
@@ -3816,7 +3815,7 @@ class TestBL4RemainingGuards:
         assert row["created_at_ms"] == t1, "X2/BL-C — never inherited from the old row"
         assert row["granted_at_ms"] == t1, "X2b"
         assert row["updated_at_ms"] == t1
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             with admin.begin() as conn:
                 conn.execute(text(f'SET search_path TO "{write_harness.schema}"'))
@@ -3856,7 +3855,7 @@ class TestBL4RemainingGuards:
         finally:
             set_current_user_id(None)
 
-        admin = _admin_engine()
+        admin = _admin_engine(write_harness)
         try:
             with admin.begin() as conn:
                 conn.execute(text(f'SET search_path TO "{write_harness.schema}"'))

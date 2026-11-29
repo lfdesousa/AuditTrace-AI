@@ -26,7 +26,6 @@ N3 revert the C4 second-engine fix (bare per-engine call)    -> G1 second-factor
 
 from __future__ import annotations
 
-import os
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -45,7 +44,6 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from audittrace import instrumentation
 from audittrace.config import _as_async_url
 from audittrace.db.postgres import URLPostgresFactory
-from tests._pg_ephemeral import start_ephemeral_postgres
 
 REQUIRED_KEYS = {
     "db.system",
@@ -57,20 +55,11 @@ REQUIRED_KEYS = {
 
 
 @pytest.fixture(scope="module")
-def pg_async_url() -> str:
-    url = os.environ.get("AUDITTRACE_TEST_POSTGRES_URL") or start_ephemeral_postgres(
-        "audittrace-otel-spans-pg-",
-        "otel_spans_ephemeral_pw",  # noqa: S106 - throwaway container credential
-        "audittrace_otel_spans",
-    )
-    if not url:
-        pytest.fail(
-            "G1 needs a real PostgreSQL and none is available: set "
-            "AUDITTRACE_TEST_POSTGRES_URL or make Docker available so "
-            "tests/_pg_ephemeral.py can start postgres:18.3. This is a FAILURE, "
-            "not a skip: a telemetry guard that skips guards nothing."
-        )
-    return _as_async_url(url)
+def pg_async_url(shared_postgres_url: str) -> str:
+    """G1 needs a real PostgreSQL: the suite's one shared server (a missing
+    Postgres FAILS in ``shared_postgres_url``: a telemetry guard that skips
+    guards nothing)."""
+    return _as_async_url(shared_postgres_url)
 
 
 @pytest.fixture

@@ -556,6 +556,10 @@ def test_parse_start_event(line, expected):
         # outside the wrapper (no own id): nothing is exempt, even labelled
         ("audittrace-console-store-pg-7", "run-1", "", True),
         ("audittrace-console-store-pg-7", "", "", True),
+        # the one session container of the shared-Postgres fixture
+        ("audittrace-shared-pg-7", "run-1", "run-1", False),
+        ("audittrace-shared-pg-7", "", "run-1", True),
+        ("audittrace-shared-pg-7", "run-2", "run-1", True),
         # not a product Postgres prefix: never foreign
         ("sovereign-loki", "", "run-1", False),
         ("busybox-probe", "run-1", "run-1", False),

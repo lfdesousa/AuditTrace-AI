@@ -35,10 +35,8 @@ from audittrace import config, dependencies
 from audittrace.db.rls import install_rls_listener, set_current_user_id
 from audittrace.server import create_app
 from tests.test_acl_ownership_rls import (
-    _ADMIN_URL,
     _APP_PASSWORD,
     _APP_ROLE,
-    _SKIP_REASON,
     _drop_schema,
     _StaticPostgresFactory,
 )
@@ -55,20 +53,19 @@ from tests.test_refusal_ingest import (
     _body,
 )
 
-pytestmark = pytest.mark.skipif(_ADMIN_URL is None, reason=_SKIP_REASON)
-
 OTHER_USER = "1c1dee5e-15d4-539f-bcae-48c58530d492"
 
 
 class Harness:
     """The real app wired to a throwaway schema as the application role."""
 
-    def __init__(self, schema: str, factory: Any, client: TestClient) -> None:
-        assert _ADMIN_URL is not None
+    def __init__(
+        self, schema: str, factory: Any, client: TestClient, admin_url: str
+    ) -> None:
         self.schema = schema
         self.factory = factory
         self.client = client
-        self.admin = create_engine(_ADMIN_URL, pool_pre_ping=True)
+        self.admin = create_engine(admin_url, pool_pre_ping=True)
 
     def all_rows(self) -> list[dict[str, Any]]:
         """Ground truth through the ADMIN connection (it bypasses RLS)."""
@@ -92,9 +89,8 @@ class Harness:
 
 @pytest_asyncio.fixture
 async def h(
-    test_container: Any, monkeypatch: pytest.MonkeyPatch
+    test_container: Any, monkeypatch: pytest.MonkeyPatch, shared_postgres_url: str
 ) -> AsyncIterator[Harness]:
-    assert _ADMIN_URL is not None
     monkeypatch.setenv("AUDITTRACE_REFUSAL_INGEST_WRITER", BFF)
     monkeypatch.setenv("AUDITTRACE_KEYCLOAK_ISSUER", ISSUER)
     monkeypatch.setenv("AUDITTRACE_KEYCLOAK_JWKS_URL", "http://keycloak.test/jwks")
@@ -108,8 +104,10 @@ async def h(
     monkeypatch.setattr("audittrace.auth._jwks_cache", {})
     monkeypatch.setattr("audittrace.auth._jwks_fetch_lock", None)
 
-    schema = _build_acl_write_schema()
-    admin_url = _ADMIN_URL.replace("postgresql+psycopg2://", "postgresql+asyncpg://")
+    schema = _build_acl_write_schema(shared_postgres_url)
+    admin_url = shared_postgres_url.replace(
+        "postgresql+psycopg2://", "postgresql+asyncpg://"
+    )
     app_url = f"postgresql+asyncpg://{_APP_ROLE}:{_APP_PASSWORD}{admin_url[admin_url.index('@') :]}"
     engine = create_async_engine(
         app_url,
@@ -134,7 +132,10 @@ async def h(
         ).scalar_one()
     assert (current, bypass) == (_APP_ROLE, False)
     harness = Harness(
-        schema, factory, TestClient(create_app(), raise_server_exceptions=False)
+        schema,
+        factory,
+        TestClient(create_app(), raise_server_exceptions=False),
+        shared_postgres_url,
     )
     try:
         yield harness
@@ -142,7 +143,7 @@ async def h(
         harness.client.close()
         harness.admin.dispose()
         await engine.dispose()
-        _drop_schema(schema)
+        _drop_schema(shared_postgres_url, schema)
         config.get_settings.cache_clear()
         set_current_user_id(None)
 

@@ -28,9 +28,6 @@ What is verified, each with the DB as the witness:
 
 from __future__ import annotations
 
-import os
-import sys
-import warnings
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -52,56 +49,14 @@ from audittrace.services.console_tool_favorites import (
     PostgresConsoleToolFavoritesService,
     ToolFavoritesDomain,
 )
-from tests._pg_ephemeral import start_ephemeral_postgres
 
 # ───────────────────── ephemeral postgres scaffolding ────────────────────
-# SPEC v3 §8: the throwaway-container bring-up now lives in one shared
-# helper (`tests/_pg_ephemeral.py`) so all three RLS proof files apply the
-# same non-durable flags; container name and DSN shape are unchanged.
+# The throwaway Postgres is the session fixture ``shared_postgres_url``
+# (tests/conftest.py): started on first use, never at import or collection, and
+# a missing Postgres FAILS (SQLite does not enforce RLS; this proof is REQUIRED).
 
 _APP_ROLE = "console_store_app"
 _APP_PASSWORD = "console_store_pw"  # noqa: S105 - throwaway container credential
-
-
-def _resolve_admin_url() -> str | None:
-    env_url = os.environ.get("AUDITTRACE_TEST_POSTGRES_URL")
-    if env_url:
-        return env_url
-    return start_ephemeral_postgres(
-        "audittrace-console-store-pg-",
-        "cs_ephemeral_pw",  # noqa: S106 - throwaway container credential
-        "audittrace_console_store",
-    )
-
-
-_ADMIN_URL = _resolve_admin_url()
-
-# A2 (fix round 1): a bare ``skipif`` degrades "4 passed" to "4 skipped" on a
-# TARGETED run of this file with no failure and no obviously-loud signal —
-# `make test`'s zero-skip gate (`scripts/check-no-skipped-tests.py`) catches
-# it on a FULL run, but SQLite does not enforce RLS
-# (`feedback_unit_tests_miss_rls`), so a targeted run of just this file is
-# the one place this specific proof could silently vanish and look, at a
-# glance, indistinguishable from "the proof ran and passed". Make the
-# degradation impossible to miss: a ``UserWarning`` (shown in pytest's
-# warnings summary on EVERY run, targeted or full, per ``pytest`` filterwarnings
-# not silencing it — see ``pyproject.toml``) plus a stderr banner at
-# collection time, in addition to the skip itself.
-_SKIP_REASON = (
-    "REAL-Postgres RLS proof SKIPPED (all 4 tests in this file) — Docker "
-    "and AUDITTRACE_TEST_POSTGRES_URL are both unavailable. SQLite does not "
-    "enforce RLS: this proof is REQUIRED, not optional, before the "
-    "console-store RLS claim can be trusted. Set AUDITTRACE_TEST_POSTGRES_URL "
-    "or make Docker available so a throwaway postgres:18.3 can be started."
-)
-if _ADMIN_URL is None:
-    warnings.warn(_SKIP_REASON, UserWarning, stacklevel=1)
-    print(
-        f"\n{'=' * 78}\n[RLS-PROOF-SKIPPED] {_SKIP_REASON}\n{'=' * 78}\n",
-        file=sys.stderr,
-    )
-
-pytestmark = pytest.mark.skipif(_ADMIN_URL is None, reason=_SKIP_REASON)
 
 
 def _rls_ddl(table: str) -> list[str]:
@@ -120,11 +75,10 @@ def _rls_ddl(table: str) -> list[str]:
 
 
 @pytest.fixture
-def schema() -> Any:
+def schema(shared_postgres_url: str) -> Any:
     """Fresh schema with the REAL console_tool_favorites DDL + RLS, plus
     a non-superuser app role that can log in. Dropped on teardown."""
-    assert _ADMIN_URL is not None
-    admin = create_engine(_ADMIN_URL, pool_pre_ping=True)
+    admin = create_engine(shared_postgres_url, pool_pre_ping=True)
     name = f"cs_{datetime.now().strftime('%H%M%S_%f')}"
     table = Base.metadata.tables["console_tool_favorites"]
     with admin.begin() as conn:
@@ -162,11 +116,12 @@ def schema() -> Any:
 
 
 @pytest_asyncio.fixture
-async def app_factory(schema: str) -> Any:
+async def app_factory(schema: str, shared_postgres_url: str) -> Any:
     """asyncpg engine connected AS THE APP ROLE, search_path pinned to the
     throwaway schema."""
-    assert _ADMIN_URL is not None
-    admin = _ADMIN_URL.replace("postgresql+psycopg2://", "postgresql+asyncpg://")
+    admin = shared_postgres_url.replace(
+        "postgresql+psycopg2://", "postgresql+asyncpg://"
+    )
     at = admin.index("@")
     app_url = f"postgresql+asyncpg://{_APP_ROLE}:{_APP_PASSWORD}{admin[at:]}"
     engine = create_async_engine(

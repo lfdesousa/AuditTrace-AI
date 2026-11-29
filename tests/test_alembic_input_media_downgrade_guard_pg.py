@@ -8,7 +8,7 @@ guard test can show none of them:
 (b) FORCE is on again after a REFUSED downgrade and after a SUCCESSFUL one;
 (c) a role that does not own the table fails closed: it raises, and nothing changes.
 
-Throwaway ``postgres:18.3`` (or ``AUDITTRACE_TEST_POSTGRES_URL``); the migrations are run
+The shared throwaway ``postgres:18.3`` (``shared_postgres_url``, or ``AUDITTRACE_TEST_POSTGRES_URL``); the migrations are run
 through alembic by a role that is NOT a superuser and owns the tables, as a deployment's
 migration role does. (c) is decided by the SERVER (only an owner may ALTER the table) and by
 transactional DDL; no edit of the migration makes it pass or fail, so it has no code neuter:
@@ -18,9 +18,7 @@ it pins the operating assumption the guard relies on.
 from __future__ import annotations
 
 import contextlib
-import os
 import uuid
-import warnings
 from collections.abc import Iterator
 from typing import Any
 
@@ -45,34 +43,10 @@ INSERT = text(
 )
 
 
-def _resolve_admin_url() -> str | None:
-    env_url = os.environ.get("AUDITTRACE_TEST_POSTGRES_URL")
-    if env_url:
-        return env_url
-    from tests._pg_ephemeral import start_ephemeral_postgres
-
-    return start_ephemeral_postgres(
-        "audittrace-image-slice-m040-pg-",
-        "image_slice_m040_ephemeral_pw",  # noqa: S106 - throwaway container credential
-        "postgres",
-    )
-
-
-_ADMIN_URL = _resolve_admin_url()
-_SKIP_REASON = (
-    "migration 040 downgrade-guard REAL-Postgres proof SKIPPED: Docker and "
-    "AUDITTRACE_TEST_POSTGRES_URL are both unavailable. This proof is REQUIRED "
-    "before the downgrade guard can be trusted."
-)
-if _ADMIN_URL is None:
-    warnings.warn(_SKIP_REASON, UserWarning, stacklevel=1)
-
 # CONSOLE-AUDIT-EVIDENCE: 041 now sits on 040. PostgreSQL DDL is transactional, so one
 # downgrade to the revision UNDER 040 runs 041 then 040 in one transaction; the guard's
 # refusal at 040 rolls 041's drop back too, which is what ``at_head`` below pins.
 BELOW_040 = "5b4bd766374f"
-
-pytestmark = pytest.mark.skipif(_ADMIN_URL is None, reason=_SKIP_REASON)
 
 
 class Lane:
@@ -135,10 +109,9 @@ class Lane:
 
 
 @pytest.fixture
-def lane() -> Iterator[Lane]:
-    assert _ADMIN_URL is not None
+def lane(shared_postgres_url: str) -> Iterator[Lane]:
     with contextlib.ExitStack() as stack:
-        yield Lane(_ADMIN_URL, stack)
+        yield Lane(shared_postgres_url, stack)
 
 
 class TestCountUnderForcedRowSecurity:

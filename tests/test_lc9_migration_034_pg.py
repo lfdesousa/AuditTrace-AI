@@ -22,9 +22,7 @@ RED; ``insert_pending_scan`` gaining ``tier="private"`` -> RT-13b RED.
 from __future__ import annotations
 
 import importlib.util
-import os
 import uuid
-import warnings
 from pathlib import Path
 from typing import Any
 
@@ -117,32 +115,7 @@ class TestMigration034Static:
         assert _CONSTRAINT not in {c.name for c in table.constraints}
 
 
-# ───────────────────────── throwaway postgres scaffolding ────────────────────
-
-
-def _resolve_admin_url() -> str | None:
-    env_url = os.environ.get("AUDITTRACE_TEST_POSTGRES_URL")
-    if env_url:
-        return env_url
-    from tests._pg_ephemeral import start_ephemeral_postgres
-
-    return start_ephemeral_postgres(
-        "audittrace-lc9-m034-pg-",
-        "lc9_m034_ephemeral_pw",  # noqa: S106 - throwaway container credential
-        "audittrace_lc9_m034",
-    )
-
-
-_ADMIN_URL = _resolve_admin_url()
-_SKIP_REASON = (
-    "LC-9 migration 034 REAL-Postgres proof SKIPPED: Docker and "
-    "AUDITTRACE_TEST_POSTGRES_URL are both unavailable. This proof is "
-    "REQUIRED before the CHECK can be trusted."
-)
-if _ADMIN_URL is None:
-    warnings.warn(_SKIP_REASON, UserWarning, stacklevel=1)
-
-pg = pytest.mark.skipif(_ADMIN_URL is None, reason=_SKIP_REASON)
+# ───────────── throwaway postgres: the session fixture ``shared_postgres_url`` ────────
 
 
 def _load_migration() -> Any:
@@ -235,16 +208,14 @@ class Schema:
 
 
 @pytest.fixture
-def schema():
-    assert _ADMIN_URL is not None
-    s = Schema(_ADMIN_URL)
+def schema(shared_postgres_url: str):
+    s = Schema(shared_postgres_url)
     try:
         yield s
     finally:
         s.drop()
 
 
-@pg
 class TestMigration034OnPostgres:
     """RT-13."""
 
@@ -332,7 +303,6 @@ def _user(sub: str) -> UserContext:
     )
 
 
-@pg
 class TestServiceAgainstTheLiveCheck:
     """The shipped service passes the CHECK on every private write it makes,
     and the PRE-LC-9 shape (a bare private key) is what the CHECK refuses."""
@@ -432,7 +402,6 @@ class TestServiceAgainstTheLiveCheck:
                 await session.commit()
 
 
-@pg
 class TestScanPipelineWritersUnderTheCheck:
     """RT-13b (ADDENDUM-1 S3): the four ``update(MemoryItem)`` writers key on
     ``id == scan_id``. A pending-scan row (``insert_pending_scan``, tier

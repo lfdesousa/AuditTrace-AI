@@ -14,16 +14,22 @@ what they prove.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import os
 import shutil
 import socket
 import subprocess
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 
 from sqlalchemy import create_engine, text
 
 from scripts.ci.pg_image import PG_TEST_IMAGE
+from tests._ephemeral_owner import owner_label_args as owner_label_args
+from tests._ephemeral_reaper import ReapReport as ReapReport
+from tests._ephemeral_reaper import (
+    reap_dead_owner_containers as reap_dead_owner_containers,
+)
 
 #: SPEC v3 §8 -- crash-durability only. Kept as one named tuple of flags so
 #: every ephemeral-Postgres caller in this repo uses the identical set (the
@@ -72,8 +78,12 @@ def start_ephemeral_postgres(name_prefix: str, password: str, db: str) -> str | 
     """Spin a throwaway, non-durable ``postgres:18.3`` container.
 
     Returns the ``postgresql+psycopg2://`` DSN, or ``None`` (caller should
-    skip) when Docker is unavailable. The container is ``--rm`` AND
-    force-removed via ``atexit`` so nothing survives the session.
+    skip) when Docker is unavailable. The container is ``--rm``, carries the
+    owner label the session-start reaper keys on (``tests._ephemeral_reaper``),
+    and is force-removed via ``atexit`` as a backstop. ``atexit`` does not run on
+    SIGKILL or SIGTERM, so a killed run is cleaned by the NEXT session's reaper;
+    prefer ``ephemeral_postgres`` (the container lives exactly as long as a
+    ``with`` block).
     """
     if shutil.which("docker") is None:
         return None
@@ -94,6 +104,7 @@ def start_ephemeral_postgres(name_prefix: str, password: str, db: str) -> str | 
                 "--name",
                 name,
                 *run_label_args(),
+                *owner_label_args(),
                 "-e",
                 f"POSTGRES_PASSWORD={password}",
                 "-e",
@@ -125,3 +136,21 @@ def start_ephemeral_postgres(name_prefix: str, password: str, db: str) -> str | 
             time.sleep(0.5)
     remove_ephemeral_container(name)
     return None
+
+
+@contextlib.contextmanager
+def ephemeral_postgres(name_prefix: str, password: str, db: str) -> Iterator[str]:
+    """A throwaway ``postgres:18.3`` whose life is the ``with`` block.
+
+    Raises ``RuntimeError`` when Docker or the container is unavailable (a
+    fixture turns that into a failure: the zero-skip policy has no skip here).
+    """
+    dsn = start_ephemeral_postgres(name_prefix, password, db)
+    if dsn is None:
+        raise RuntimeError(
+            "no ephemeral postgres:18.3 could be started (Docker unavailable?)"
+        )
+    try:
+        yield dsn
+    finally:
+        remove_ephemeral_container(f"{name_prefix}{os.getpid()}")

@@ -1,7 +1,8 @@
 """Fixtures for the LC-10a layer-I module (``test_lc10a_session_recall.py``).
 
-* ``admin_url`` - the postgres:18.3 server: ``AUDITTRACE_TEST_POSTGRES_URL``
-  first, then an ephemeral container, else the module FAILS (never skips);
+* ``admin_url`` - the postgres:18.3 server: the session fixture
+  ``shared_postgres_url`` (``AUDITTRACE_TEST_POSTGRES_URL`` first, then one
+  ephemeral container, else it FAILS, never skips);
 * ``db`` - a database built by ``alembic upgrade head`` plus its two
   NOSUPERUSER NOBYPASSRLS roles, dropped at teardown;
 * ``llama`` - the one substitute: a local HTTP server standing in for the LLM.
@@ -9,8 +10,6 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
 from collections.abc import Iterator
 from http.server import ThreadingHTTPServer
 
@@ -19,7 +18,6 @@ from sqlalchemy import create_engine, text
 
 from tests.integration._lc10a_support import (
     _APP_ROLE,
-    _PREFIX,
     _READER_ROLE,
     _alembic,
     _create_role,
@@ -30,25 +28,10 @@ from tests.integration._lc10a_support import (
 
 
 @pytest.fixture(scope="module")
-def admin_url() -> Iterator[str]:
-    """Server-level DSN (psycopg2). Env first, then ephemeral, else FAIL."""
-    env_url = os.environ.get("AUDITTRACE_TEST_POSTGRES_URL")
-    if env_url:
-        yield env_url
-        return
-    from tests._pg_ephemeral import start_ephemeral_postgres
-
-    url = start_ephemeral_postgres(_PREFIX, "lc10a_it_admin_pw", "postgres")
-    if url is None:
-        pytest.fail(
-            "AUDITTRACE_TEST_POSTGRES_URL unset and no ephemeral postgres:18.3 "
-            "(Docker absent?) - the LC-10a layer-I proof must run, never skip",
-            pytrace=False,
-        )
-    try:
-        yield url
-    finally:
-        subprocess.run(["docker", "rm", "-fv", f"{_PREFIX}{os.getpid()}"], check=False)
+def admin_url(shared_postgres_url: str) -> str:
+    """Server-level DSN (psycopg2): the suite's one shared Postgres (a missing
+    Postgres FAILS in ``shared_postgres_url``, never skips)."""
+    return shared_postgres_url
 
 
 @pytest.fixture(scope="module")

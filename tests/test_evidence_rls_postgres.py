@@ -35,17 +35,13 @@ from audittrace.integrity import content_hash
 from audittrace.server import create_app
 from tests._evidence_rig import get
 from tests.test_acl_ownership_rls import (
-    _ADMIN_URL,
     _APP_PASSWORD,
     _APP_ROLE,
-    _SKIP_REASON,
     _drop_schema,
     _run_migration_upgrade,
     _StaticPostgresFactory,
 )
 from tests.test_acl_write_path_rls import _build_acl_write_schema
-
-pytestmark = pytest.mark.skipif(_ADMIN_URL is None, reason=_SKIP_REASON)
 
 ALICE = "0b0cdd4d-04c3-428f-ab9d-37b47429c381"
 BOB = "1c1dee5e-15d4-539f-bcae-48c58530d492"
@@ -74,12 +70,13 @@ def _fields(user_id: str) -> dict[str, Any]:
 
 
 class Harness:
-    def __init__(self, schema: str, factory: Any, client: TestClient) -> None:
-        assert _ADMIN_URL is not None
+    def __init__(
+        self, schema: str, factory: Any, client: TestClient, admin_url: str
+    ) -> None:
         self.schema = schema
         self.factory = factory
         self.client = client
-        self.admin = create_engine(_ADMIN_URL, pool_pre_ping=True)
+        self.admin = create_engine(admin_url, pool_pre_ping=True)
 
     def seed_as_admin(self, user_id: str, message_id: str) -> None:
         fields = _fields(user_id)
@@ -124,18 +121,19 @@ class Harness:
 
 
 @pytest_asyncio.fixture
-async def h(test_container: Any) -> AsyncIterator[Harness]:
-    assert _ADMIN_URL is not None
+async def h(test_container: Any, shared_postgres_url: str) -> AsyncIterator[Harness]:
     config.get_settings.cache_clear()
-    schema = _build_acl_write_schema()
+    schema = _build_acl_write_schema(shared_postgres_url)
     # the shared builder stops before 021: the ORM ``tool_calls`` row carries the
     # broker-provenance columns the evidence route selects
-    boot = create_engine(_ADMIN_URL, pool_pre_ping=True)
+    boot = create_engine(shared_postgres_url, pool_pre_ping=True)
     with boot.begin() as conn:
         conn.execute(text(f'SET search_path TO "{schema}"'))
         _run_migration_upgrade(conn, "021_add_broker_provenance_to_tool_calls.py")
     boot.dispose()
-    admin_url = _ADMIN_URL.replace("postgresql+psycopg2://", "postgresql+asyncpg://")
+    admin_url = shared_postgres_url.replace(
+        "postgresql+psycopg2://", "postgresql+asyncpg://"
+    )
     app_url = f"postgresql+asyncpg://{_APP_ROLE}:{_APP_PASSWORD}{admin_url[admin_url.index('@') :]}"
     engine = create_async_engine(
         app_url,
@@ -159,7 +157,10 @@ async def h(test_container: Any) -> AsyncIterator[Harness]:
         ).one()
     assert (current, bypass) == (_APP_ROLE, False)  # fail closed, never skip
     harness = Harness(
-        schema, factory, TestClient(create_app(), raise_server_exceptions=False)
+        schema,
+        factory,
+        TestClient(create_app(), raise_server_exceptions=False),
+        shared_postgres_url,
     )
     try:
         yield harness
@@ -167,7 +168,7 @@ async def h(test_container: Any) -> AsyncIterator[Harness]:
         harness.client.close()
         harness.admin.dispose()
         await engine.dispose()
-        _drop_schema(schema)
+        _drop_schema(shared_postgres_url, schema)
         config.get_settings.cache_clear()
         set_current_user_id(None)
 

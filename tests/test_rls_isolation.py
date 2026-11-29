@@ -1,16 +1,15 @@
 """Integration tests for Phase 4 Postgres RLS policies.
 
-These tests connect to the running ``sovereign-postgres`` container
-(port 15432 on the host, standard Phase 7a smoke test environment)
-and verify that the migration-005 RLS policies actually block
+These tests connect to the suite's shared Postgres (the session fixture
+``shared_postgres_url``: CI's service container, or a throwaway
+``postgres:18.3``) and verify that the migration-005 RLS policies actually block
 cross-user reads at the infrastructure layer. They complement
 ``test_rls.py`` which covers the unit contract of the ContextVar +
 listener in isolation.
 
-**Skip behaviour:** the module-level fixture probes TCP reachability
-to port 15432 at collect time. If the port is closed the entire file
-is skipped with a clear reason so CI environments without the stack
-up don't see red tests.
+**No Postgres, no pass:** if neither ``AUDITTRACE_TEST_POSTGRES_URL`` nor Docker
+is available the fixture FAILS (zero-skip policy: SQLite has no RLS, so a
+skipped proof would read as a pass).
 
 **Isolation:** every test creates a fresh throwaway schema and runs
 the full migration chain inside it, so the live ``audittrace``
@@ -45,117 +44,29 @@ the session, so RLS actually applies to the test queries.
 
 from __future__ import annotations
 
-import os
 from datetime import datetime
-from urllib.parse import urlparse
 
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from audittrace.db.rls import install_rls_listener, set_current_user_id
-from tests._pg_ephemeral import start_ephemeral_postgres
 
 # ───────────────────── Ephemeral Postgres scaffolding ───────────────────────
-# Classic setup/teardown: RLS needs a REAL Postgres (SQLite has no
-# row-level-security / set_config GUCs). SPEC v3 §8 (fast neuter harness):
-# the throwaway-container bring-up itself now lives in the shared
-# `tests/_pg_ephemeral.py` helper (all three RLS-proof files apply the same
-# non-durable flags there); container name and DSN shape are unchanged --
-# the same bring-up -> validate -> destroy discipline as the cloud rigs,
-# zero leftover state.
-
-# Standard local test-PG container (audittrace-test-pg) credentials:
-# postgres/test-pg-pass on :15432, DB audittrace. Used as the fallback
-# when neither the env var nor secrets/postgres_password.txt is present.
-_DEFAULT_TEST_PG_URL = (
-    "postgresql+psycopg2://postgres:test-pg-pass@localhost:15432/audittrace"
-)
-
-
-def _resolve_test_postgres_url() -> str | None:
-    """Pick a Postgres URL for the RLS integration tests.
-
-    Priority:
-      1. ``AUDITTRACE_TEST_POSTGRES_URL`` env var — explicit, always wins.
-      2. Legacy docker-compose port ``localhost:15432`` with a password
-         from ``secrets/postgres_password.txt``. Kept so a developer who
-         still runs the sidecar compose postgres gets no skips.
-      3. Returns ``None`` when neither is viable — tests skip.
-
-    The URL must use the ``postgresql+psycopg2://`` scheme; SQLAlchemy
-    handles the rest. For the k3s-era stack, expose the in-cluster
-    Postgres locally with a port-forward and set the env var:
-
-        kubectl -n audittrace port-forward svc/audittrace-postgresql \\
-                15432:5432 &
-        export AUDITTRACE_TEST_POSTGRES_URL=\\
-            postgresql+psycopg2://postgres:<pw>@localhost:15432/audittrace
-    """
-    env_url = os.environ.get("AUDITTRACE_TEST_POSTGRES_URL")
-    if env_url:
-        return env_url
-
-    # No explicit DSN → bring up a throwaway postgres:18.3 container (setup),
-    # torn down at session end (teardown). Returns None when Docker is
-    # unavailable so the suite degrades to skip, never to a false failure
-    # against whatever happens to be squatting on :15432.
-    return start_ephemeral_postgres(
-        "audittrace-rls-pg-",
-        "rls_ephemeral_pw",  # noqa: S106 - throwaway container credential
-        "audittrace_rls",
-    )
-
-
-# Default test-PG container (audittrace-test-pg) credentials. The legacy
-# branch above requires secrets/postgres_password.txt + an ``audittrace``
-# role; the standard local container exposes ``postgres``/``test-pg-pass``
-# on :15432 with DB ``audittrace``. Fall back to it so the RLS integration
-# tests run against the live container without extra wiring.
-_DEFAULT_TEST_PG_URL = (
-    "postgresql+psycopg2://postgres:test-pg-pass@localhost:15432/audittrace"
-)
-
-
-_RESOLVED_URL = _resolve_test_postgres_url()
-
-
-def _postgres_url_parts() -> tuple[str, int]:
-    """Parse ``_RESOLVED_URL`` into (host, port) for log / skip messages."""
-    if _RESOLVED_URL is None:
-        return ("?", 0)
-    parsed = urlparse(_RESOLVED_URL.replace("postgresql+psycopg2", "postgresql"))
-    return (parsed.hostname or "?", parsed.port or 0)
-
-
-POSTGRES_HOST, POSTGRES_PORT = _postgres_url_parts()
-
-
-pytestmark = pytest.mark.skipif(
-    _RESOLVED_URL is None,
-    reason=(
-        "No test Postgres available. Set AUDITTRACE_TEST_POSTGRES_URL, or "
-        "start a compatible Postgres on localhost:15432 with a password at "
-        "secrets/postgres_password.txt. "
-        "For k3s: `kubectl -n audittrace port-forward svc/audittrace-postgresql "
-        "15432:5432 &` and export AUDITTRACE_TEST_POSTGRES_URL."
-    ),
-)
-
+# RLS needs a REAL Postgres (SQLite has no row-level-security / set_config
+# GUCs). The bring-up lives in the session fixture ``shared_postgres_url``
+# (tests/conftest.py, helper tests/_pg_ephemeral.py): started on first use, never
+# at import or collection, removed with the session.
 
 # ───────────────────────────── Helpers ──────────────────────────────────────
 
 
-def _admin_engine():
+def _admin_engine(admin_url: str):
     """Engine connected as the schema owner so fixture setup/teardown
-    can create and drop throwaway schemas. Uses the URL resolved by
-    ``_resolve_test_postgres_url`` — so the same test file runs against
-    the docker-compose sidecar, a k3s port-forward, or a CI-provisioned
-    DB, determined by env."""
-    assert _RESOLVED_URL is not None, (
-        "pytestmark should have skipped the module when the URL is None"
-    )
-    return create_engine(_RESOLVED_URL, pool_pre_ping=True)
+    can create and drop throwaway schemas. The URL is the session fixture
+    ``shared_postgres_url``, so the same test file runs against CI's service
+    Postgres (``AUDITTRACE_TEST_POSTGRES_URL``) or a throwaway container."""
+    return create_engine(admin_url, pool_pre_ping=True)
 
 
 _TEST_ROLE = "rls_test_role"
@@ -282,11 +193,11 @@ def _drop_schema(engine, schema: str) -> None:
 
 
 @pytest.fixture
-def scoped_engine():
+def scoped_engine(shared_postgres_url):
     """Real Postgres engine against a throwaway schema populated with
     the three RLS-protected tables and a non-superuser test role.
     Teardown drops the schema."""
-    engine = _admin_engine()
+    engine = _admin_engine(shared_postgres_url)
     schema = f"rls_test_{datetime.now().strftime('%H%M%S_%f')}"
     try:
         _ensure_test_role(engine)

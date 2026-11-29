@@ -40,16 +40,15 @@ from audittrace.services.memory_manifest import (
     MemoryManifestService,
     _is_unique_violation,
 )
-from tests.test_lc9_migration_034_pg import _ADMIN_URL, Schema, pg
+from tests.test_lc9_migration_034_pg import Schema
 
 A, B = "user-a", "user-b"
 
 
 @pytest.fixture
-def pgs() -> Iterator[Schema]:
+def pgs(shared_postgres_url: str) -> Iterator[Schema]:
     """A fresh schema on the shared throwaway postgres:18.3 (see the 034 module)."""
-    assert _ADMIN_URL is not None
-    s = Schema(_ADMIN_URL)
+    s = Schema(shared_postgres_url)
     try:
         yield s
     finally:
@@ -60,7 +59,6 @@ def _svc(pgs: Schema) -> MemoryManifestService:
     return MemoryManifestService(async_sessionmaker(pgs.async_engine))
 
 
-@pg
 class TestCopyForwardOnPostgres:
     @pytest.mark.parametrize("verb", ["update", "create"])
     async def test_copy_forward_is_one_transaction(
@@ -120,7 +118,6 @@ def _ctx(sub: str) -> Any:
     )
 
 
-@pg
 class TestConcurrentCopyForwardOnPostgres:
     async def test_simultaneous_copy_forward_one_winner_one_conflict(
         self, pgs: Schema
@@ -199,7 +196,6 @@ class TestConcurrentCopyForwardOnPostgres:
         assert not _is_unique_violation(ei.value)
 
 
-@pg
 class TestPdfMetadataOnPostgres:
     async def test_foreign_legacy_pdf_row_refused_by_service(self, pgs: Schema) -> None:
         pgs.insert(key="scan.pdf", created_by_user_id=A)  # legacy private

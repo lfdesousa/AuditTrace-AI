@@ -100,6 +100,7 @@ _PRODUCT_PG_CONTAINER_PREFIXES = (
     "audittrace-acl-wu2a-pg-",
     "audittrace-rls-pg-",
     "audittrace-console-store-pg-",
+    "audittrace-shared-pg-",
 )
 
 

@@ -76,14 +76,10 @@ from audittrace.db.rls import set_current_user_id
 # tell that from a plain import and flags the later parameter uses as
 # "redefinition" (F811); each use is annotated below.
 from tests.test_rls_isolation import (  # noqa: F401
-    _RESOLVED_URL,
     _as_test_role,
-    pytestmark,  # re-exported skip marker — applies module-wide
     scoped_engine,
     session_factory,
 )
-
-__all__ = ["pytestmark"]
 
 
 @pytest.fixture
