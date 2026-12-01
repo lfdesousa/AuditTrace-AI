@@ -48,7 +48,53 @@ async def proxy_chat_completions(
     message_id: str | None = None,
 ) -> StreamingResponse:
     """Forward ``raw_body`` unchanged to the orchestrator's
-    ``/v1/chat/completions`` and stream the response back byte-identical.
+    ``/v1/chat/completions`` and stream the response back byte-identical."""
+    return await _proxy_post(
+        settings.orchestrator_chat_path,
+        raw_body,
+        content_type,
+        minted_token,
+        settings,
+        http_client,
+        session_id,
+        message_id,
+    )
+
+
+async def proxy_images_generations(
+    raw_body: bytes,
+    content_type: str,
+    minted_token: str,
+    settings: Settings,
+    http_client: httpx.AsyncClient,
+    session_id: str | None = None,
+    message_id: str | None = None,
+) -> StreamingResponse:
+    """Forward ``raw_body`` unchanged to the orchestrator's audited
+    ``/v1/images/generations`` (IMAGES-AUDITED); same rules as the chat proxy."""
+    return await _proxy_post(
+        settings.orchestrator_images_path,
+        raw_body,
+        content_type,
+        minted_token,
+        settings,
+        http_client,
+        session_id,
+        message_id,
+    )
+
+
+async def _proxy_post(
+    path: str,
+    raw_body: bytes,
+    content_type: str,
+    minted_token: str,
+    settings: Settings,
+    http_client: httpx.AsyncClient,
+    session_id: str | None,
+    message_id: str | None,
+) -> StreamingResponse:
+    """The one transparent POST proxy behind both routes.
 
     Uses ``httpx``'s explicit build-request/send(stream=True) pair (not
     ``client.stream(...)`` as an ``async with``) so the upstream response
@@ -59,7 +105,7 @@ async def proxy_chat_completions(
     exhausted (or the client disconnects), via the ``finally`` in
     :func:`_relay_body`.
     """
-    url = settings.orchestrator_base_url.rstrip("/") + settings.orchestrator_chat_path
+    url = settings.orchestrator_base_url.rstrip("/") + path
     headers = {
         "Authorization": f"Bearer {minted_token}",
         "Content-Type": content_type or "application/json",

@@ -148,7 +148,9 @@ LABELS: dict[str, str] = {
     "/console/tool-favorites": "console_tool_favorites",
     "/console/evidence": "console_evidence",
 }
-NOT_PROXIES = {"/health", "/v1/chat/completions"}
+# The image route (IMAGES-AUDITED) is a twin of the chat route, not a ``route_last_resort``
+# proxy: its refusals are pinned by ``tests/bff/test_images_route.py`` over the chat catalogue.
+NOT_PROXIES = {"/health", "/v1/chat/completions", "/v1/images/generations"}
 
 Respond = Callable[[httpx.Request], httpx.Response]
 

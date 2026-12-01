@@ -724,7 +724,7 @@ def _expected_body(refusal: Refusal) -> dict[str, Any]:
 _EVENT = re.compile(
     r"^chat\.refused code=(?P<code>\S+) status=(?P<status>\d{3}) sub=(?P<sub>\S+) "
     r"session_id=(?P<session_id>\S+) inbound_trace_id=(?P<inbound_trace_id>\S+) "
-    r"cause=(?P<cause>.*)$",
+    r"route=(?P<route>\S+) cause=(?P<cause>.*)$",
     re.DOTALL,
 )
 
@@ -770,6 +770,7 @@ def test_refusal_logs_exactly_one_event(
         "sub": expected_sub,
         "session_id": SESSION_ID,
         "inbound_trace_id": INBOUND_TRACE_ID,
+        "route": "chat",  # IMAGES-AUDITED: the event gains the route it refused
         "cause": "",
     }
     assert events[0]["cause"].strip() != ""

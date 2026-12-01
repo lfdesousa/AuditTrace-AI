@@ -168,6 +168,20 @@ header or a Keycloak response is interpolated (`bff/chat_refusals.py`).
 | `internal_error` | 500 | the last resort (`bff/chat_last_resort.py`): an exception nobody foresaw |
 
 Each refused turn logs one `chat.refused` event (code, status, verified `sub`,
-`session_id`, the caller's `inbound_trace_id`, cause). The memory server's own
+`session_id`, the caller's `inbound_trace_id`, `route`, cause). The memory server's own
 answers are relayed untouched. The chart bounds the fork's retries for this
 endpoint with `console.librechat.endpointMaxRetries` (default 1).
+
+## Image route (IMAGES-AUDITED)
+
+`POST /v1/images/generations` is the chat route's twin: the same inbound validation, the
+same caller pre-check, and the same token exchange (all six `CHAT_SCOPES`, from the chat
+audience, bounded by the chat ceiling), then the body is proxied byte-identical to the
+memory server's audited `/v1/images/generations`. A sign-in that holds only
+`audittrace:query` cannot generate images through the console.
+
+The refusals are the chat catalogue's: same codes, statuses, types and challenges. Only the
+sentence changes (`bff/images_refusals.py`: "This sign-in cannot generate images", "Image
+generation is temporarily unavailable"), and a refused call is recorded at the memory server
+as `route: "images"`. Roll the memory server out BEFORE the BFF: an older server answers 422
+to that record (the refusal row is lost, one WARNING, the answer is unchanged).

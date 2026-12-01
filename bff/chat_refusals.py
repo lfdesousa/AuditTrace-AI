@@ -14,8 +14,9 @@ from collections.abc import Mapping
 
 from fastapi.responses import JSONResponse
 
-from bff.chat_refusal import ChatRefusal
+from bff.chat_refusal import ChatRefusal, RouteName
 from bff.exchange_failure import ExchangeFailure
+from bff.images_refusals import for_route
 from bff.inbound_token_failure import InboundTokenFailure
 from bff.message_id import is_valid_message_id
 
@@ -130,8 +131,13 @@ def refuse(
     *,
     sub: str | None,
     cause: object,
+    route: RouteName = "chat",
 ) -> JSONResponse:
     """Log the one ``chat.refused`` event and build the answer.
+
+    ``route`` is the BFF route being refused (``chat`` or ``images``): the event keeps its
+    name and carries ``route=<route>``; the answer keeps its code, status, type and
+    challenge and takes the route's wording (``bff.images_refusals``).
 
     ``sub`` is given only when it comes from a verified token. The session id
     and trace id are the caller's own correlation values: logged only in their
@@ -142,12 +148,13 @@ def refuse(
     logger.log(
         logging.WARNING if refusal.status < 500 else logging.ERROR,
         "chat.refused code=%s status=%d sub=%s session_id=%s inbound_trace_id=%s "
-        "cause=%s",
+        "route=%s cause=%s",
         refusal.code,
         refusal.status,
         sub or "-",
         _session_id(headers),
         _inbound_trace_id(headers),
+        route,
         " ".join(str(cause).split()),
     )
-    return refusal.response()
+    return for_route(refusal, route).response()

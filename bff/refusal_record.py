@@ -22,6 +22,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from bff import chat_refusals
+from bff.chat_refusal import RouteName
 from bff.config import Settings
 
 logger = logging.getLogger(__name__)
@@ -62,14 +63,18 @@ async def send(
     subject_token: str,
     headers: Mapping[str, str],
     *,
+    route: RouteName,
     code: str,
     status: int,
 ) -> None:
-    """POST the record. Every failure ends in one WARNING, never an exception."""
+    """POST the record. Every failure ends in one WARNING, never an exception.
+
+    ``route`` has no default: a route that forgets it raises ``TypeError`` at its first
+    call instead of recording its refusal as a chat refusal."""
     session_id = chat_refusals._session_id(headers)
     trace_id = chat_refusals._inbound_trace_id(headers)
     body = {
-        "route": "chat",
+        "route": route,
         "code": code,
         "http_status": status,
         "subject_token": subject_token,
@@ -106,13 +111,15 @@ def arm(
     settings: Settings,
     subject_token: str,
     sub: str,
+    *,
+    route: RouteName,
 ) -> None:
     """Called once the caller's token is verified: from here on a refusal of
     this request can be recorded (``sub`` is the verified user, for the rate
-    bound only; it is never sent)."""
+    bound only; it is never sent). ``route`` is the route being refused."""
     if settings.refusal_record_enabled:
         request.state.refusal_recorder = functools.partial(
-            send, http_client, settings, subject_token, request.headers
+            send, http_client, settings, subject_token, request.headers, route=route
         )
         request.state.refusal_rate = (sub, settings.refusal_record_max_per_minute)
 
