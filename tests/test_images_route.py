@@ -672,6 +672,17 @@ class TestO8TheAuditListServesOutputMedia:
         assert rows[0]["output_media"]["upstream_host"] == served.host
 
 
+class TestS7TheSharedDecoder:
+    def test_the_digest_decodes_with_the_chat_routes_decoder(self) -> None:
+        """S7 / M6: one strict base64 decoder for every image the audit names; a second,
+        lenient one would hash different bytes than the one the chat path reads."""
+        from audittrace.media import digest as media_digest
+        from audittrace.services.images import response_digest
+
+        assert response_digest._decode is media_digest._decode
+        assert response_digest._decode("!!not-base64!!") == b""
+
+
 class TestAC10OpenAICompatibility:
     async def test_the_success_response_is_the_openai_shape(
         self, client: Any, served: FakeUpstream
