@@ -187,6 +187,90 @@ export-time scrub drops data-URL payloads and runs of more than 128 characters o
 standard-alphabet base64 from every string; a shorter run, a URL-safe run or one broken into short
 lines, written in text, stays.
 
+## 4. `output_media`: the images a generation call returned (second optional field)
+
+`POST /v1/images/generations` writes one row per call with `event_class` `image_gen`. The images
+it returned are named in `output_media` (migration 042, may be null): the position, the MIME
+type read from the image bytes, the decoded size in bytes and the SHA-256 of the decoded bytes of
+every image, and the upstream host. The bytes themselves are never stored. `answer` holds the
+upstream's revised prompt, or the empty string.
+
+`output_media` joins `input_media` as an **optional** hashed field: it is hashed, as its stored
+text, **only when it is not null**. A row whose `output_media` is null hashes exactly as it did
+before this field existed: no existing hash changes. The recipe, which covers both optional
+fields and is the text served under `integrity.hash_inputs` (it replaces the one-field text,
+which stays correct for every row whose `output_media` is null):
+
+```python
+payload = {k: interaction[k] for k in hashed_fields}
+for name in ("input_media", "output_media"):
+    if interaction.get(name) is not None:
+        payload[name] = json.dumps(interaction[name], sort_keys=True, separators=(",", ":"))
+recompute = sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str))
+```
+
+Worked example. This row writes `"input_media": null` and the following `output_media`:
+
+<!-- example-row-output -->
+```json
+{
+ "project": "default",
+ "source": "librechat",
+ "question": "a lighthouse at dusk",
+ "answer": "",
+ "prompt_tokens": 0,
+ "completion_tokens": 0,
+ "timestamp": "2026-12-01T09:00:00.000000",
+ "session_id": "console-session-7",
+ "model": "flux",
+ "user_id": "00000000-0000-4000-8000-000000000001",
+ "status": "success",
+ "failure_class": null,
+ "error_detail": null,
+ "duration_ms": 2200,
+ "trace_id": "00000000000000000000000000000002",
+ "event_class": "image_gen",
+ "output_media": {
+  "images": [
+   {
+    "index": 0,
+    "mime": "image/jpeg",
+    "bytes": 63821,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000002"
+   }
+  ],
+  "upstream_host": "images.example.test"
+ }
+}
+```
+
+The stored text of `output_media` is:
+
+```text
+{"images":[{"bytes":63821,"index":0,"mime":"image/jpeg","sha256":"0000000000000000000000000000000000000000000000000000000000000002"}],"upstream_host":"images.example.test"}
+```
+
+The recipe above gives:
+
+<!-- example-hash-output -->
+```text
+98d70ddc3344770913a0b99db96d5ab4adae313b5d566a7cff6974c8999a5bea
+```
+
+The same row without `output_media` hashes to `bf981ae665a9cdf5cb2ecfbfe6a67c0dfd63fd89be85962d7d40419fbb3c8e12`.
+
+**Verifiers written for the `input_media`-only recipe** keep verifying every row whose
+`output_media` is null. For an image-generation row they compute the hash without `output_media`
+and report a mismatch although the row is intact; the same false mismatch appears if the server
+is rolled back to an earlier release while such rows exist. The schema downgrade refuses to remove
+the field while any row records an image.
+
+`rows` of the evidence document: `GET /evidence/messages/{client_message_id}` also returns `rows`,
+every one of your rows of that message in ascending `id` order (at most the newest 50;
+`rows_truncated` says when the bound cut), each as the same `interaction` and `integrity` objects
+the top level carries. A console message that calls an image tool has three rows: the turn that
+calls the tool, the image row and the final turn.
+
 ## The evidence routes recompute this hash for you
 
 `GET /evidence/messages/{client_message_id}` and `GET /evidence/interactions/{id}` (scope

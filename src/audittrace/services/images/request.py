@@ -1,0 +1,116 @@
+"""Validate the caller's request and build the body sent upstream (IMAGES-AUDITED 4.2).
+
+Every refusal is an ``ImagesError`` ``images_bad_request`` (400) with FIXED text: the
+prompt, the size and any other caller value are never echoed into the answer or the audit
+detail (an over-long prompt is stored as its length and sha256 only, S4).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+from audittrace.config import Settings
+from audittrace.services.images.errors import ImagesError
+
+#: The one ``response_format`` the gateway can hash. An absent value is set to it (S9).
+B64 = "b64_json"
+
+
+def _bad(
+    message: str, *, param: str, question: str | None = None, detail: str | None = None
+) -> ImagesError:
+    return ImagesError(
+        "images_bad_request",
+        400,
+        message,
+        error_detail=detail,
+        param=param,
+        question=question,
+    )
+
+
+def model_of(payload: Any) -> str:
+    """The requested model as text (``""`` when absent or not text)."""
+    model = payload.get("model") if isinstance(payload, dict) else None
+    return model if isinstance(model, str) else ""
+
+
+def question_of(payload: Any, settings: Settings) -> str:
+    """What the row stores as ``question``: the prompt when it is text within the cap,
+    else ``""`` (an over-long or non-text prompt is never stored)."""
+    prompt = payload.get("prompt") if isinstance(payload, dict) else None
+    if isinstance(prompt, str) and len(prompt) <= settings.images_max_prompt_chars:
+        return prompt
+    return ""
+
+
+def validate(payload: Any, settings: Settings) -> None:
+    """Raise ``images_bad_request`` unless the request is one this deployment serves."""
+    if not isinstance(payload, dict):
+        raise _bad("The request body must be a JSON object.", param="body")
+    if not model_of(payload):
+        raise _bad("'model' is required and must be a string.", param="model")
+    prompt = payload.get("prompt")
+    if not isinstance(prompt, str) or not prompt:
+        raise _bad(
+            "'prompt' is required and must be a non-empty string.", param="prompt"
+        )
+    if len(prompt) > settings.images_max_prompt_chars:
+        raise _bad(
+            f"'prompt' is longer than the {settings.images_max_prompt_chars} "
+            "characters this deployment accepts.",
+            param="prompt",
+            question="",
+            detail=json.dumps(
+                {
+                    "prompt_chars": len(prompt),
+                    "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+        )
+    if "n" in payload:
+        n = payload["n"]
+        if (
+            not isinstance(n, int)
+            or isinstance(n, bool)
+            or not 1 <= n <= settings.images_max_n
+        ):
+            raise _bad(
+                f"'n' must be an integer from 1 to {settings.images_max_n}.", param="n"
+            )
+    if "size" in payload and payload["size"] not in settings.images_allowed_sizes:
+        raise _bad(
+            "'size' is not one of the sizes this deployment accepts: "
+            + ", ".join(settings.images_allowed_sizes)
+            + ".",
+            param="size",
+        )
+    if payload.get("response_format", B64) != B64:
+        raise _bad(
+            f"'response_format' other than '{B64}' is not supported: this gateway "
+            "records every image by its hash and does not fetch URLs.",
+            param="response_format",
+        )
+
+
+def pseudonym(sub: str) -> str:
+    """Stable, non-reversible id of the caller for the provider's ``user`` field."""
+    return hashlib.sha256(sub.encode()).hexdigest()[:16]
+
+
+def upstream_body(
+    payload: dict[str, Any], settings: Settings, sub: str
+) -> dict[str, Any]:
+    """The validated request, forwarded with unknown fields kept (ADR-024 spirit), except
+    that ``response_format`` is ``b64_json``, ``size`` defaults to the first allowed size
+    and ``user`` is the pseudonym of ``sub`` (never the raw ``sub`` or any email)."""
+    body = dict(payload)
+    body["response_format"] = B64
+    if "size" not in body and settings.images_allowed_sizes:
+        body["size"] = settings.images_allowed_sizes[0]
+    body["user"] = pseudonym(sub)
+    return body

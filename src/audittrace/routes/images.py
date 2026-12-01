@@ -1,0 +1,283 @@
+"""``POST /v1/images/generations``: an audited, OpenAI-compatible image route (IMAGES-AUDITED).
+
+A client that asks an image provider directly leaves the audit trail. This route puts the
+call back inside it: ONE ``interactions`` row per call (success, refusal, upstream error)
+with ``event_class="image_gen"``, one ``images.generate`` span and one metric increment.
+The generated image is recorded by its SHA-256, MIME type (from the magic bytes) and decoded
+size in ``output_media`` (migration 042), never by its bytes; the response body is the
+upstream body, byte for byte.
+
+Flow: bind the console ids -> read the body -> resolve the upstream (501 when the model has
+none) -> validate (400) -> call the upstream through the shared client (bounded, trace
+headers suppressed) -> digest the body OFF the event loop -> persist -> answer. Any
+``ImagesError`` on the way becomes an OpenAI-shaped error AND a ``status="failed"`` row.
+``chat.py`` is reused, not changed: ``_persist_interaction`` for the row,
+``_openai_error_body`` for the envelope.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import time
+from typing import Any
+
+import httpx
+from fastapi import APIRouter, Depends, Request, Security
+from fastapi.responses import JSONResponse, Response
+
+from audittrace import telemetry
+from audittrace.auth import require_user, validate_jwt
+from audittrace.config import Settings, get_settings
+from audittrace.identity import UserContext
+from audittrace.routes._message_id_bind import bound_message_id, header_message_id
+from audittrace.routes._session_bind import header_session_id
+from audittrace.routes.chat import (
+    _detect_source,
+    _openai_error_body,
+    _persist_interaction,
+    _resolve_project,
+    _resolve_session_id,
+)
+from audittrace.routes.memory_scan import EVENT_CLASS_IMAGE_GEN
+from audittrace.services.console_store._context import bound_session_id
+from audittrace.services.images import request as images_request
+from audittrace.services.images import upstream
+from audittrace.services.images.errors import FAILURE_CLASSES, ImagesError
+from audittrace.services.images.metric import record_generation
+from audittrace.services.images.response_digest import ResponseDigest, digest_response
+from audittrace.services.images.route import (
+    ResolvedRoute,
+    resolve_route,
+    route_label,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+#: The longest model text recorded on a row or a span.
+_MODEL_CHARS = 128
+
+
+def get_images_client(request: Request) -> httpx.AsyncClient:
+    """The shared, keep-alive client the lifespan builds (and closes) for image upstreams.
+
+    Absent only when the app was started without its lifespan: a startup-ordering bug,
+    never a request-time condition to paper over.
+    """
+    client: httpx.AsyncClient | None = getattr(request.app.state, "images_client", None)
+    if client is None:
+        raise RuntimeError(
+            "images client not initialised: the app lifespan has not run"
+        )
+    return client
+
+
+def _canonical(value: dict[str, Any]) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _output_media(digest: ResponseDigest, host: str) -> str:
+    """The canonical JSON stored in ``interactions.output_media`` (ADDENDUM-1 B.1)."""
+    return _canonical(
+        {
+            "images": [image.as_record() for image in digest.images],
+            "upstream_host": host,
+        }
+    )
+
+
+def _error_response(error: ImagesError) -> JSONResponse:
+    return JSONResponse(
+        status_code=error.status,
+        content=_openai_error_body(
+            error.message,
+            error.failure_class,
+            type_=(
+                "not_supported"
+                if error.status == 501
+                else "invalid_request_error"
+                if error.status == 400
+                else "api_error"
+            ),
+            param=error.param,
+            status=error.status,
+        ),
+    )
+
+
+async def _write_row(
+    *,
+    request: Request,
+    user: UserContext,
+    payload: Any,
+    model: str,
+    session_id: str | None,
+    started: float,
+    question: str,
+    answer: str = "",
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    failure_class: str | None = None,
+    error_detail: str | None = None,
+    output_media: str | None = None,
+) -> None:
+    """The ONE writer of this route's rows. A failure class outside the closed set is a
+    programming error and is refused before anything is written."""
+    if failure_class is not None and failure_class not in FAILURE_CLASSES:
+        raise ValueError(f"unknown images failure_class: {failure_class!r}")
+    await _persist_interaction(
+        _resolve_project(request, payload if isinstance(payload, dict) else {}),
+        _detect_source(request),
+        question,
+        answer,
+        prompt_tokens,
+        completion_tokens,
+        session_id,
+        model[:_MODEL_CHARS],
+        user.user_id,
+        status="failed" if failure_class else "success",
+        failure_class=failure_class,
+        error_detail=error_detail,
+        duration_ms=int((time.perf_counter() - started) * 1000),
+        event_class=EVENT_CLASS_IMAGE_GEN,
+        output_media=output_media,
+    )
+
+
+def _span_attributes(
+    user: UserContext,
+    model: str,
+    route: ResolvedRoute | None,
+    digest: ResponseDigest | None,
+    failure_class: str | None,
+) -> dict[str, Any]:
+    """Names only: never the prompt, the base64, a key or a header value."""
+    attributes: dict[str, Any] = {
+        "gen_ai.operation.name": "image_generation",
+        "gen_ai.request.model": model[:_MODEL_CHARS],
+        "user.id": user.user_id,
+        "langfuse.user.id": user.user_id,
+    }
+    if route is not None:
+        attributes["server.address"] = route.host
+    if digest is not None:
+        attributes["audittrace.images.count"] = len(digest.images)
+        attributes["audittrace.images.bytes_total"] = sum(i.size for i in digest.images)
+    if failure_class is not None:
+        attributes["audittrace.images.failure_class"] = failure_class
+    return attributes
+
+
+@router.post("/images/generations", response_model=None)
+async def generate_images(
+    request: Request,
+    client: httpx.AsyncClient = Depends(get_images_client),
+    _auth: dict[str, Any] = Security(validate_jwt, scopes=["audittrace:query"]),
+    user: UserContext = Depends(require_user),
+) -> Response:
+    """Generate an image through the configured upstream; one audit row per call.
+
+    The console ids ride in ``X-AuditTrace-Message-Id`` / ``X-Session-Id`` and are bound
+    for every persist of the call (the chat route's two functions); ``_persist_interaction``
+    reads them, this route never does.
+    """
+    with contextlib.ExitStack() as scope:
+        scope.enter_context(bound_message_id(header_message_id(request)))
+        return await _generate(request, client, user, scope)
+
+
+async def _generate(
+    request: Request,
+    client: httpx.AsyncClient,
+    user: UserContext,
+    scope: contextlib.ExitStack,
+) -> Response:
+    settings = get_settings()
+    started = time.perf_counter()
+    payload: Any = None
+    model = ""
+    route: ResolvedRoute | None = None
+    digest: ResponseDigest | None = None
+    question = ""
+    session_id: str | None = header_session_id(request)
+    failure_class: str | None = None
+    with telemetry.start_span("images.generate"):
+        try:
+            unreadable = False
+            try:
+                payload = await request.json()
+            except ValueError:
+                unreadable = True
+            model = images_request.model_of(payload)
+            question = images_request.question_of(payload, settings)
+            session_id = _resolve_session_id(
+                request, _detect_source(request), question, user.user_id
+            )
+            scope.enter_context(bound_session_id(session_id))
+            if unreadable:
+                raise ImagesError(
+                    "images_bad_request",
+                    400,
+                    "The request body is not valid JSON.",
+                    param="body",
+                )
+            route = resolve_route(model, settings)
+            images_request.validate(payload, settings)
+            body = await upstream.generate(
+                client,
+                route,
+                images_request.upstream_body(payload, settings, user.user_id),
+                timeout_s=settings.images_upstream_timeout_s,
+                max_bytes=settings.images_max_response_bytes,
+            )
+            digest = await asyncio.to_thread(digest_response, body)
+        except ImagesError as error:
+            failure_class = error.failure_class
+            if error.question is not None:
+                question = error.question
+            await _write_row(
+                request=request,
+                user=user,
+                payload=payload,
+                model=model,
+                session_id=session_id,
+                started=started,
+                question=question,
+                failure_class=failure_class,
+                error_detail=error.error_detail,
+            )
+            telemetry.set_current_span_attributes(
+                _span_attributes(user, model, route, None, failure_class)
+            )
+            record_generation(_label(model, settings, route), failure_class)
+            return _error_response(error)
+        assert route is not None and digest is not None  # set by the try block above
+        await _write_row(
+            request=request,
+            user=user,
+            payload=payload,
+            model=model,
+            session_id=session_id,
+            started=started,
+            question=question,
+            answer=digest.revised_prompt,
+            prompt_tokens=digest.prompt_tokens,
+            completion_tokens=digest.completion_tokens,
+            output_media=_output_media(digest, route.host),
+        )
+        telemetry.set_current_span_attributes(
+            _span_attributes(user, model, route, digest, None)
+        )
+    record_generation(route.label, "success")
+    return Response(content=body, media_type="application/json")
+
+
+def _label(model: str, settings: Settings, route: ResolvedRoute | None) -> str:
+    return route.label if route is not None else route_label(model, settings)
+
+
+__all__ = ["generate_images", "get_images_client", "router"]

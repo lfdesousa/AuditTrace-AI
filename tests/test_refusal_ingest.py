@@ -343,3 +343,37 @@ def test_a_body_that_does_not_validate_is_answered_without_its_values(
         assert response.status_code == 422
         assert body["subject_token"] not in response.text
         assert "anything_else" not in response.text
+
+
+# ── IMAGES-AUDITED AC-C2a: a refused image call is recorded as ``route: "images"`` ──
+
+
+def test_an_images_refusal_is_recorded_with_its_route(ingest: TestClient) -> None:
+    """RED before IMAGES-AUDITED (``route`` was ``Literal["chat"]``: 422). The row keeps the
+    shape of every refusal row (``status="failed"``, ``failure_class`` = the code,
+    ``event_class`` NULL); an image refusal is told apart by ``error_detail.route``."""
+    response = ingest.post(
+        PATH,
+        json=_body(route="images", code="insufficient_scope", http_status=403),
+        headers=FROM_BFF,
+    )
+
+    assert response.status_code == 201
+    (row,) = _rows(ingest)
+    assert (row["status"], row["failure_class"], row["event_class"]) == (
+        "failed",
+        "insufficient_scope",
+        None,
+    )
+    assert json.loads(row["error_detail"])["route"] == "images"
+
+
+@pytest.mark.parametrize("route", ["image", "Images", "memory", "", None])
+def test_any_other_route_is_a_422_that_names_the_field_and_not_the_value(
+    ingest: TestClient, route: Any
+) -> None:
+    response = ingest.post(PATH, json=_body(route=route), headers=FROM_BFF)
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"invalid_fields": ["route"]}}
+    assert _rows(ingest) == []

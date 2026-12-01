@@ -329,6 +329,17 @@ class InteractionListItem(BaseModel):
             "earlier release, and rows that are not chat turns are always null."
         ),
     )
+    # Migration 042 (IMAGES-AUDITED): the images an image-generation call returned.
+    output_media: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Images returned by an image-generation call of this row: one entry per "
+            "image with its position, MIME type read from the image bytes, decoded size "
+            "in bytes and SHA-256 of the decoded bytes, plus the upstream host; never "
+            "the image. It is part of the hashed content only when it is not null. "
+            "null on every other row and on rows written before this field existed."
+        ),
+    )
     # Migration 041 (CONSOLE-AUDIT-EVIDENCE): not part of the hashed content.
     client_message_id: str | None = Field(
         default=None,

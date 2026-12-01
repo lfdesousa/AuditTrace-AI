@@ -28,6 +28,7 @@ from typing import Any
 import pytest
 
 from audittrace import config
+from audittrace.services.evidence.integrity_view import HASH_INPUTS
 from tests._evidence_rig import (
     AUDIT_SCOPE,
     FIXTURE_V2,
@@ -45,6 +46,33 @@ from tests._evidence_rig import (
 V2 = load(FIXTURE_V2)
 V3 = load(FIXTURE_V3)
 V3_IMAGE = load(FIXTURE_V3_IMAGE)
+#: IMAGES-AUDITED (ADDENDUM-2 section 2 item 7, section 8): the document gained exactly
+#: these key paths over the frozen v3 contract, and ``integrity.hash_inputs`` (same key,
+#: new recipe text). The pins below are EQUALITIES over "fixture + this set", never a
+#: subset test: any other new key is RED.
+ADDITIVE_ROOTS = ("interaction.output_media", "rows", "rows_truncated")
+
+
+def _additive(path: str) -> bool:
+    return path in ADDITIVE_ROOTS or path.startswith("rows[]")
+
+
+def _without_additions(body: dict[str, Any]) -> dict[str, Any]:
+    """The live document minus the named additive set and the recipe text."""
+    doc = copy.deepcopy(body)
+    doc["interaction"].pop("output_media")
+    doc.pop("rows")
+    doc.pop("rows_truncated")
+    assert doc["integrity"].pop("hash_inputs") == HASH_INPUTS
+    return doc
+
+
+def _fixture_without_recipe(fixture: dict[str, Any]) -> dict[str, Any]:
+    doc = copy.deepcopy(fixture)
+    doc["integrity"].pop("hash_inputs")
+    return doc
+
+
 USER = V3["interaction"]["user_id"]
 OTHER = "00000000-0000-4000-8000-0000000000ff"
 MID = V3["interaction"]["client_message_id"]
@@ -70,7 +98,9 @@ class TestContract:
         await _seed_v3()
         r = get(client, f"/evidence/messages/{MID}", USER)
         assert r.status_code == 200
-        assert key_paths(r.json()) == key_paths(V3)
+        live = key_paths(r.json())
+        assert {p for p in live if not _additive(p)} == key_paths(V3)
+        assert {p for p in live if _additive(p)} >= set(ADDITIVE_ROOTS)
 
     async def test_values_equal_fixture_v3(
         self, client: Any, summariser_readers: Any
@@ -79,7 +109,8 @@ class TestContract:
         body = get(client, f"/evidence/messages/{MID}", USER).json()
         # created_at / started_at are DB-dialect formatted (SQLite drops the zone and the
         # zero microseconds); every other value is the fixture's.
-        expected = copy.deepcopy(V3)  # never mutate the module-level fixture
+        expected = _fixture_without_recipe(V3)  # never mutate the module-level fixture
+        body = _without_additions(body)
         for doc in (body, expected):
             doc["interaction"].pop("created_at")
             doc["tool_calls"][0].pop("started_at")
@@ -98,11 +129,14 @@ class TestContract:
             for p in key_paths(V3_IMAGE)
             if not p.startswith(("tool_calls[]", "sources.items[]"))
         }
-        assert key_paths(body) == expected
+        assert {p for p in key_paths(body) if not _additive(p)} == expected
         assert (
             body["interaction"]["input_media"] == V3_IMAGE["interaction"]["input_media"]
         )
-        assert body["integrity"] == V3_IMAGE["integrity"]
+        assert body["interaction"]["output_media"] is None
+        served = {**body["integrity"]}
+        assert served.pop("hash_inputs") == HASH_INPUTS
+        assert served == _fixture_without_recipe(V3_IMAGE)["integrity"]
         assert body["integrity"]["recomputed"] == "match"
 
     async def test_by_interaction_id_is_the_same_document_with_lookup_by_interaction_id(
@@ -120,6 +154,7 @@ class TestContract:
         by_message.pop("lookup")
         by_id.pop("lookup")
         assert by_id == by_message
+        assert by_id["rows"] == by_message["rows"]
 
     async def test_the_contract_name(self, client: Any) -> None:
         await _seed_v3()

@@ -29,7 +29,7 @@ from audittrace.identity import UserContext
 from audittrace.logging_config import log_call
 from audittrace.routes._id_bounds import possible_interaction_id
 from audittrace.routes._message_id_bind import message_id_rejection
-from audittrace.services.evidence.compose import evidence_document
+from audittrace.services.evidence.compose import EVIDENCE_ROWS_MAX, evidence_document
 
 logger = logging.getLogger(__name__)
 
@@ -64,20 +64,23 @@ async def _document(
                 select(func.count()).select_from(InteractionRow).where(own, row_filter)
             )
         ).scalar_one()
-        row = (
+        # The NEWEST rows of the lookup, bounded; ``newest_first[0]`` is the document's
+        # top-level row (unchanged), ``rows`` serves the same set ascending (AC-B2).
+        newest_first = list(
             (
                 await db.execute(
                     select(InteractionRow)
                     .where(own, row_filter)
                     .order_by(InteractionRow.id.desc())
-                    .limit(1)
+                    .limit(EVIDENCE_ROWS_MAX)
                 )
             )
             .scalars()
-            .first()
+            .all()
         )
-        if row is None:
+        if not newest_first:
             raise _not_found()
+        row = newest_first[0]
         tool_rows = list(
             (
                 await db.execute(
@@ -100,6 +103,7 @@ async def _document(
             lookup_by=by,
             lookup_value=value,
             candidates=candidates,
+            rows=list(reversed(newest_first)),
         )
 
 

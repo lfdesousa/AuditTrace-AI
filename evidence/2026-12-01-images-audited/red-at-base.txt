@@ -1,0 +1,251 @@
+RED at base e5e4d247 (new/changed test files copied onto a clean export of base; PYTHONPATH=export/src)
+
+## new files that import modules absent at base: collection errors / failures
+collected 0 items / 1 error
+    from audittrace.services.images.errors import FAILURE_CLASSES
+E   ModuleNotFoundError: No module named 'audittrace.services.images'
+ERROR tests/test_images_route.py
+E       AssertionError: assert 404 == 200
+E        +  where 404 = <Response [404 Not Found]>.status_code
+E        +    where <Response [404 Not Found]> = post_images(<starlette.testclient.TestClient object at 0x71d8e440af30>, {'model': 'flux', 'prompt': 'a lighthouse at dusk', 'n': 1, 'size': '1024x1024'})
+E        +      where {'model': 'flux', 'prompt': 'a lighthouse at dusk', 'n': 1, 'size': '1024x1024'} = good_request()
+E           KeyError: 'images_client'
+E           AttributeError: 'State' object has no attribute 'images_client'
+FAILED tests/test_images_trace_headers.py::test_the_control_an_ordinary_call_of_the_same_client_carries_trace_headers
+collected 0 items / 1 error
+E   ImportError: cannot import name 'images' from 'audittrace.routes' (/tmp/claude-1000/-home-lfdesousa-work-AuditTrace-AI/cc26c927-669d-44e6-8711-1a8eabb86d15/scratchpad/redbase/src/audittrace/routes/__init__.py)
+ERROR tests/test_images_event_loop.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+collected 0 items / 1 error
+E   ImportError: cannot import name 'EVIDENCE_ROWS_MAX' from 'audittrace.services.evidence.compose' (/tmp/claude-1000/-home-lfdesousa-work-AuditTrace-AI/cc26c927-669d-44e6-8711-1a8eabb86d15/scratchpad/redbase/src/audittrace/services/evidence/compose.py)
+ERROR tests/test_images_evidence_rows.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+E       AssertionError: assert ['12128bc04e08'] == ['540bf1e591bf']
+E
+E         At index 0 diff: '12128bc04e08' != '540bf1e591bf'
+E         Use -v to get more diff
+E       psycopg2.errors.UndefinedColumn: column "output_media" of relation "interactions" does not exist
+E       LINE 1: ...s, completion_tokens, timestamp, status, user_id, output_med...
+E                                                                    ^
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column "output_media" of relation "interactions" does not exist
+collected 0 items / 1 error
+E   ModuleNotFoundError: No module named 'bff.images_refusals'
+ERROR tests/bff/test_images_route.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+
+## changed or new files run without -x: failing node ids (147 FAILED)
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c ca
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c ca
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c ca
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c ca
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c ca
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c ca
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c ca
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c ca
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=- session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=- session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=- session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=- session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=- session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=- session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=internal_error status=500 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=Runtim
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=internal_error status=500 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=Runtim
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=internal_error status=500 sub=- session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=RuntimeErr
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_invalid status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_invalid status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_invalid status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_invalid status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_invalid status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_invalid status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_refused status=502 sub=alice session_id=- inbound_trace_id=- cause=token-exchange rejected by Keycloak: HTTP 403 {"erro
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c caus
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=upstream_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=
+ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=upstream_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=
+ERROR [bff.chat_refusals] chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=minted token could
+ERROR [bff.chat_refusals] chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=minted token could
+ERROR [bff.chat_refusals] chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=minted token could
+ERROR [bff.chat_refusals] chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=realm keys or clai
+ERROR [bff.chat_refusals] chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=realm keys or clai
+ERROR [bff.chat_refusals] chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange rej
+ERROR [bff.chat_refusals] chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange req
+ERROR [bff.chat_refusals] chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange req
+ERROR [bff.chat_refusals] chat.refused code=auth_service_unavailable status=502 sub=- session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=JWKS fetch failed: con
+ERROR [bff.chat_refusals] chat.refused code=auth_service_unavailable status=502 sub=- session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=JWKS fetch failed: Ser
+ERROR [bff.chat_refusals] chat.refused code=auth_service_unavailable status=502 sub=- session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=JWKS publishes no RS25
+ERROR [bff.chat_refusals] chat.refused code=auth_service_unavailable status=502 sub=- session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=JWKS response missing
+ERROR [bff.chat_refusals] chat.refused code=auth_service_unavailable status=502 sub=- session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=realm keys or claims u
+ERROR [bff.chat_refusals] chat.refused code=auth_service_unavailable status=502 sub=- session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=realm keys or claims u
+ERROR [bff.chat_refusals] chat.refused code=internal_error status=500 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=RuntimeError at chat_last_re
+ERROR [bff.chat_refusals] chat.refused code=internal_error status=500 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=RuntimeError at chat_last_re
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_invalid status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=identity assertion f
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_invalid status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=minted token failed
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_invalid status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=scope ceiling exceed
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_invalid status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange respo
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_invalid status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange respo
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_invalid status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange respo
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange rejec
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange rejec
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange rejec
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange rejec
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange rejec
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange rejec
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange rejec
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange rejec
+ERROR [bff.chat_refusals] chat.refused code=token_exchange_refused status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=token-exchange rejec
+ERROR [bff.chat_refusals] chat.refused code=upstream_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=orchestrator unreachab
+ERROR [bff.chat_refusals] chat.refused code=upstream_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c cause=orchestrator unreachab
+FAILED tests/bff/test_chat_exchange_scope.py::TestTheGrantIsBoundedByTheCaller::test_a_caller_lacking_a_required_scope_gets_an_explicit_403_and_no_exchange[no-scope-claim]
+FAILED tests/bff/test_chat_exchange_scope.py::TestTheGrantIsBoundedByTheCaller::test_a_caller_lacking_a_required_scope_gets_an_explicit_403_and_no_exchange[one-scope-short]
+FAILED tests/bff/test_chat_exchange_scope.py::TestTheGrantIsBoundedByTheCaller::test_a_caller_lacking_a_required_scope_gets_an_explicit_403_and_no_exchange[restricted-client]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[invalid_expired]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[invalid_foreign_issuer]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[invalid_foreign_key]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[invalid_hs256]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[invalid_issuer_not_a_string]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[invalid_no_sub]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[invalid_not_a_jwt]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[jwks_http_500]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[jwks_key_malformed]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[jwks_key_unusable_first]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[jwks_not_an_object]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[jwks_second_fetch]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[jwks_second_key_malformed]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[jwks_second_key_unusable]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[jwks_second_not_an_object]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[jwks_unreachable]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_200_foreign_signature]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_200_json_array]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_200_json_string]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_200_minted_exp_null]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_200_no_access_token]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_200_not_json]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_200_other_subject]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_200_over_ceiling]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_4xx_400_error_not_a_string]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_4xx_400_invalid_token]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_4xx_400_not_an_object]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_4xx_400_not_json]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_4xx_400_other_error]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_4xx_401_client]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_4xx_401_error_invalid_token]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_4xx_403_error_invalid_token]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_4xx_403_not_allowed]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_503]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_timeout]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[kc_unreachable]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[memory_server_timeout]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[memory_server_unreachable]{"timestamp": "2026-12-01 18:13:58,352", "level": "INFO", "logger": "audittrace.instrumentatio
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[missing_basic_scheme]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[missing_empty_bearer]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[missing_no_header]
+FAILED tests/bff/test_chat_route_errors.py::test_refusal_logs_exactly_one_event[realm_signed_exp_null]
+FAILED tests/bff/test_chat_route_errors.py::test_request_headers_cannot_forge_log_fields
+FAILED tests/bff/test_chat_route_errors.py::test_the_cause_is_one_physical_line
+FAILED tests/bff/test_chat_route_errors.py::test_the_keycloak_refusal_is_logged_not_returned
+FAILED tests/bff/test_chat_route_last_resort.py::test_an_unforeseen_exception_gets_the_fixed_answer[exchange_token]
+FAILED tests/bff/test_chat_route_last_resort.py::test_an_unforeseen_exception_gets_the_fixed_answer[proxy_chat_completions]
+FAILED tests/bff/test_chat_route_last_resort.py::test_an_unforeseen_exception_gets_the_fixed_answer[validate_inbound_token]
+FAILED tests/test_alembic_console_evidence.py::test_a_second_child_of_the_040_head_is_a_second_head
+FAILED tests/test_alembic_console_evidence.py::test_single_head_and_041_identity
+FAILED tests/test_alembic_output_media_downgrade_guard_pg.py::TestCountUnderForcedRowSecurity::test_a_plain_count_is_blind_and_the_guard_is_not
+FAILED tests/test_alembic_output_media_downgrade_guard_pg.py::TestForceIsRestored::test_after_a_refused_downgrade_nothing_changed
+FAILED tests/test_alembic_output_media_downgrade_guard_pg.py::TestForceIsRestored::test_after_a_successful_downgrade_force_is_on_again
+FAILED tests/test_alembic_output_media_downgrade_guard_pg.py::TestNeuterMechanism::test_with_both_dropped_the_owners_count_is_zero
+FAILED tests/test_alembic_output_media_downgrade_guard_pg.py::TestNeuterMechanism::test_with_force_lifted_the_same_count_sees_every_row
+FAILED tests/test_alembic_output_media_downgrade_guard_pg.py::TestNeuterMechanism::test_with_force_on_row_security_off_makes_the_owners_count_raise
+FAILED tests/test_alembic_output_media_downgrade_guard_pg.py::TestNonOwnerFailsClosed::test_a_role_that_does_not_own_the_table_changes_nothing[0]
+FAILED tests/test_alembic_output_media_downgrade_guard_pg.py::TestNonOwnerFailsClosed::test_a_role_that_does_not_own_the_table_changes_nothing[2]
+FAILED tests/test_alembic_output_media.py::test_042_is_the_single_head_on_041
+FAILED tests/test_alembic_output_media.py::test_an_offline_downgrade_refuses_and_emits_no_drop
+FAILED tests/test_alembic_output_media.py::test_downgrade_drops_the_column_when_no_row_records_an_image
+FAILED tests/test_alembic_output_media.py::test_downgrade_refuses_while_a_row_records_an_image
+FAILED tests/test_alembic_output_media.py::test_the_refusal_says_what_would_be_lost
+FAILED tests/test_alembic_output_media.py::test_upgrade_adds_one_nullable_column
+FAILED tests/test_evidence_routes.py::TestAc11ImageTurnThroughTheRealPersistPath::test_a_text_only_row_serves_null
+FAILED tests/test_evidence_routes.py::TestContract::test_by_interaction_id_is_the_same_document_with_lookup_by_interaction_id
+FAILED tests/test_evidence_routes.py::TestContract::test_keyset_and_values_equal_fixture_v3_image
+FAILED tests/test_evidence_routes.py::TestContract::test_keyset_equals_fixture_v3
+FAILED tests/test_evidence_routes.py::TestContract::test_the_contract_name
+FAILED tests/test_evidence_routes.py::TestContract::test_values_equal_fixture_v3
+FAILED tests/test_evidence_routes.py::TestF1MalformedInteractionId::test_malformed_interaction_id_is_the_same_404[0]
+FAILED tests/test_evidence_routes.py::TestF1MalformedInteractionId::test_malformed_interaction_id_is_the_same_404[-1]
+FAILED tests/test_evidence_routes.py::TestF1MalformedInteractionId::test_malformed_interaction_id_is_the_same_404[1.5]
+FAILED tests/test_evidence_routes.py::TestF1MalformedInteractionId::test_malformed_interaction_id_is_the_same_404[1e3]
+FAILED tests/test_evidence_routes.py::TestF1MalformedInteractionId::test_malformed_interaction_id_is_the_same_404[2147483648]
+FAILED tests/test_evidence_routes.py::TestF1MalformedInteractionId::test_malformed_interaction_id_is_the_same_404[99999999999999999999]
+FAILED tests/test_evidence_routes.py::TestF1MalformedInteractionId::test_malformed_interaction_id_is_the_same_404[abc]
+FAILED tests/test_evidence_routes.py::TestF1MalformedInteractionId::test_malformed_interaction_id_is_the_same_404[%D9%A3]
+FAILED tests/test_evidence_routes.py::TestF1MalformedInteractionId::test_the_largest_key_still_reaches_the_lookup
+FAILED tests/test_evidence_routes.py::TestFixtureV2::test_a_fixture_v2_row_is_a_match
+FAILED tests/test_evidence_routes.py::TestG5ListFilter::test_every_list_item_carries_the_key
+FAILED tests/test_evidence_routes.py::TestG5ListFilter::test_list_filter_client_message_id
+FAILED tests/test_evidence_routes.py::TestG5ListFilter::test_list_filter_composes_with_the_others
+FAILED tests/test_evidence_routes.py::TestG6Scope::test_audit_scope_opens_it[/evidence/interactions/1]
+FAILED tests/test_evidence_routes.py::TestG6Scope::test_audit_scope_opens_it[/evidence/messages/00000000-0000-4000-8000-00000000000b]
+FAILED tests/test_evidence_routes.py::TestG6Scope::test_evidence_requires_audit_scope[empty-/evidence/interactions/1]
+FAILED tests/test_evidence_routes.py::TestG6Scope::test_evidence_requires_audit_scope[empty-/evidence/messages/00000000-0000-4000-8000-00000000000b]
+FAILED tests/test_evidence_routes.py::TestG6Scope::test_evidence_requires_audit_scope[other-/evidence/interactions/1]
+FAILED tests/test_evidence_routes.py::TestG6Scope::test_evidence_requires_audit_scope[other-/evidence/messages/00000000-0000-4000-8000-00000000000b]
+FAILED tests/test_evidence_routes.py::TestG6Scope::test_evidence_requires_audit_scope[query-only-/evidence/interactions/1]
+FAILED tests/test_evidence_routes.py::TestG6Scope::test_evidence_requires_audit_scope[query-only-/evidence/messages/00000000-0000-4000-8000-00000000000b]
+FAILED tests/test_evidence_routes.py::TestG7OtherUserEqualsNonexistent::test_an_invalid_id_is_the_same_404[..]
+FAILED tests/test_evidence_routes.py::TestG7OtherUserEqualsNonexistent::test_an_invalid_id_is_the_same_404[.]
+FAILED tests/test_evidence_routes.py::TestG7OtherUserEqualsNonexistent::test_an_invalid_id_is_the_same_404[%7B%7Bm%7D%7D]
+FAILED tests/test_evidence_routes.py::TestG7OtherUserEqualsNonexistent::test_an_invalid_id_is_the_same_404[a%2Fb]
+FAILED tests/test_evidence_routes.py::TestG7OtherUserEqualsNonexistent::test_an_invalid_id_is_the_same_404[abc%0A]
+FAILED tests/test_evidence_routes.py::TestG7OtherUserEqualsNonexistent::test_an_invalid_id_is_the_same_404[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+FAILED tests/test_evidence_routes.py::TestG7OtherUserEqualsNonexistent::test_by_interaction_other_user_equals_nonexistent
+FAILED tests/test_evidence_routes.py::TestG7OtherUserEqualsNonexistent::test_evidence_other_user_equals_nonexistent
+FAILED tests/test_evidence_routes.py::TestG7OtherUserEqualsNonexistent::test_the_owner_still_reads_it
+FAILED tests/test_evidence_routes.py::TestG8Tamper::test_an_untouched_row_is_a_match
+FAILED tests/test_evidence_routes.py::TestG8Tamper::test_integrity_mismatch_after_tamper
+FAILED tests/test_evidence_routes.py::TestG8Tamper::test_null_hash_rows_are_unavailable[memory-audit]
+FAILED tests/test_evidence_routes.py::TestG8Tamper::test_null_hash_rows_are_unavailable[scan-security]
+FAILED tests/test_evidence_routes.py::TestG8Tamper::test_the_route_never_stores_a_verdict
+FAILED tests/test_evidence_routes.py::TestLookup::test_candidates_counts_only_the_callers_rows
+FAILED tests/test_evidence_routes.py::TestLookup::test_newest_row_wins_and_candidates_counts
+FAILED tests/test_evidence_routes.py::TestRowTypesThroughByInteraction::test_a_librechat_free_row_has_a_null_message_id_and_looks_up_by_id
+FAILED tests/test_evidence_routes.py::TestSourcesStatus::test_another_users_tool_call_is_not_served
+FAILED tests/test_evidence_routes.py::TestSourcesStatus::test_a_row_with_no_tool_calls_is_not_recorded
+FAILED tests/test_evidence_routes.py::TestSourcesStatus::test_sources_status_grid[empty-list]
+FAILED tests/test_evidence_routes.py::TestSourcesStatus::test_sources_status_grid[null]
+FAILED tests/test_evidence_routes.py::TestSourcesStatus::test_sources_status_grid[one-match]
+FAILED tests/test_evidence_routes.py::TestVisibility::test_a_blank_env_value_fails_closed_to_operator_managed
+FAILED tests/test_evidence_routes.py::TestVisibility::test_default_is_operator_managed_unverified
+FAILED tests/test_evidence_routes.py::TestVisibility::test_roles_come_from_the_env_value
+FAILED tests/test_images_integrity.py::TestAC4TheImageRowIsTamperEvident::test_a_failed_image_row_is_a_match_too
+FAILED tests/test_images_integrity.py::TestAC4TheImageRowIsTamperEvident::test_a_row_written_by_the_route_is_a_match
+FAILED tests/test_images_integrity.py::TestAC4TheImageRowIsTamperEvident::test_mutating_output_media_breaks_the_hash[extra_image]
+FAILED tests/test_images_integrity.py::TestAC4TheImageRowIsTamperEvident::test_mutating_output_media_breaks_the_hash[host]
+FAILED tests/test_images_integrity.py::TestAC4TheImageRowIsTamperEvident::test_mutating_output_media_breaks_the_hash[mime]
+FAILED tests/test_images_integrity.py::TestAC4TheImageRowIsTamperEvident::test_mutating_output_media_breaks_the_hash[sha256]
+FAILED tests/test_images_integrity.py::TestAC4TheImageRowIsTamperEvident::test_mutating_output_media_breaks_the_hash[size]
+FAILED tests/test_images_integrity.py::TestACC1aAChatRowHashesAsBefore::test_a_chat_row_has_no_event_class_no_output_media_and_matches
+FAILED tests/test_images_integrity.py::TestACC1aAChatRowHashesAsBefore::test_the_new_arguments_are_what_sets_the_columns
+FAILED tests/test_images_integrity.py::TestTheDocumentedWorkedExample::test_the_repo_agrees
+FAILED tests/test_images_integrity.py::TestTheDocumentedWorkedExample::test_the_stdlib_recipe_reproduces_the_documented_hash
+FAILED tests/test_images_integrity.py::test_the_model_column_is_nullable_text
+FAILED tests/test_images_trace_headers.py::test_no_poisoned_value_reaches_the_upstream
+FAILED tests/test_images_trace_headers.py::test_the_control_an_ordinary_call_of_the_same_client_carries_trace_headers
+FAILED tests/test_images_trace_headers.py::test_the_keyless_default_route_sends_no_authorization
+FAILED tests/test_images_trace_headers.py::test_the_row_and_the_span_keep_the_trace
+FAILED tests/test_images_trace_headers.py::test_the_upstream_receives_only_the_allow_listed_headers
+FAILED tests/test_integrity_evidence.py::test_fixtures_recompute[console_evidence_v4_image_output.json]
+FAILED tests/test_integrity_evidence.py::TestG4HashedFieldSetIsFrozen::test_the_field_tuples
+FAILED tests/test_integrity_evidence.py::TestG8VerdictGrid::test_altered_output_media_is_a_mismatch
+FAILED tests/test_integrity_evidence.py::TestG8VerdictGrid::test_hashed_fields_are_emitted_from_the_tuples
+FAILED tests/test_integrity_evidence.py::TestG8VerdictGrid::test_output_media_added_after_the_fact_is_a_mismatch
+FAILED tests/test_integrity_evidence.py::TestG8VerdictGrid::test_output_media_none_hashes_as_the_key_absent
+FAILED tests/test_integrity_evidence.py::test_hash_inputs_names_both_optional_fields
+FAILED tests/test_integrity_evidence.py::test_hash_inputs_text_is_the_fixtures
+FAILED tests/test_lc10a_migration_039_static.py::test_single_head_sits_on_039_and_039_is_parented_on_034
+FAILED tests/test_memory_routes.py::TestEventClassValues::test_event_class_values_match_adr_048_closed_set
+FAILED tests/test_refusal_ingest.py::test_an_images_refusal_is_recorded_with_its_route
