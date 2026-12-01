@@ -27,6 +27,7 @@ import json
 import logging
 from collections.abc import Callable
 from typing import Any
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -616,7 +617,11 @@ class TestACA3TheImageTimeoutIsBelowTheBffs:
 
 class TestAC7Auth:
     async def test_no_token_is_a_401(self, client: Any, served: FakeUpstream) -> None:
-        response = client.post("/v1/images/generations", json=good_request())
+        """The suite runs with auth disabled by default; the REAL validator is switched
+        on the way ``tests/_evidence_rig.identity`` does, with no token presented."""
+        with patch("audittrace.auth.get_settings") as settings:
+            settings.return_value = MagicMock(auth_enabled=True, auth_required=True)
+            response = client.post("/v1/images/generations", json=good_request())
         assert response.status_code == 401
         assert served.requests == [] and await all_rows() == []
 
