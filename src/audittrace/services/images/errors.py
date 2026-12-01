@@ -24,8 +24,7 @@ class ImagesError(Exception):
 
     ``message`` is shown to the caller (fixed text: it never carries a prompt, a header
     value, a key or upstream text); ``error_detail`` is what the audit row stores (for an
-    upstream 4xx, ``status=<n>: <upstream text>``); ``question`` overrides the row's
-    ``question`` (an over-long prompt is stored as ``""``, never as text).
+    upstream 4xx, ``status=<n>: <upstream text>``).
     """
 
     def __init__(
@@ -36,7 +35,6 @@ class ImagesError(Exception):
         *,
         error_detail: str | None = None,
         param: str | None = None,
-        question: str | None = None,
     ) -> None:
         super().__init__(failure_class)
         self.failure_class = failure_class
@@ -44,4 +42,3 @@ class ImagesError(Exception):
         self.message = message
         self.error_detail = error_detail if error_detail is not None else message
         self.param = param
-        self.question = question

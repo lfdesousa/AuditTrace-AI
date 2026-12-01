@@ -18,16 +18,13 @@ from audittrace.services.images.errors import ImagesError
 B64 = "b64_json"
 
 
-def _bad(
-    message: str, *, param: str, question: str | None = None, detail: str | None = None
-) -> ImagesError:
+def _bad(message: str, *, param: str, detail: str | None = None) -> ImagesError:
     return ImagesError(
         "images_bad_request",
         400,
         message,
         error_detail=detail,
         param=param,
-        question=question,
     )
 
 
@@ -62,7 +59,6 @@ def validate(payload: Any, settings: Settings) -> None:
             f"'prompt' is longer than the {settings.images_max_prompt_chars} "
             "characters this deployment accepts.",
             param="prompt",
-            question="",
             detail=json.dumps(
                 {
                     "prompt_chars": len(prompt),

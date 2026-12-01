@@ -237,8 +237,6 @@ async def _generate(
             digest = await asyncio.to_thread(digest_response, body)
         except ImagesError as error:
             failure_class = error.failure_class
-            if error.question is not None:
-                question = error.question
             await _write_row(
                 request=request,
                 user=user,
