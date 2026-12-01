@@ -1,0 +1,17 @@
+== repeat 1
+======================== 809 passed in 76.20s (0:01:16) ========================
+== repeat 2
+======================= 809 passed in 101.82s (0:01:41) ========================
+== repeat 3
+======================== 809 passed in 86.87s (0:01:26) ========================
+== permuted, seed 20261201
+collected node ids: 809
+running 809 node ids in the shuffled order (ids may contain spaces: passed as a list)
+======================= 809 passed in 233.17s (0:03:53) ========================
+test_log_call_redaction.py (changed in dfd6fb46): 3 repeats x 132 passed above; shuffled seed 20261201 over 132 ids
+============================= 132 passed in 16.50s =============================
+============================== 30 passed in 4.07s ==============================
+============================== 30 passed in 3.49s ==============================
+============================== 30 passed in 3.51s ==============================
+test_acl_ownership_rls.py (changed in 69fe891b): 3 repeats x 30 passed above; shuffled seed 20261201 over 30 ids
+============================== 30 passed in 3.52s ==============================
