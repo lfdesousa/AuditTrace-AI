@@ -1,0 +1,8 @@
+HEAD 341b344977979bdecb491078759d11e5e727311d  tree dd59553bdaf8c72302e9cb1c20d77e31a3418324  (round 3 code head ddc0366d tree 78352b35...; 341b3449 changes evidence files only)
+command: RUN_TESTS_WORKERS=4 PYTHONPATH=<worktree>/src make test (run from the worktree, outside /tmp; the target took the shared lock itself)
+Required test coverage of 90% reached. Total coverage: 99.03%
+================ 14622 passed, 6 warnings in 2153.00s (0:35:53) ================
+[no-skip-check] No skipped tests in junit.xml. Good.
+per-file coverage gate: PASS (269 files checked, 293 measured files all reported, lines >= 90%, branches >= 90% on 220 file(s) with branches)
+[collected-vs-junit] collected=14622 junit_testcases=14622 workers=4
+run 1 at ddc0366d: 1 failed, 14621 passed (the hygiene guard flagged this item's own neuters-r3.py literal); fixed in 341b3449; run 2 above is at that head: 14622 passed
