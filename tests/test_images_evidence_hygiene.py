@@ -5,6 +5,9 @@ The scan reads the files git tracks under ``evidence/2026-12-01-images-audited``
 gitignored ``*.log`` files are local scratch, never committed, and are not read). It
 fails on a directory that holds nothing to scan (a guard over zero files is no guard).
 
+Round 3 (A-r2-1) widened it to ``~/...``, ``/Users/``, ``/root/``, ``/run/user/<uid>`` and
+``C:\\Users\\``; dropping any of those alternatives turns its parametrised case RED.
+
 Neuters: add a home path to a tracked evidence file -> the first test RED; drop the home
 pattern from ``PRIVATE`` -> the parametrised test RED.
 """
@@ -19,7 +22,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE = ROOT / "evidence" / "2026-12-01-images-audited"
-PRIVATE = re.compile(r"/home/[A-Za-z0-9_.-]+|/tmp/claude-|claude-\d{3,}|/scratchpad/")
+PRIVATE = re.compile(
+    r"/home/[A-Za-z0-9_.-]+|/tmp/claude-|claude-\d{3,}|/scratchpad/"
+    r"|~/[A-Za-z0-9_.-]+|/Users/[A-Za-z0-9_.-]+|/root/|/run/user/\d+"
+    r"|[A-Za-z]:\\Users\\"
+)
 
 
 def tracked(directory: Path) -> list[Path]:
@@ -54,6 +61,11 @@ def test_the_committed_evidence_names_no_private_path() -> None:
         "/tmp/claude-1000/s/scratchpad/y",
         "uid claude-1000 ran it",
         "see /x/scratchpad/y",
+        "~/work/some-private-dir/x.md",
+        "/Users/alice/work/x",
+        "/root/work/x",
+        "/run/user/1000/x",
+        "C:\\Users\\alice\\x",
     ],
 )
 def test_each_private_shape_is_flagged(tmp_path: Path, text: str) -> None:

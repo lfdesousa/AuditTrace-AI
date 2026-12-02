@@ -33,7 +33,7 @@ E   ModuleNotFoundError: No module named 'bff.images_refusals'
 ERROR tests/bff/test_images_route.py
 !!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
 
-## changed or new files run without -x: failing node ids (147 FAILED)
+## changed or new files run without -x: failing node ids (148 FAILED)
 ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c ca
 ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c ca
 ERROR    bff.chat_refusals:chat_refusals.py:142 chat.refused code=auth_service_unavailable status=502 sub=alice session_id=librechat-conversation-7 inbound_trace_id=0af7651916cd43dd8448eb211c80319c ca

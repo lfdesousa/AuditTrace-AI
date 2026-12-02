@@ -70,10 +70,15 @@ def digest_response(body: bytes) -> ResponseDigest:
         text = item.get("revised_prompt")
         if isinstance(text, str) and text:
             revised.append(text)
+    revised_prompt = "\n".join(revised)
+    try:
+        revised_prompt.encode("utf-8")
+    except UnicodeError:
+        raise _bad_body("revised_prompt cannot be stored as UTF-8") from None
     usage = parsed.get("usage")
     return ResponseDigest(
         tuple(images),
-        "\n".join(revised),
+        revised_prompt,
         _count(usage, "prompt_tokens", "input_tokens"),
         _count(usage, "completion_tokens", "output_tokens"),
     )

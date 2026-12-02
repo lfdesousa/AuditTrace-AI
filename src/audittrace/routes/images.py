@@ -207,24 +207,24 @@ async def _generate(
     failure_class: str | None = None
     with telemetry.start_span("images.generate"):
         try:
-            unreadable = False
+            unreadable: ImagesError | None = None
             try:
                 payload = await request.json()
             except Exception:  # noqa: BLE001 - any parse failure (RecursionError too) is a 400
-                unreadable = True
+                unreadable = images_request.unreadable_body()
+            if unreadable is None and not images_request.encodable(payload):
+                # Valid JSON whose text cannot be stored or forwarded (a lone surrogate):
+                # drop it before ANY step reads a caller string (hash, model, prompt).
+                payload = None
+                unreadable = images_request.unencodable_body()
             model = images_request.model_of(payload)
             question = images_request.question_of(payload, settings)
             session_id = _resolve_session_id(
                 request, _detect_source(request), question, user.user_id
             )
             scope.enter_context(bound_session_id(session_id))
-            if unreadable:
-                raise ImagesError(
-                    "images_bad_request",
-                    400,
-                    "The request body is not valid JSON.",
-                    param="body",
-                )
+            if unreadable is not None:
+                raise unreadable
             route = resolve_route(model, settings)
             images_request.validate(payload, settings)
             body = await upstream.generate(
@@ -235,7 +235,21 @@ async def _generate(
                 max_bytes=settings.images_max_response_bytes,
             )
             digest = await asyncio.to_thread(digest_response, body)
-        except ImagesError as error:
+            await _write_row(
+                request=request,
+                user=user,
+                payload=payload,
+                model=model,
+                session_id=session_id,
+                started=started,
+                question=question,
+                answer=digest.revised_prompt,
+                prompt_tokens=digest.prompt_tokens,
+                completion_tokens=digest.completion_tokens,
+                output_media=_output_media(digest, route.host),
+            )
+        except Exception as exc:  # noqa: BLE001 - the route-level last resort, see _as_images_error
+            error = _as_images_error(exc)
             failure_class = error.failure_class
             await _write_row(
                 request=request,
@@ -253,24 +267,30 @@ async def _generate(
             )
             record_generation(_label(model, settings, route), failure_class)
             return _error_response(error)
-        await _write_row(
-            request=request,
-            user=user,
-            payload=payload,
-            model=model,
-            session_id=session_id,
-            started=started,
-            question=question,
-            answer=digest.revised_prompt,
-            prompt_tokens=digest.prompt_tokens,
-            completion_tokens=digest.completion_tokens,
-            output_media=_output_media(digest, route.host),
-        )
         telemetry.set_current_span_attributes(
             _span_attributes(user, model, route, digest, None)
         )
     record_generation(route.label, "success")
     return Response(content=body, media_type="application/json")
+
+
+def _as_images_error(exc: Exception) -> ImagesError:
+    """The classified error for ``exc``: itself when it is an ``ImagesError``, else the LAST
+    RESORT, so no exception can leave a call without its one failed row.
+
+    The last resort uses an existing closed code (``images_upstream_error``, 502), a fixed
+    message, and stores only the exception TYPE name, never its text (which can echo caller
+    input). The image, if any, is not relayed.
+    """
+    if isinstance(exc, ImagesError):
+        return exc
+    logger.exception("image route: unclassified failure", exc_info=exc)
+    return ImagesError(
+        "images_upstream_error",
+        502,
+        "The image gateway failed to complete this request. Try again in a moment.",
+        error_detail=f"unclassified failure: {type(exc).__name__}",
+    )
 
 
 def _label(model: str, settings: Settings, route: ResolvedRoute | None) -> str:

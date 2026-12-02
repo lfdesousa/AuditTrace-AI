@@ -28,6 +28,29 @@ def _bad(message: str, *, param: str, detail: str | None = None) -> ImagesError:
     )
 
 
+def unreadable_body() -> ImagesError:
+    return _bad("The request body is not valid JSON.", param="body")
+
+
+def unencodable_body() -> ImagesError:
+    return _bad(
+        "The request body holds text that cannot be encoded as UTF-8.",
+        param="body",
+        detail="a string in the body cannot be encoded as UTF-8 (lone surrogate)",
+    )
+
+
+def encodable(payload: Any) -> bool:
+    """True when every string of ``payload`` (keys included) encodes as UTF-8, i.e. the
+    body can be stored on a row and forwarded upstream. A lone surrogate (``"\\ud800"``)
+    is valid JSON but is not; any failure of the probe itself counts as not encodable."""
+    try:
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    except Exception:  # noqa: BLE001 - UnicodeEncodeError, RecursionError, ValueError
+        return False
+    return True
+
+
 def model_of(payload: Any) -> str:
     """The requested model as text (``""`` when absent or not text)."""
     model = payload.get("model") if isinstance(payload, dict) else None

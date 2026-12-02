@@ -96,7 +96,16 @@ async def generate(
 ) -> bytes:
     """POST ``body`` to the route's ``/images/generations``; return the 2xx body bytes."""
     url = route.base_url.rstrip("/") + _PATH
-    content = json.dumps(body, ensure_ascii=False).encode()
+    try:
+        content = json.dumps(body, ensure_ascii=False).encode()
+    except (UnicodeError, ValueError, RecursionError):
+        raise ImagesError(
+            "images_bad_request",
+            400,
+            "The request body holds text that cannot be encoded as UTF-8.",
+            error_detail="the upstream body cannot be encoded as UTF-8",
+            param="body",
+        ) from None
     try:
         async with asyncio.timeout(timeout_s):
             with suppress_http_instrumentation():

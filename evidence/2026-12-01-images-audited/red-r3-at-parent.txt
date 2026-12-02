@@ -1,0 +1,21 @@
+FAILED tests/test_images_route_one_row_class.py::TestB4r2CallerText::test_a_lone_surrogate_anywhere_is_a_400_with_one_row[lone_surrogate_prompt]
+FAILED tests/test_images_route_one_row_class.py::TestB4r2CallerText::test_a_lone_surrogate_anywhere_is_a_400_with_one_row[lone_surrogate_model]
+FAILED tests/test_images_route_one_row_class.py::TestB4r2CallerText::test_a_lone_surrogate_anywhere_is_a_400_with_one_row[lone_surrogate_unknown_field]
+FAILED tests/test_images_route_one_row_class.py::TestB4r2CallerText::test_a_lone_surrogate_anywhere_is_a_400_with_one_row[lone_surrogate_metadata]
+FAILED tests/test_images_route_one_row_class.py::TestB4r2CallerText::test_a_lone_surrogate_anywhere_is_a_400_with_one_row[lone_surrogate_key]
+FAILED tests/test_images_route_one_row_class.py::TestB4r2CallerText::test_a_lone_surrogate_with_a_session_header_is_a_400
+FAILED tests/test_images_route_one_row_class.py::TestB4r2CallerText::test_encodable_is_true_for_text_and_false_for_a_surrogate
+FAILED tests/test_images_route_one_row_class.py::TestUpstreamEncodeIsClassified::test_the_upstream_encode_is_classified
+FAILED tests/test_images_route_one_row_class.py::TestB4r2UpstreamText::test_a_revised_prompt_that_cannot_be_stored_is_a_502_not_relayed
+FAILED tests/test_images_route_one_row_class.py::TestB4r2UpstreamText::test_digest_refuses_unstorable_text_directly
+FAILED tests/test_images_route_one_row_class.py::TestLastResort::test_an_exception_before_the_upstream_call
+FAILED tests/test_images_route_one_row_class.py::TestLastResort::test_an_exception_after_the_upstream_answered_does_not_relay_the_image
+FAILED tests/test_images_route_one_row_class.py::TestLastResort::test_the_last_resort_never_stores_exception_text
+FAILED tests/test_images_route_one_row_class.py::TestLastResort::test_a_failing_success_row_write_leaves_a_failed_row_and_no_image
+FAILED tests/test_images_route_one_row_class.py::TestEveryShapeLeavesExactlyOneRow::test_caller_shape[lone_surrogate_prompt]
+FAILED tests/test_images_route_one_row_class.py::TestEveryShapeLeavesExactlyOneRow::test_caller_shape[lone_surrogate_model]
+FAILED tests/test_images_route_one_row_class.py::TestEveryShapeLeavesExactlyOneRow::test_caller_shape[lone_surrogate_unknown_field]
+FAILED tests/test_images_route_one_row_class.py::TestEveryShapeLeavesExactlyOneRow::test_caller_shape[lone_surrogate_metadata]
+FAILED tests/test_images_route_one_row_class.py::TestEveryShapeLeavesExactlyOneRow::test_caller_shape[lone_surrogate_key]
+FAILED tests/test_images_route_one_row_class.py::TestEveryShapeLeavesExactlyOneRow::test_upstream_shape[lone_surrogate_revised]
+======================== 20 failed, 24 passed in 53.63s ========================
