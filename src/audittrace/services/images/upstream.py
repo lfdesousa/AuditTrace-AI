@@ -22,6 +22,7 @@ from opentelemetry.instrumentation.utils import suppress_http_instrumentation
 
 from audittrace.routes._upstream_errors import error_detail_from_text
 from audittrace.services.images.errors import ImagesError
+from audittrace.services.images.request import has_nul
 from audittrace.services.images.route import ResolvedRoute
 
 #: How much of a non-2xx body is read (the row keeps a shorter prefix still).
@@ -62,6 +63,14 @@ async def _read(response: httpx.Response, limit: int, *, truncate: bool) -> byte
 
 
 def _classify(status: int, text: str) -> ImagesError:
+    if has_nul(text):
+        # The stored detail keeps upstream text; text Postgres cannot store is not kept.
+        return ImagesError(
+            "images_bad_upstream_body",
+            502,
+            "The image upstream answered with a body this gateway cannot use.",
+            error_detail=f"status={status}: the upstream text holds a NUL character",
+        )
     detail = error_detail_from_text(status, text)
     if status in (401, 403):
         return ImagesError(

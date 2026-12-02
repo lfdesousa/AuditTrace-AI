@@ -14,6 +14,7 @@ from typing import Any
 from audittrace.media.digest import _decode
 from audittrace.services.images.errors import ImagesError
 from audittrace.services.images.image_digest import ImageDigest, sniff_mime
+from audittrace.services.images.request import has_nul
 
 
 def _bad_body(reason: str) -> ImagesError:
@@ -75,6 +76,8 @@ def digest_response(body: bytes) -> ResponseDigest:
         revised_prompt.encode("utf-8")
     except UnicodeError:
         raise _bad_body("revised_prompt cannot be stored as UTF-8") from None
+    if has_nul(revised_prompt):
+        raise _bad_body("revised_prompt holds a NUL character and cannot be stored")
     usage = parsed.get("usage")
     return ResponseDigest(
         tuple(images),

@@ -1,0 +1,11 @@
+# Round 4: tests/test_images_route_real_postgres.py (real Postgres 18.3, the suite shared server) against the round-3 source (parent ddc0366d): 9 RED, 2 GREEN controls.
+FAILED TestNulCallerText::test_a_nul_is_a_400_with_one_failed_row_and_no_upstream_call[prompt]
+FAILED TestNulCallerText::test_a_nul_is_a_400_with_one_failed_row_and_no_upstream_call[model]
+FAILED TestNulCallerText::test_a_nul_is_a_400_with_one_failed_row_and_no_upstream_call[metadata_project]
+FAILED TestNulCallerText::test_a_nul_is_a_400_with_one_failed_row_and_no_upstream_call[unknown_field]
+FAILED TestNulCallerText::test_encodable_refuses_a_nul_in_a_value_a_key_and_a_nested_value
+FAILED TestNulUpstreamText::test_a_nul_in_revised_prompt_is_a_502_and_the_image_is_not_relayed
+FAILED TestNulUpstreamText::test_a_nul_in_an_upstream_error_body_is_one_failed_row
+FAILED TestAnUnstoredSuccessRowIsNeverRelayed::test_a_success_row_the_database_refuses_is_not_relayed
+FAILED TestAnUnstoredSuccessRowIsNeverRelayed::test_a_database_that_refuses_every_write_relays_nothing_and_logs_it
+========================= 9 failed, 2 passed in 23.94s =========================

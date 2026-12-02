@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any
 
 from audittrace.config import Settings
@@ -34,21 +35,33 @@ def unreadable_body() -> ImagesError:
 
 def unencodable_body() -> ImagesError:
     return _bad(
-        "The request body holds text that cannot be encoded as UTF-8.",
+        "The request body holds text that cannot be stored (a lone surrogate or a NUL character).",
         param="body",
-        detail="a string in the body cannot be encoded as UTF-8 (lone surrogate)",
+        detail="a string in the body cannot be stored (lone surrogate or NUL)",
     )
 
 
+#: A NUL (U+0000) as ``json.dumps`` writes it: an odd run of backslashes before ``u0000``
+#: is the escape; an even run is a literal backslash followed by the text ``u0000``.
+_NUL_ESCAPE = re.compile(r"(?<!\\)(?:\\\\)*\\u0000")
+
+
+def has_nul(text: str) -> bool:
+    """True when ``text`` holds a NUL character, which Postgres cannot store in text."""
+    return "\x00" in text
+
+
 def encodable(payload: Any) -> bool:
-    """True when every string of ``payload`` (keys included) encodes as UTF-8, i.e. the
-    body can be stored on a row and forwarded upstream. A lone surrogate (``"\\ud800"``)
-    is valid JSON but is not; any failure of the probe itself counts as not encodable."""
+    """True when every string of ``payload`` (keys included) can be stored on a row and
+    forwarded upstream: it encodes as UTF-8 and holds no NUL. A lone surrogate
+    (``"\\ud800"``) and a NUL (``"\\u0000"``) are valid JSON but Postgres or UTF-8 refuses
+    them; any failure of the probe itself counts as not encodable."""
     try:
-        json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        dumped = json.dumps(payload, ensure_ascii=False)
+        dumped.encode("utf-8")
     except Exception:  # noqa: BLE001 - UnicodeEncodeError, RecursionError, ValueError
         return False
-    return True
+    return _NUL_ESCAPE.search(dumped) is None
 
 
 def model_of(payload: Any) -> str:

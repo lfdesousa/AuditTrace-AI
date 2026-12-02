@@ -1,0 +1,6 @@
+# Round 4 neuters, each alone on the fixed source; test file tests/test_images_route_real_postgres.py (11 tests); restored after each.
+n1_no_None_check (the row writer ignores a "not stored" answer): 2 failed, 9 passed  -> RED
+n2_no_NUL_in_encodable (a NUL in the caller body is accepted): 5 failed, 6 passed  -> RED
+n3_no_NUL_in_digest (a NUL in revised_prompt is accepted): 1 failed, 10 passed  -> RED
+n4_no_NUL_in_error_body (a NUL in an upstream error body is kept): 1 failed, 10 passed  -> RED
+restored: 11 passed -> GREEN

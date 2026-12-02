@@ -11,6 +11,8 @@ Flow: bind the console ids -> read the body -> resolve the upstream (501 when th
 none) -> validate (400) -> call the upstream through the shared client (bounded, trace
 headers suppressed) -> digest the body OFF the event loop -> persist -> answer. Any
 ``ImagesError`` on the way becomes an OpenAI-shaped error AND a ``status="failed"`` row.
+An image is relayed only when its success row was stored: ``_persist_interaction`` is
+best-effort and answers ``None`` for a refused write, which this route treats as a failure.
 ``chat.py`` is reused, not changed: ``_persist_interaction`` for the row,
 ``_openai_error_body`` for the envelope.
 """
@@ -109,6 +111,12 @@ def _error_response(error: ImagesError) -> JSONResponse:
     )
 
 
+class RowNotStoredError(Exception):
+    """The row writer was answered "not stored" (``_persist_interaction`` is best-effort and
+    reports a failed write as ``None``). For the image route that is a failure of the call:
+    an image is never relayed unless its success row exists."""
+
+
 async def _write_row(
     *,
     request: Request,
@@ -126,10 +134,12 @@ async def _write_row(
     output_media: str | None = None,
 ) -> None:
     """The ONE writer of this route's rows. A failure class outside the closed set is a
-    programming error and is refused before anything is written."""
+    programming error and is refused before anything is written. A write the database
+    did not accept is logged at ERROR with the call's identifiers (never caller text) and
+    raised as :class:`RowNotStoredError`."""
     if failure_class is not None and failure_class not in FAILURE_CLASSES:
         raise ValueError(f"unknown images failure_class: {failure_class!r}")
-    await _persist_interaction(
+    stored = await _persist_interaction(
         _resolve_project(request, payload if isinstance(payload, dict) else {}),
         _detect_source(request),
         question,
@@ -146,6 +156,15 @@ async def _write_row(
         event_class=EVENT_CLASS_IMAGE_GEN,
         output_media=output_media,
     )
+    if stored is None:
+        logger.error(
+            "image audit row not stored: user=%s session=%s status=%s failure_class=%s",
+            user.user_id,
+            session_id,
+            "failed" if failure_class else "success",
+            failure_class,
+        )
+        raise RowNotStoredError(failure_class or "success")
 
 
 def _span_attributes(
@@ -251,17 +270,20 @@ async def _generate(
         except Exception as exc:  # noqa: BLE001 - the route-level last resort, see _as_images_error
             error = _as_images_error(exc)
             failure_class = error.failure_class
-            await _write_row(
-                request=request,
-                user=user,
-                payload=payload,
-                model=model,
-                session_id=session_id,
-                started=started,
-                question=question,
-                failure_class=failure_class,
-                error_detail=error.error_detail,
-            )
+            # One ATTEMPT: when the database refuses this row too, it is already logged
+            # at ERROR and the caller still gets the mapped error, never the image.
+            with contextlib.suppress(RowNotStoredError):
+                await _write_row(
+                    request=request,
+                    user=user,
+                    payload=payload,
+                    model=model,
+                    session_id=session_id,
+                    started=started,
+                    question=question,
+                    failure_class=failure_class,
+                    error_detail=error.error_detail,
+                )
             telemetry.set_current_span_attributes(
                 _span_attributes(user, model, route, None, failure_class)
             )

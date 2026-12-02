@@ -1,0 +1,27 @@
+# Round 4: the reviewer's 19 extra shapes (test database) re-run after the fix; the 28 caller+upstream shapes run as TestEveryShapeLeavesExactlyOneRow (28 of 28 passed in the 132-test run).
+  OK  n1_db_error_success_commit_once: http=502 relayed=False code=images_upstream_error rows=[('failed', 'images_upstream_error', 'unclassified failure: RowNotStored')]
+  OK  n2_db_down_success_path: http=502 relayed=False rows=0
+  BAD n3_failed_row_write_raises: http=500 relayed=False code=internal_error rows=[]
+  BAD n4_cancelled_error_from_upstream: http=UNHANDLED JSONDecodeError relayed=False code=None rows=[]
+  OK  n5_timeouterror_in_digest: http=502 relayed=False code=images_upstream_error rows=[('failed', 'images_upstream_error', 'unclassified failure: TimeoutError')]
+  OK  n6_stream_then_close: http=502 relayed=False code=images_upstream_error rows=[('failed', 'images_upstream_error', 'upstream request failed: RemoteProtocolError')]
+  OK  n7_sid_255: http=200 relayed=True code=None rows=[('success', None, '')]
+  OK  n7_sid_256: http=200 relayed=True code=None rows=[('success', None, '')]
+  OK  n7_sid_template: http=200 relayed=True code=None rows=[('success', None, '')]
+  BAD n7_sid_latin1: http=UNHANDLED UnicodeEncodeError relayed=False code=None rows=[]
+  OK  n7_sid_spaces: http=200 relayed=True code=None rows=[('success', None, '')]
+  OK  n7_mid_long: http=200 relayed=True code=None rows=[('success', None, '')]
+  BAD n7_project_long_latin1: http=UNHANDLED UnicodeEncodeError relayed=False code=None rows=[]
+  OK  n8_prompt_at_cap_2000: http=200 relayed=True code=None rows=[('success', None, '')]
+  OK  n8b_prompt_over_cap: http=400 relayed=False code=images_bad_request rows=[('failed', 'images_bad_request', '{"prompt_chars":2012,"prompt_sha256":"549aaa5a53ce63dfbab6e4')]
+      n8b detail_has_caller_text=False
+  OK  n8c_9MB_unknown_field: http=200 relayed=True code=None rows=[('success', None, '')]
+  OK  n9_nul_in_prompt_sqlite: http=400 relayed=False code=images_bad_request rows=[('failed', 'images_bad_request', 'a string in the body cannot be stored (lone surrogate or NUL')]
+  OK  n10_upstream_400_with_nul_sqlite: http=502 relayed=False code=images_bad_upstream_body rows=[('failed', 'images_bad_upstream_body', 'status=400: the upstream text holds a NUL character')]
+  OK  n11_keyerror_with_caller_text: http=502 relayed=False code=images_upstream_error rows=[('failed', 'images_upstream_error', 'unclassified failure: KeyError')]
+      n11 detail='unclassified failure: KeyError' question_stored='CALLERSECRET'
+# Of the 19: 15 OK, 4 flagged BAD by the probe's own classifier, unchanged from round 3 and none a route defect:
+#  n1/n2 (success-row commit fails once / database down) were BAD in round 3 and are OK now (not relayed, mapped 502, attempt logged);
+#  n3 raises inside a monkeypatched row writer (a path the real writer no longer takes: it raises RowNotStoredError, which the last resort handles);
+#  n4 is cancellation (ruled correct in round 3: not swallowed, advisory A-r3-1);
+#  n7 x2 are the probe client failing to encode a latin-1 header before sending (a client-side error; the raw-header variant is OK in the Postgres probe).
