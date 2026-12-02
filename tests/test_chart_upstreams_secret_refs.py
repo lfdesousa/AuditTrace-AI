@@ -109,7 +109,7 @@ def _copy_chart(tmp_path: Path) -> Path:
     return dst
 
 
-# ----------------------------------------------------------------------- P1
+# --- upstream base URLs ---
 _UPSTREAMS = {
     "AUDITTRACE_LLAMA_URL": ("chat", "http://audittrace-llm-chat:11435/v1"),
     "AUDITTRACE_EMBED_URL": ("embed", "http://audittrace-llm-embed:11436/v1"),
@@ -120,7 +120,7 @@ _UPSTREAMS = {
 }
 
 
-class TestP1UpstreamBaseUrls:
+class TestUpstreamBaseUrls:
     @pytest.mark.parametrize("name", list(_UPSTREAMS))
     def test_empty_keeps_the_in_cluster_value(self, name: str) -> None:
         entries = _named(_env(_render()), name)
@@ -166,11 +166,11 @@ class TestP1UpstreamBaseUrls:
         )
         assert result.returncode == 0, result.stderr
         assert "https://x.test.invalid/v1" not in result.stdout, (
-            "the neutered template ignores the value, so the P1 'set' test above is falsifiable"
+            "the neutered template ignores the value, so the 'set' test above is falsifiable"
         )
 
 
-# ----------------------------------------------------------------------- P3
+# --- existing Secret ---
 _AK, _SK = "AUDITTRACE_AWS_ACCESS_KEY_ID", "AUDITTRACE_AWS_SECRET_ACCESS_KEY"
 _LITERALS = (
     "--set", f"objectStorage.aws.accessKeyId={SENTINEL_AK}",
@@ -183,7 +183,7 @@ _EXISTING = (
 )  # fmt: skip
 
 
-class TestP3ExistingSecret:
+class TestExistingSecret:
     def test_empty_keeps_the_literal_env_values(self) -> None:
         env = _env(_render(*_AWS_STATIC, *_LITERALS))
         assert _named(env, _AK) == [{"name": _AK, "value": SENTINEL_AK}]
@@ -240,7 +240,7 @@ class TestP3ExistingSecret:
         assert SENTINEL_AK in result.stdout, "the neutered chart renders the literal"
 
 
-# ----------------------------------------------------------------------- P5
+# --- no default credentials ---
 def _realm(args: tuple[str, ...] = (), chart: Path = CHART_DIR) -> dict[str, Any]:
     docs = _render(*args, chart=chart)
     cm = next(
@@ -252,7 +252,7 @@ def _realm(args: tuple[str, ...] = (), chart: Path = CHART_DIR) -> dict[str, Any
     return json.loads(cm["data"]["realm.json"])
 
 
-class TestP5NoDefaultCredentials:
+class TestNoDefaultCredentials:
     def test_default_render_has_users_but_none_with_a_credential(self) -> None:
         users = _realm()["users"]
         assert users, "positive control: the realm seeds at least one user"
@@ -285,7 +285,7 @@ class TestP5NoDefaultCredentials:
         )
 
 
-class TestP5DocsStateTheTruth:
+class TestDocsStateTheTruth:
     """The guide, ADR-032 and the README say a fresh install seeds no password."""
 
     def test_guide_distinguishes_chart_from_compose_default(self) -> None:

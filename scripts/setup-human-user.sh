@@ -63,13 +63,14 @@ fi
 
 # The temporary password has NO default: a published default is a known
 # credential. Supply it in AUDITTRACE_HUMAN_TEMP_PASSWORD, or type it at the
-# prompt (terminal only, not echoed). Checked before any network call.
-if [[ -z "$TEMP_PASSWORD" ]]; then
+# prompt (terminal only, not echoed). A blank or whitespace-only value counts
+# as unset. Checked before any network call.
+if [[ -z "${TEMP_PASSWORD//[[:space:]]/}" ]]; then
   if [[ -t 0 ]]; then
     read -r -s -p "Temporary password for '$USERNAME' (not echoed): " TEMP_PASSWORD
     echo >&2
   fi
-  if [[ -z "$TEMP_PASSWORD" ]]; then
+  if [[ -z "${TEMP_PASSWORD//[[:space:]]/}" ]]; then
     echo "error: AUDITTRACE_HUMAN_TEMP_PASSWORD not set" >&2
     echo "(no default is shipped: export a temporary password of your choice," >&2
     echo " or run on a terminal to be prompted; the user must change it at first login)" >&2
