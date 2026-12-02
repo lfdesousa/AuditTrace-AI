@@ -326,9 +326,12 @@ All endpoints except `/health` require a valid JWT (`AUDITTRACE_AUTH_REQUIRED=tr
 # One-time on a fresh Keycloak: the realm import creates the `luis` user WITHOUT a password.
 # Set the first password in the Keycloak admin console (Users > luis > Credentials).
 # On an already-running Keycloak: provision the public client + realm user once,
-# supplying the temporary password yourself (no default is shipped; omit the
-# variable to be prompted on a terminal).
-KEYCLOAK_ADMIN_PASSWORD=admin AUDITTRACE_HUMAN_TEMP_PASSWORD='<your-choice>' scripts/setup-human-user.sh
+# supplying the user's identity and the temporary password yourself (no
+# default is shipped; omit the password variable to be prompted on a terminal).
+KEYCLOAK_ADMIN_PASSWORD=admin AUDITTRACE_HUMAN_USER='<username>' \
+  AUDITTRACE_HUMAN_EMAIL='<email>' AUDITTRACE_HUMAN_FIRST_NAME='<first>' \
+  AUDITTRACE_HUMAN_LAST_NAME='<last>' AUDITTRACE_HUMAN_TEMP_PASSWORD='<your-choice>' \
+  scripts/setup-human-user.sh
 
 # Interactive login (opens a browser login on any device):
 scripts/audittrace-login

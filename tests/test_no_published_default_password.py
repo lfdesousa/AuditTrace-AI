@@ -9,7 +9,9 @@ explicitly by the operator.
   explicit, minimal ``HISTORY_EXCLUDED`` list (an ADR that quotes it as history);
 * the Compose realm import seeds the user without a ``credentials`` block;
 * ``scripts/setup-human-user.sh`` refuses to run without an explicit temporary
-  password (env or prompt), never prints it back, and never defaults it.
+  password (env or prompt) and without an explicit user identity (username,
+  e-mail, first and last name: no personal default is shipped), never prints
+  the password back on ANY of the four client x user paths, and never defaults it.
 
 Falsifiability: the ``neuter`` tests re-create each removed default in a copy
 and show the guard turns red. Mocks: none (``curl`` is a PATH shim that records
@@ -130,22 +132,51 @@ class TestComposeRealm:
 
 _CURL_SHIM = """#!/bin/sh
 # Test double for curl: answers the Keycloak admin calls the script makes, so
-# the script can run to completion; records that the network was reached.
+# the script can run to completion on every path; records that the network was
+# reached and which resources were created. CLIENT_EXISTS / USER_EXISTS (=1)
+# say whether the realm already holds the client / the user.
 echo called >> "$SHIM_DIR/curl-called"
 case "$*" in
   *openid-connect/token*) echo '{"access_token":"tok"}' ;;
-  *"clients?clientId="*) echo '[{"id":"client-uuid"}]' ;;
-  *"-X POST"*"/users"*) touch "$SHIM_DIR/user-created" ;;
+  *"-X POST"*"/protocol-mappers/models") echo mapper >> "$SHIM_DIR/calls" ;;
+  *"-X POST"*"/clients")
+    echo client >> "$SHIM_DIR/calls"; touch "$SHIM_DIR/client-created" ;;
+  *"clients?clientId="*)
+    if [ "$CLIENT_EXISTS" = 1 ] || [ -e "$SHIM_DIR/client-created" ]; then
+      echo '[{"id":"client-uuid"}]'
+    else echo '[]'; fi ;;
+  *"-X POST"*"/users")
+    echo user >> "$SHIM_DIR/calls"; touch "$SHIM_DIR/user-created" ;;
   *"users?username="*)
-    if [ -e "$SHIM_DIR/user-created" ]; then echo '[{"id":"user-uuid"}]'
+    if [ "$USER_EXISTS" = 1 ] || [ -e "$SHIM_DIR/user-created" ]; then
+      echo '[{"id":"user-uuid"}]'
     else echo '[]'; fi ;;
 esac
 exit 0
 """
 
+#: A generic, obviously fictional identity: the script ships none of its own.
+IDENTITY = {
+    "AUDITTRACE_HUMAN_USER": "test-user",
+    "AUDITTRACE_HUMAN_EMAIL": "test-user@example.invalid",
+    "AUDITTRACE_HUMAN_FIRST_NAME": "Test",
+    "AUDITTRACE_HUMAN_LAST_NAME": "User",
+}
+
+#: Every (client already exists, user already exists) combination.
+PATHS = [(c, u) for c in (True, False) for u in (True, False)]
+PATH_IDS = [
+    f"client-{'exists' if c else 'missing'}-user-{'exists' if u else 'missing'}"
+    for c, u in PATHS
+]
+
 
 def _shim_env(
-    tmp_path: Path, shim_body: str = _CURL_SHIM, **extra: str
+    tmp_path: Path,
+    shim_body: str = _CURL_SHIM,
+    client_exists: bool = True,
+    user_exists: bool = False,
+    **extra: str | None,
 ) -> tuple[dict[str, str], Path]:
     """Env whose first ``curl`` on PATH is a recording shim (A-r2-4).
 
@@ -167,8 +198,43 @@ def _shim_env(
     env["PATH"] = os.pathsep.join([*sentinel, str(shim), *rest])
     env["SHIM_DIR"] = str(shim)
     env.pop("AUDITTRACE_HUMAN_TEMP_PASSWORD", None)
-    env.update(extra)
+    env.update(IDENTITY)
+    env["CLIENT_EXISTS"] = "1" if client_exists else "0"
+    env["USER_EXISTS"] = "1" if user_exists else "0"
+    for key, value in extra.items():
+        if value is None:
+            env.pop(key, None)
+        else:
+            env[key] = value
     return env, marker
+
+
+def _calls(marker: Path) -> list[str]:
+    """Resources the script created through the shim, in order."""
+    calls = marker.parent / "calls"
+    return calls.read_text().split() if calls.exists() else []
+
+
+def _path_dir(tmp_path: Path, client_exists: bool, user_exists: bool) -> Path:
+    base = tmp_path / f"c{int(client_exists)}u{int(user_exists)}"
+    base.mkdir()
+    return base
+
+
+def _exposed_paths(script: Path, tmp_path: Path) -> list[tuple[bool, bool]]:
+    """Paths on which the supplied value shows in stdout or stderr."""
+    exposed = []
+    for client_exists, user_exists in PATHS:
+        env, _ = _shim_env(
+            _path_dir(tmp_path, client_exists, user_exists),
+            client_exists=client_exists,
+            user_exists=user_exists,
+            AUDITTRACE_HUMAN_TEMP_PASSWORD=OPERATOR_VALUE,
+        )
+        result = _run_script(env, script)
+        if OPERATOR_VALUE in result.stdout + result.stderr:
+            exposed.append((client_exists, user_exists))
+    return exposed
 
 
 def _run_script(env: dict[str, str], script: Path = SCRIPT):
@@ -255,23 +321,35 @@ def _type_value_at_prompt(
 
 
 def _password_lines(text: str) -> list[str]:
-    """Stripped non-comment lines that mention the bare ``TEMP_PASSWORD``."""
+    """Stripped non-comment lines naming the password, by EITHER name: the
+    shell variable ``TEMP_PASSWORD`` or the env name it is read from. An alias
+    assigned from either also names one of them, so it is counted too."""
     return [
         line.strip()
         for line in text.splitlines()
-        if re.search(r"(?<![A-Z0-9_])TEMP_PASSWORD", line)
+        if re.search(r"(?<![A-Z0-9_])(?:AUDITTRACE_HUMAN_)?TEMP_PASSWORD", line)
         and not line.lstrip().startswith("#")
     ]
 
 
-#: The ONLY places the script may touch the bare variable.
+#: The ONLY places the script may name the password (either name).
 _ALLOWED_REFERENCES = (
     r'TEMP_PASSWORD="\$\{AUDITTRACE_HUMAN_TEMP_PASSWORD:-\}"',  # assignment
     r'if \[\[ -z "\$\{TEMP_PASSWORD//\[\[:space:\]\]/\}" \]\]; then',  # gate
     r'read -r -s -p ".*" TEMP_PASSWORD',  # silent prompt
     r'if \[\[ -z "\$\{TEMP_PASSWORD//\[\[:space:\]\]/\}" \]\]; then',  # re-gate
+    r'echo "error: AUDITTRACE_HUMAN_TEMP_PASSWORD not set" >&2',  # message, no value
     r'--arg pw "\$TEMP_PASSWORD" \\',  # the one use
 )
+
+
+def _identity_defaults(text: str) -> list[str]:
+    """Defaults or literals that would ship a person's name or address."""
+    return [
+        *re.findall(r"AUDITTRACE_HUMAN_[A-Z_]+:-[^}]", text),
+        *re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]+", text),
+        *re.findall(r'(?:firstName|lastName): "', text),
+    ]
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="script requires jq")
@@ -319,39 +397,86 @@ class TestSetupHumanUserScript:
         env, _ = _shim_env(tmp_path)
         assert shutil.which("curl", path=env["PATH"]) == str(tmp_path / "shim" / "curl")
 
-    def test_an_explicit_value_runs_to_completion_and_is_never_shown(
-        self, tmp_path: Path
+    @pytest.mark.parametrize(("client_exists", "user_exists"), PATHS, ids=PATH_IDS)
+    def test_an_explicit_value_runs_every_path_and_is_never_shown(
+        self, tmp_path: Path, client_exists: bool, user_exists: bool
     ) -> None:
-        env, marker = _shim_env(tmp_path, AUDITTRACE_HUMAN_TEMP_PASSWORD=OPERATOR_VALUE)
+        env, marker = _shim_env(
+            tmp_path,
+            client_exists=client_exists,
+            user_exists=user_exists,
+            AUDITTRACE_HUMAN_TEMP_PASSWORD=OPERATOR_VALUE,
+        )
         result = _run_script(env)
         assert result.returncode == 0, result.stderr
         assert marker.exists(), "an explicit value must get past the gate"
-        assert "user id: user-uuid" in result.stderr, "ran through user creation"
         assert "Keycloak ready" in result.stdout, "ran to the end"
+        # Positive control: the branch under test really ran.
+        expected = ([] if client_exists else ["client", "mapper"]) + (
+            [] if user_exists else ["user"]
+        )
+        assert _calls(marker) == expected
         assert OPERATOR_VALUE not in result.stdout + result.stderr
 
+    @pytest.mark.parametrize(("client_exists", "user_exists"), PATHS, ids=PATH_IDS)
     def test_the_value_is_prompted_for_on_a_terminal_without_echo(
-        self, tmp_path: Path
+        self, tmp_path: Path, client_exists: bool, user_exists: bool
     ) -> None:
-        env, marker = _shim_env(tmp_path)
+        env, marker = _shim_env(
+            tmp_path, client_exists=client_exists, user_exists=user_exists
+        )
         rc, out, shown = _type_value_at_prompt(SCRIPT, env, OPERATOR_VALUE)
         assert rc == 0, shown
         assert marker.exists(), "a prompted value must get past the gate"
         assert b"not echoed" in shown, "positive control: the prompt was shown"
+        assert b"Keycloak ready" in shown or "Keycloak ready" in out
         assert OPERATOR_VALUE.encode() not in shown, "the terminal must not echo it"
         assert OPERATOR_VALUE not in out
 
-    def test_neuter_a_prompt_that_echoes_is_detected(self, tmp_path: Path) -> None:
-        """Neuter: ``read -r -s`` -> ``read -r`` (echo on) -> terminal shows it."""
-        neutered = tmp_path / "setup-human-user.sh"
-        text = SCRIPT.read_text()
-        assert "read -r -s -p" in text
-        neutered.write_text(text.replace("read -r -s -p", "read -r -p"))
-        env, _ = _shim_env(tmp_path)
-        _, _, shown = _type_value_at_prompt(neutered, env, OPERATOR_VALUE)
-        assert OPERATOR_VALUE.encode() in shown, "the guard would be red"
+    @pytest.mark.parametrize(
+        "missing",
+        sorted(IDENTITY),
+        ids=[k.removeprefix("AUDITTRACE_HUMAN_") for k in sorted(IDENTITY)],
+    )
+    @pytest.mark.parametrize("blank", [None, "", "  "])
+    def test_a_missing_or_blank_identity_is_refused_before_any_network_call(
+        self, tmp_path: Path, missing: str, blank: str | None
+    ) -> None:
+        env, marker = _shim_env(
+            tmp_path,
+            AUDITTRACE_HUMAN_TEMP_PASSWORD=OPERATOR_VALUE,
+            **{missing: blank},
+        )
+        result = _run_script(env)
+        assert result.returncode == 2, result.stderr
+        assert missing in result.stderr
+        assert not marker.exists(), "refusal must come before any network call"
 
-    def test_the_password_is_referenced_only_at_its_four_known_sites(self) -> None:
+    def test_the_script_carries_no_default_for_the_identity(self) -> None:
+        assert _identity_defaults(SCRIPT.read_text()) == []
+
+    @pytest.mark.parametrize(
+        "edit",
+        [
+            *[
+                (f'="${{{name}:-}}"', f'="${{{name}:-someone}}"')
+                for name in sorted(IDENTITY)
+            ],
+            ("firstName: $first,", 'firstName: "Someone",'),
+            ("lastName: $last,", 'lastName: "Else",'),
+            ('--arg email "$USER_EMAIL"', '--arg email "someone@example.test"'),
+        ],
+        ids=lambda e: e[1][:40] if isinstance(e, tuple) else None,
+    )
+    def test_neuter_a_restored_identity_default_is_detected(
+        self, edit: tuple[str, str]
+    ) -> None:
+        """Neuter: a default or a hard-coded name/address returns -> red."""
+        text = SCRIPT.read_text()
+        assert edit[0] in text
+        assert _identity_defaults(text.replace(*edit)) != []
+
+    def test_the_password_is_referenced_only_at_its_known_sites(self) -> None:
         lines = _password_lines(SCRIPT.read_text())
         assert len(lines) == len(_ALLOWED_REFERENCES), lines
         for line, pattern in zip(lines, _ALLOWED_REFERENCES, strict=True):
@@ -369,12 +494,49 @@ class TestSetupHumanUserScript:
         neutered.write_text(
             text.replace(anchor, anchor + '  log "temp password: $TEMP_PASSWORD"\n')
         )
-        env, _ = _shim_env(tmp_path, AUDITTRACE_HUMAN_TEMP_PASSWORD=OPERATOR_VALUE)
-        result = _run_script(env, neutered)
-        assert OPERATOR_VALUE in result.stderr, "runtime check would be red"
+        assert _exposed_paths(neutered, tmp_path), "runtime check would be red"
         assert len(_password_lines(neutered.read_text())) != len(_ALLOWED_REFERENCES), (
             "static check would be red"
         )
+
+    @pytest.mark.parametrize(
+        ("anchor", "line", "paths"),
+        [
+            pytest.param(
+                "  log \"creating client '$CLIENT_ID'\"\n",
+                '  log "pw $AUDITTRACE_HUMAN_TEMP_PASSWORD"\n',
+                [(False, True), (False, False)],
+                id="env-name-in-the-client-create-branch",
+            ),
+            pytest.param(
+                "  log \"user '$USERNAME' already exists (id=$USER_ID) — skipping creation\"\n",
+                '  log "pw $AUDITTRACE_HUMAN_TEMP_PASSWORD"\n',
+                [(True, True), (False, True)],
+                id="env-name-in-the-user-exists-branch",
+            ),
+            pytest.param(
+                "  log \"creating client '$CLIENT_ID'\"\n",
+                '  log "pw $TEMP_PASSWORD"\n',
+                [(False, True), (False, False)],
+                id="variable-in-the-client-create-branch",
+            ),
+        ],
+    )
+    def test_neuter_a_print_on_a_path_the_old_check_never_ran_is_detected(
+        self, tmp_path: Path, anchor: str, line: str, paths: list[tuple[bool, bool]]
+    ) -> None:
+        """Neuter: the value printed (by its env name or the variable) in a
+        branch that ran only for a client-missing / user-exists realm. The old
+        single path (client exists, user missing) never reached either; the
+        four-path run and the two-name static check both go red."""
+        neutered = tmp_path / "setup-human-user.sh"
+        text = SCRIPT.read_text()
+        assert anchor in text
+        neutered.write_text(text.replace(anchor, anchor + line, 1))
+        exposed = _exposed_paths(neutered, tmp_path)
+        assert sorted(exposed) == sorted(paths)
+        assert (True, False) not in exposed, "the old single path was blind to it"
+        assert len(_password_lines(neutered.read_text())) != len(_ALLOWED_REFERENCES)
 
     def test_neuter_a_default_is_detected(self, tmp_path: Path) -> None:
         """Neuter: restore ``:-<default>`` -> the refusal test would be red."""

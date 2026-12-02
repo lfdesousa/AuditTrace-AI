@@ -18,8 +18,10 @@
 #
 # Creates (if missing):
 #   • Public client ``audittrace-opencode`` with Device Flow enabled
-#   • Realm user ``luis`` with a temporary password YOU supply
-#     (AUDITTRACE_HUMAN_TEMP_PASSWORD, or a prompt; no default is shipped)
+#   • The realm user you name (AUDITTRACE_HUMAN_USER, _EMAIL, _FIRST_NAME and
+#     _LAST_NAME: all required, no personal default is shipped) with a temporary
+#     password YOU supply (AUDITTRACE_HUMAN_TEMP_PASSWORD, or a prompt; no
+#     default is shipped)
 #   • Audience mapper (aud=audittrace-server) on the client
 #
 # Prints the client-id and the user-id to stdout (never the password);
@@ -33,8 +35,10 @@ REALM="${KEYCLOAK_REALM:-audittrace}"
 ADMIN_USER="${KEYCLOAK_ADMIN_USER:-admin}"
 ADMIN_PASSWORD="${KEYCLOAK_ADMIN_PASSWORD:-}"
 CLIENT_ID="${CLIENT_ID:-audittrace-opencode}"
-USERNAME="${AUDITTRACE_HUMAN_USER:-luis}"
-USER_EMAIL="${AUDITTRACE_HUMAN_EMAIL:-lde.sousa@gmail.com}"
+USERNAME="${AUDITTRACE_HUMAN_USER:-}"
+USER_EMAIL="${AUDITTRACE_HUMAN_EMAIL:-}"
+USER_FIRST_NAME="${AUDITTRACE_HUMAN_FIRST_NAME:-}"
+USER_LAST_NAME="${AUDITTRACE_HUMAN_LAST_NAME:-}"
 TEMP_PASSWORD="${AUDITTRACE_HUMAN_TEMP_PASSWORD:-}"
 
 require() {
@@ -60,6 +64,19 @@ if [[ -z "$ADMIN_PASSWORD" ]]; then
   echo "(export the master-realm admin password before running)" >&2
   exit 3
 fi
+
+# The user's identity has NO default either: a public script must not carry
+# a real person's name or address. Checked before any network call.
+for _var in AUDITTRACE_HUMAN_USER AUDITTRACE_HUMAN_EMAIL \
+  AUDITTRACE_HUMAN_FIRST_NAME AUDITTRACE_HUMAN_LAST_NAME; do
+  _val="${!_var:-}"
+  if [[ -z "${_val//[[:space:]]/}" ]]; then
+    echo "error: $_var not set" >&2
+    echo "(no default is shipped: export the user's username, e-mail," >&2
+    echo " first name and last name before running)" >&2
+    exit 2
+  fi
+done
 
 # The temporary password has NO default: a published default is a known
 # credential. Supply it in AUDITTRACE_HUMAN_TEMP_PASSWORD, or type it at the
@@ -172,12 +189,14 @@ if [[ -z "$USER_ID" ]]; then
   USER_PAYLOAD="$(jq -n \
     --arg username "$USERNAME" \
     --arg email "$USER_EMAIL" \
+    --arg first "$USER_FIRST_NAME" \
+    --arg last "$USER_LAST_NAME" \
     --arg pw "$TEMP_PASSWORD" \
     '{
       username: $username,
       email: $email,
-      firstName: "Luis Filipe",
-      lastName: "de Sousa",
+      firstName: $first,
+      lastName: $last,
       enabled: true,
       emailVerified: true,
       credentials: [{type: "password", value: $pw, temporary: true}]
