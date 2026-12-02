@@ -18,7 +18,7 @@ N = [
   "        except Exception as exc:  # noqa: BLE001 - the route-level last resort, see _as_images_error\n            error = _as_images_error(exc)",
   "        except Exception as exc:  # noqa: BLE001\n            if digest is not None:\n                raise\n            error = _as_images_error(exc)", CLS+"::TestLastResort::test_a_failing_success_row_write_leaves_a_failed_row_and_no_image"),
  ("R-A-r2-1 hygiene: drop the widened alternatives", "tests/test_images_evidence_hygiene.py",
-  "    r\"|~/[A-Za-z0-9_.-]+|/Users/[A-Za-z0-9_.-]+|/root/|/run/user/\\d+\"\n    r\"|[A-Za-z]:\\\\Users\\\\\"\n", "", "tests/test_images_evidence_hygiene.py"),
+  "@WIDENED@", "", "tests/test_images_evidence_hygiene.py"),
 ]
 def run(t):
     r = subprocess.run([PY,"-m","pytest","-q","--no-cov","-p","no:randomly",t],cwd=W,env={**os.environ,"PYTHONPATH":str(W/"src")},capture_output=True,text=True)
@@ -27,6 +27,9 @@ def run(t):
 bad = 0
 for name, f, old, new, t in N:
     p = W/f; orig = p.read_text()
+    if old == "@WIDENED@":  # the widened alternatives, located without spelling them here
+        start = orig.index('    r"|~' + "/")
+        old = orig[start : orig.index("\n)", start) + 1]
     assert old in orig, name
     p.write_text(orig.replace(old,new,1))
     try: rc1, l1 = run(t)
