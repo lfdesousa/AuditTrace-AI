@@ -15,6 +15,22 @@ you a short code, you approve it in any browser on any device, the
 CLI polls and picks up a refreshable Bearer. One interactive login,
 ~30 days of silent refreshes after that.
 
+> **Which password does `luis` have?** It depends on how the stack was
+> created.
+>
+> - **Helm chart install (default values):** the realm seeds the `luis`
+>   user with **no password**. Nothing is published, so a fresh,
+>   internet-exposed install carries no known credential. Set one before
+>   the first login: either pass
+>   `--set-string keycloak.seededUser.temporaryPassword=<value>` at the
+>   first install (the realm import runs on first start only), or set it
+>   afterwards in the Keycloak admin console (Scenario 9 shows the admin
+>   API form).
+> - **Docker Compose dev stack** (`keycloak/realm-audittrace.json`) and
+>   `scripts/setup-human-user.sh`: the value `change-me-on-first-login`
+>   below is the dev default. It is a local-loop convenience, never a
+>   chart default.
+
 ---
 
 ## Scenario 1 — First-time login on a fresh stack

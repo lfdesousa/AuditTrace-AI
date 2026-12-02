@@ -229,3 +229,19 @@ password in the realm.
   successful / failed logins. Surfacing those in the
   observability-stack (now its own repo) would close the
   "who logged in when" gap.
+
+## Addendum (2026-12-02): the Helm chart realm seeds no password
+
+This note is added; nothing above it is rewritten. The "Shipped temporary
+password in realm JSON" caveat above describes the original dev import. For
+the Helm chart (`charts/audittrace/files/realm-audittrace.json`) it no longer
+holds: at default values the rendered realm carries **no `credentials` for any
+user**, because a fresh install reachable from the internet must not ship a
+published password. An operator opts in with
+`keycloak.seededUser.temporaryPassword` (a temporary password the first login
+must change) or sets the password in the Keycloak admin console. Existing
+installs do not change: the realm import runs on the first start only.
+
+The dev-import sibling `keycloak/realm-audittrace.json` (Docker Compose) and
+`scripts/setup-human-user.sh` keep `change-me-on-first-login` as a local-loop
+default; they are not the internet-facing path and are not changed here.

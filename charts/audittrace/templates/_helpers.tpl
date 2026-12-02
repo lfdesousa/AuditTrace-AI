@@ -205,9 +205,9 @@ operator with an unrenderable Deployment template downstream.
   {{- if not .Values.objectStorage.aws.bucket -}}
     {{- fail "objectStorage.backend=aws but objectStorage.aws.bucket is empty. Set it to the Terraform-provisioned bucket name. ADR-006." -}}
   {{- end -}}
-  {{- if not .Values.objectStorage.aws.useIRSA -}}
+  {{- if and (not .Values.objectStorage.aws.useIRSA) (not .Values.objectStorage.aws.existingSecret) -}}
     {{- if or (not .Values.objectStorage.aws.accessKeyId) (not .Values.objectStorage.aws.secretAccessKey) -}}
-      {{- fail "objectStorage.aws.useIRSA=false requires objectStorage.aws.accessKeyId AND objectStorage.aws.secretAccessKey to be set. In production prefer useIRSA=true (default) so EKS injects credentials via STS-via-AssumeRoleWithWebIdentity. ADR-006." -}}
+      {{- fail "objectStorage.aws.useIRSA=false requires objectStorage.aws.existingSecret, or objectStorage.aws.accessKeyId AND objectStorage.aws.secretAccessKey, to be set. In production prefer useIRSA=true (default) so EKS injects credentials via STS-via-AssumeRoleWithWebIdentity. ADR-006." -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}
@@ -263,9 +263,10 @@ vault.hashicorp.com/agent-inject-template-env: |
   {{- if .Values.memoryServer.llmApiKey.enabled }}
   {{ "{{ with secret \"kv/data/audittrace/llm/api-key\" }}" }}
   # LC-5 / M3-WU-4 -- ONE shared key, three settings (a later split costs
-  # nothing). Alphabet [A-Za-z0-9]{48} (scripts/generate-llama-api-key.sh), so
-  # the single quotes below can never be broken out of (PM-4). Gated by
-  # memoryServer.llmApiKey.enabled: the path must exist in Vault first.
+  # nothing). Allow-list ^[A-Za-z0-9._~+/=-]{20,512}$ (enforced by
+  # scripts/setup-vault.sh at seed time; no quote, space, dollar, backtick or
+  # backslash), so the single quotes below can never be broken out of (PM-4).
+  # Gated by memoryServer.llmApiKey.enabled: the path must exist in Vault first.
   export AUDITTRACE_LLAMA_API_KEY='{{ "{{ .Data.data.api_key }}" }}'
   export AUDITTRACE_EMBED_API_KEY='{{ "{{ .Data.data.api_key }}" }}'
   export AUDITTRACE_SUMMARIZER_API_KEY='{{ "{{ .Data.data.api_key }}" }}'

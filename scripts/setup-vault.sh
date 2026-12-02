@@ -204,8 +204,10 @@ seed_kv() {
 # is never on any argv (`vault kv put ... key=-` reads the value from stdin).
 # seed_kv above puts values on the `kubectl exec` argv (pre-existing, not
 # widened by this unit); the llama key does not join it. The value must match
-# [A-Za-z0-9]{48} (scripts/generate-llama-api-key.sh): it is exported inside a
-# single-quoted shell template (PM-4), so any other shape is refused here.
+# ^[A-Za-z0-9._~+/=-]{20,512}$ (the RFC 6750 b64token alphabet, bounded; the
+# generated shape [A-Za-z0-9]{48} of scripts/generate-llama-api-key.sh is a
+# subset): it is exported inside a single-quoted shell template (PM-4), so the
+# class must never gain a quote, a space, a backtick, a dollar or a backslash.
 # Whitespace (the trailing newline) is stripped before the put.
 seed_kv_stdin() {
   local path="$1" key="$2" file="$3"
@@ -215,8 +217,8 @@ seed_kv_stdin() {
   fi
   local value
   value="$(tr -d '[:space:]' < "${SECRETS_DIR}/${file}")"
-  if [[ ! "${value}" =~ ^[A-Za-z0-9]{48}$ ]]; then
-    echo "  ❌ ${SECRETS_DIR}/${file} is not [A-Za-z0-9]{48}; refusing to seed ${path}" >&2
+  if [[ ! "${value}" =~ ^[A-Za-z0-9._~+/=-]{20,512}$ ]]; then
+    echo "  ❌ ${SECRETS_DIR}/${file} does not match ^[A-Za-z0-9._~+/=-]{20,512}$; refusing to seed ${path}" >&2
     return 1
   fi
   printf '%s' "${value}" | vault_exec_stdin kv put "${KV_MOUNT}/audittrace/${path}" "${key}=-" >/dev/null

@@ -1102,13 +1102,15 @@
       "firstName": "Luis Filipe",
       "lastName": "de Sousa",
       "email": "lde.sousa@gmail.com",
+{{- with .Values.keycloak.seededUser.temporaryPassword }}
       "credentials": [
         {
           "type": "password",
-          "value": "change-me-on-first-login",
+          "value": {{ . | toJson }},
           "temporary": true
         }
       ],
+{{- end }}
       "realmRoles": [
         "default-roles-audittrace"
       ]
