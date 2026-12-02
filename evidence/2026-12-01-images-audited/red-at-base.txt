@@ -13,11 +13,11 @@ E           KeyError: 'images_client'
 E           AttributeError: 'State' object has no attribute 'images_client'
 FAILED tests/test_images_trace_headers.py::test_the_control_an_ordinary_call_of_the_same_client_carries_trace_headers
 collected 0 items / 1 error
-E   ImportError: cannot import name 'images' from 'audittrace.routes' (/tmp/claude-1000/-home-lfdesousa-work-AuditTrace-AI/cc26c927-669d-44e6-8711-1a8eabb86d15/scratchpad/redbase/src/audittrace/routes/__init__.py)
+E   ImportError: cannot import name 'images' from 'audittrace.routes' (<scratch>/redbase/src/audittrace/routes/__init__.py)
 ERROR tests/test_images_event_loop.py
 !!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
 collected 0 items / 1 error
-E   ImportError: cannot import name 'EVIDENCE_ROWS_MAX' from 'audittrace.services.evidence.compose' (/tmp/claude-1000/-home-lfdesousa-work-AuditTrace-AI/cc26c927-669d-44e6-8711-1a8eabb86d15/scratchpad/redbase/src/audittrace/services/evidence/compose.py)
+E   ImportError: cannot import name 'EVIDENCE_ROWS_MAX' from 'audittrace.services.evidence.compose' (<scratch>/redbase/src/audittrace/services/evidence/compose.py)
 ERROR tests/test_images_evidence_rows.py
 !!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
 E       AssertionError: assert ['12128bc04e08'] == ['540bf1e591bf']

@@ -181,9 +181,9 @@ async def generate_images(
 ) -> Response:
     """Generate an image through the configured upstream; one audit row per call.
 
-    The console ids ride in ``X-AuditTrace-Message-Id`` / ``X-Session-Id`` and are bound
-    for every persist of the call (the chat route's two functions); ``_persist_interaction``
-    reads them, this route never does.
+    The body and the answer are OpenAI-shaped. The audit row names each image by hash,
+    type and size and never holds the image. ``X-AuditTrace-Message-Id`` and
+    ``X-Session-Id`` tie the row to the console turn that asked for it.
     """
     with contextlib.ExitStack() as scope:
         scope.enter_context(bound_message_id(header_message_id(request)))
@@ -210,7 +210,7 @@ async def _generate(
             unreadable = False
             try:
                 payload = await request.json()
-            except ValueError:
+            except Exception:  # noqa: BLE001 - any parse failure (RecursionError too) is a 400
                 unreadable = True
             model = images_request.model_of(payload)
             question = images_request.question_of(payload, settings)
@@ -253,7 +253,6 @@ async def _generate(
             )
             record_generation(_label(model, settings, route), failure_class)
             return _error_response(error)
-        assert route is not None and digest is not None  # set by the try block above
         await _write_row(
             request=request,
             user=user,

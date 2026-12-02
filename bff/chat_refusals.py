@@ -131,11 +131,12 @@ def refuse(
     *,
     sub: str | None,
     cause: object,
-    route: RouteName = "chat",
+    route: RouteName,
 ) -> JSONResponse:
     """Log the one ``chat.refused`` event and build the answer.
 
-    ``route`` is the BFF route being refused (``chat`` or ``images``): the event keeps its
+    ``route`` is the BFF route being refused (``chat`` or ``images``), with NO default so a
+    caller that forgets it fails at its first call: the event keeps its
     name and carries ``route=<route>``; the answer keeps its code, status, type and
     challenge and takes the route's wording (``bff.images_refusals``).
 

@@ -6811,11 +6811,11 @@ paths:
       description: 'Generate an image through the configured upstream; one audit row per call.
 
 
-        The console ids ride in ``X-AuditTrace-Message-Id`` / ``X-Session-Id`` and are bound
+        The body and the answer are OpenAI-shaped. The audit row names each image by hash,
 
-        for every persist of the call (the chat route''s two functions); ``_persist_interaction``
+        type and size and never holds the image. ``X-AuditTrace-Message-Id`` and
 
-        reads them, this route never does.'
+        ``X-Session-Id`` tie the row to the console turn that asked for it.'
       operationId: generate_images_v1_images_generations_post
       responses:
         '200':

@@ -2,6 +2,9 @@
 # D4: every new or changed test file, N=3 times (xdist -n 4) and once in a seeded permuted
 # order (serial; the node ids are shuffled with seed 20261201 and passed explicitly).
 set -uo pipefail
+WORK="$(mktemp -d)"
+export WORK
+trap 'rm -rf "${WORK:?}"' EXIT
 cd "$(dirname "$0")/../.."
 export PYTHONPATH="$PWD/src"
 FILES=(
@@ -17,21 +20,24 @@ for i in 1 2 3; do
   echo "== repeat $i"; .venv/bin/pytest "${FILES[@]}" -q --no-cov -p no:cacheprovider -n 4 2>&1 | grep -E "^(FAILED|ERROR)|passed|failed" | tail -5
 done
 echo "== permuted, seed 20261201"
-.venv/bin/pytest "${FILES[@]}" --collect-only -qq --no-cov -p no:cacheprovider 2>/dev/null | grep "::" > /tmp/claude-1000/ids-det.txt
-IDS="$(wc -l < /tmp/claude-1000/ids-det.txt)"
+.venv/bin/pytest "${FILES[@]}" --collect-only -qq --no-cov -p no:cacheprovider 2>/dev/null | grep "::" > "$WORK/ids-det.txt"
+IDS="$(wc -l < "$WORK/ids-det.txt")"
 echo "collected node ids: $IDS"
 [ "$IDS" -gt 0 ] || { echo "FAIL: zero node ids collected (a permuted run over zero ids would run the whole suite)"; exit 1; }
 .venv/bin/python - <<'PY'
+import os
 import random
-ids = open("/tmp/claude-1000/ids-det.txt").read().split("\n")
+WORK = os.environ["WORK"]
+ids = open(f"{WORK}/ids-det.txt").read().split("\n")
 ids = [i for i in ids if i]
 random.Random(20261201).shuffle(ids)
-open("/tmp/claude-1000/ids-det-shuffled.txt", "w").write("\n".join(ids))
+open(f"{WORK}/ids-det-shuffled.txt", "w").write("\n".join(ids))
 PY
 .venv/bin/python - <<'PY' 2>&1 | grep -E "^(FAILED|ERROR)|passed|failed" | tail -5
+import os
 import sys
 import pytest
-ids = [line for line in open("/tmp/claude-1000/ids-det-shuffled.txt").read().split("\n") if line]
+ids = [line for line in open(os.environ["WORK"] + "/ids-det-shuffled.txt").read().split("\n") if line]
 assert ids, "zero node ids"
 print(f"running {len(ids)} node ids in the shuffled order (ids may contain spaces: passed as a list)")
 sys.exit(pytest.main([*ids, "-q", "--no-cov", "-p", "no:cacheprovider"]))

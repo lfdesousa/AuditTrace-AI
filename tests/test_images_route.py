@@ -29,10 +29,12 @@ from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 import bff.config
 from audittrace import config
+from audittrace.services.images import upstream as images_upstream
 from audittrace.services.images.errors import FAILURE_CLASSES
 from tests._evidence_rig import all_rows
 from tests._images_rig import (
@@ -377,6 +379,52 @@ class TestACC4aUpstreamFailures:
         self, client: Any, served: FakeUpstream, body: bytes
     ) -> None:
         served.respond = lambda _i: ok(body)
+        response = post_images(client, good_request())
+        assert response.status_code == 502
+        assert error_of(response)["code"] == "images_bad_upstream_body"
+        row = await one_row()
+        assert (row.status, row.failure_class) == ("failed", "images_bad_upstream_body")
+        assert row.output_media is None
+
+
+class TestA4ANonSuccessBodyIsTruncatedAtTheReadLimit:
+    """Review r1 A4: ``upstream._read`` keeps only the prefix of a non-2xx body past the
+    limit. Neuter: append the whole chunk -> RED."""
+
+    async def test_a_body_past_the_limit_keeps_only_the_prefix(self) -> None:
+        response = httpx.Response(500, content=b"a" * 100 + b"b" * 100)
+        assert await images_upstream._read(response, 150, truncate=True) == (
+            b"a" * 100 + b"b" * 50
+        )
+
+
+class TestB4ACraftedBodyStillLeavesOneRow:
+    """Audit integrity (review r1 B4): a body that makes ``json`` raise something other than
+    ``ValueError`` (deep nesting -> ``RecursionError``) must still leave exactly ONE row with
+    the right class, never a 500 without a row. Neuters: catch only ``ValueError`` in
+    ``routes/images.py`` (caller body) -> ``test_a_deeply_nested_caller_body_is_a_400``
+    RED; catch only ``ValueError`` in ``response_digest.py`` ->
+    ``test_a_deeply_nested_upstream_body_is_a_502`` RED."""
+
+    DEPTH = 200_000
+
+    async def test_a_deeply_nested_caller_body_is_a_400(
+        self, client: Any, served: FakeUpstream
+    ) -> None:
+        raw = b"[" * self.DEPTH + b"]" * self.DEPTH
+        response = post_images(client, raw=raw)
+        assert response.status_code == 400
+        assert error_of(response)["code"] == "images_bad_request"
+        row = await one_row()
+        assert (row.status, row.failure_class) == ("failed", "images_bad_request")
+        assert served.requests == []
+
+    async def test_a_deeply_nested_upstream_body_is_a_502(
+        self, client: Any, served: FakeUpstream
+    ) -> None:
+        served.respond = lambda _i: ok(
+            b'{"data":' + b"[" * self.DEPTH + b"]" * self.DEPTH + b"}"
+        )
         response = post_images(client, good_request())
         assert response.status_code == 502
         assert error_of(response)["code"] == "images_bad_upstream_body"

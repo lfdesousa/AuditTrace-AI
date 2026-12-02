@@ -610,13 +610,11 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     # IMAGES-AUDITED: ONE keep-alive client for every image upstream (PYTHON-ENGINEERING
     # section 2), built here (not at import: it binds to the running loop) and closed
     # below. The timeout is set per request from ``images_upstream_timeout_s``.
-    images_client = httpx.AsyncClient(follow_redirects=False)
-    app.state.images_client = images_client
-
-    yield
+    async with httpx.AsyncClient(follow_redirects=False) as images_client:
+        app.state.images_client = images_client
+        yield
 
     logger.info("Shutting down audittrace-server")
-    await images_client.aclose()
     if summarizer_task is not None:  # pragma: no cover - paired with startup
         summarizer_task.cancel()
         with contextlib.suppress(TimeoutError, asyncio.CancelledError):

@@ -307,7 +307,11 @@ def create_app() -> FastAPI:
             claims = await validate_inbound_token(token, settings, http_client)
         except InboundTokenError as exc:
             return refuse(
-                for_inbound_failure(exc.failure), request.headers, sub=None, cause=exc
+                for_inbound_failure(exc.failure),
+                request.headers,
+                sub=None,
+                cause=exc,
+                route="chat",
             )
 
         # validate_inbound_token raises InboundTokenError for a falsy
@@ -344,6 +348,7 @@ def create_app() -> FastAPI:
                     request.headers,
                     sub=inbound_sub,
                     cause=exc,
+                    route="chat",
                 ),
                 request,
             )
@@ -363,7 +368,11 @@ def create_app() -> FastAPI:
         except ProxyError as exc:
             return refusal_record.attach(
                 refuse(
-                    UPSTREAM_UNAVAILABLE, request.headers, sub=inbound_sub, cause=exc
+                    UPSTREAM_UNAVAILABLE,
+                    request.headers,
+                    sub=inbound_sub,
+                    cause=exc,
+                    route="chat",
                 ),
                 request,
             )

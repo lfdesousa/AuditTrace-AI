@@ -1,17 +1,17 @@
 HEAD dfd6fb46ac6bb1e5b8407425c9927303323a8219  tree 4e433ef7b61a7019f74ee48576cd87b2b3dc6e1e
 command: RUN_TESTS_WORKERS=4 PYTHONPATH=<worktree>/src make test   (the worktree's .venv and .gate-venv are symlinks to the main checkout's lock-matching venvs)
-run-tests: G5 (pre-pytest): .venv/bin/python / /home/lfdesousa/work/AuditTrace-AI/.venv/bin/python3 == requirements-dev.txt, .gate-venv == requirements-gate.txt
-check-venv-matches-lock: environment == requirements-dev.txt (197 pins)
-check-venv-matches-lock: environment == requirements-dev.txt (197 pins)
-check-freeze-matches-lock: gate venv == requirements-gate.txt (67 pins)
+run-tests: G5 (pre-pytest): .venv/bin/python / <venv>/bin/python3 == <dev-lock>, .gate-venv == <gate-lock>
+check-venv-matches-lock: environment == <dev-lock> (197 pins)
+check-venv-matches-lock: environment == <dev-lock> (197 pins)
+check-freeze-matches-lock: gate venv == <gate-lock> (67 pins)
 run-tests: D6 serial pre-collection -> /tmp/audittrace-run-tests-shim.ATeatW/collected-ids.txt
 run-tests: workers=4 (0 = serial)
 Required test coverage of 90% reached. Total coverage: 99.01%
 ================ 14563 passed, 6 warnings in 1857.64s (0:30:57) ================
-run-tests: G5 (post-pytest): .venv/bin/python / /home/lfdesousa/work/AuditTrace-AI/.venv/bin/python3 == requirements-dev.txt, .gate-venv == requirements-gate.txt
-check-venv-matches-lock: environment == requirements-dev.txt (197 pins)
-check-venv-matches-lock: environment == requirements-dev.txt (197 pins)
-check-freeze-matches-lock: gate venv == requirements-gate.txt (67 pins)
+run-tests: G5 (post-pytest): .venv/bin/python / <venv>/bin/python3 == <dev-lock>, .gate-venv == <gate-lock>
+check-venv-matches-lock: environment == <dev-lock> (197 pins)
+check-venv-matches-lock: environment == <dev-lock> (197 pins)
+check-freeze-matches-lock: gate venv == <gate-lock> (67 pins)
 [no-skip-check] No skipped tests in junit.xml. Good.
 per-file coverage gate: PASS (269 files checked, 293 measured files all reported, lines >= 90%, branches >= 90% on 220 file(s) with branches)
 [collected-vs-junit] collected=14563 junit_testcases=14563 workers=4

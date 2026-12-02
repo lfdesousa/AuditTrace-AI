@@ -51,7 +51,7 @@ def digest_response(body: bytes) -> ResponseDigest:
     """
     try:
         parsed = json.loads(body)
-    except ValueError:
+    except Exception:  # noqa: BLE001 - any parse failure (RecursionError too) is a bad body
         raise _bad_body("body is not JSON") from None
     data = parsed.get("data") if isinstance(parsed, dict) else None
     if not isinstance(data, list) or not data:

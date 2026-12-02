@@ -123,7 +123,7 @@ class Settings(BaseSettings):
     images_allowed_sizes: list[str] = ["1024x1024"]
     images_max_prompt_chars: int = 2000
     # Strictly below the BFF's ``orchestrator_timeout_seconds`` (120) so the server's
-    # 504 and its audit row win the race (tests/test_images_timeout_ordering.py).
+    # 504 and its audit row win the race (tests/test_images_route.py::TestACA3TheImageTimeoutIsBelowTheBffs).
     images_upstream_timeout_s: float = 90.0
     images_max_response_bytes: int = 16_000_000
     # LC-5 / M3-WU-4 (llama endpoint isolation locks) — the ONE shared bearer

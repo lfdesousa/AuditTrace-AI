@@ -89,6 +89,7 @@ class World:
 
     def __init__(self) -> None:
         self.exchange: Respond | None = None
+        self.jwks: Respond | None = None
         self.images: Respond | None = None
         self.record_answer: Respond | None = None
         self.exchange_forms: list[dict[str, list[str]]] = []
@@ -98,6 +99,8 @@ class World:
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         if url == KEYCLOAK_JWKS_URL:
+            if self.jwks is not None:
+                return self.jwks(request)
             return httpx.Response(200, json={"keys": [TEST_JWK]})
         if url == KEYCLOAK_TOKEN_URL:
             self.exchange_forms.append(parse_qs(request.read().decode()))
@@ -426,6 +429,14 @@ class TestTheRouteIsNeverDefaulted:
         with pytest.raises(TypeError, match="route"):
             refusal_record.arm(object(), object(), object(), "t", "alice")  # type: ignore[arg-type, call-arg]
 
+    def test_refuse_requires_a_route(self) -> None:
+        """B5: ``refuse`` had a default of ``chat``, so a forgotten route on the image path
+        answered in chat wording. Neuter: put the default back -> RED."""
+        with pytest.raises(TypeError, match="route"):
+            chat_refusals.refuse(  # type: ignore[call-arg]
+                chat_refusals.UPSTREAM_UNAVAILABLE, {}, sub=None, cause="x"
+            )
+
     def test_the_403_requires_a_route(self) -> None:
         with pytest.raises(TypeError, match="route"):
             insufficient_scope_response("alice", ["audittrace:query"])  # type: ignore[call-arg]
@@ -515,6 +526,32 @@ class TestACC2cEveryRefusalOnTheImageRoute:
             "missing_token",
             "invalid_token",
         }
+
+    def test_the_inbound_token_seam_names_the_image_route(
+        self,
+        world: tuple[TestClient, World],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """AC-C2c over the INBOUND seam (the exchange seam is driven above): the identity
+        provider's key set is unreachable, so the caller's token cannot be verified. The
+        answer is the image wording and the one event says ``route=images``. Neuter: drop
+        ``route="images"`` at the inbound refusal in ``bff/app.py`` -> RED."""
+        client, state = world
+        state.jwks = lambda _r: httpx.Response(503, json={"error": "down"})
+        with caplog.at_level(logging.INFO, logger="bff"):
+            response = _post(client, _token())
+        assert response.status_code == 502
+        error = response.json()["error"]
+        assert error["code"] == "auth_service_unavailable"
+        assert "chat" not in error["message"].lower()
+        assert error["message"].startswith("Image generation")
+        events = [
+            r.getMessage()
+            for r in caplog.records
+            if r.getMessage().startswith("chat.refused")
+        ]
+        assert len(events) == 1 and " route=images " in events[0]
+        assert state.image_requests == []
 
     def test_the_last_resort_event_names_the_route(
         self,

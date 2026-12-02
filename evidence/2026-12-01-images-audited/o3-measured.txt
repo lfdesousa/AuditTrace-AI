@@ -1,17 +1,17 @@
 ##### N24a-042-drop-the-FORCE-lift-only (postgres:18.3, shared throwaway)
 E   psycopg2.errors.InsufficientPrivilege: query would be affected by row-level security policy for table "interactions"
 E   sqlalchemy.exc.ProgrammingError: (psycopg2.errors.InsufficientPrivilege) query would be affected by row-level security policy for table "interactions"
-/home/lfdesousa/work/AuditTrace-AI/.venv/lib/python3.12/site-packages/sqlalchemy/engine/default.py:964: sqlalchemy.exc.ProgrammingError: (psycopg2.errors.InsufficientPrivilege) query would be affected by row-level security policy for table "interacti
+<venv>/lib/python3.12/site-packages/sqlalchemy/engine/default.py:964: sqlalchemy.exc.ProgrammingError: (psycopg2.errors.InsufficientPrivilege) query would be affected by row-level security policy for table "interacti
 E   psycopg2.errors.InsufficientPrivilege: query would be affected by row-level security policy for table "interactions"
 E   sqlalchemy.exc.ProgrammingError: (psycopg2.errors.InsufficientPrivilege) query would be affected by row-level security policy for table "interactions"
-/home/lfdesousa/work/AuditTrace-AI/.venv/lib/python3.12/site-packages/sqlalchemy/engine/default.py:964: sqlalchemy.exc.ProgrammingError: (psycopg2.errors.InsufficientPrivilege) query would be affected by row-level security policy for table "interacti
+<venv>/lib/python3.12/site-packages/sqlalchemy/engine/default.py:964: sqlalchemy.exc.ProgrammingError: (psycopg2.errors.InsufficientPrivilege) query would be affected by row-level security policy for table "interacti
 E   psycopg2.errors.InsufficientPrivilege: query would be affected by row-level security policy for table "interactions"
 E   sqlalchemy.exc.ProgrammingError: (psycopg2.errors.InsufficientPrivilege) query would be affected by row-level security policy for table "interactions"
-/home/lfdesousa/work/AuditTrace-AI/.venv/lib/python3.12/site-packages/sqlalchemy/engine/default.py:964: sqlalchemy.exc.ProgrammingError: (psycopg2.errors.InsufficientPrivilege) query would be affected by row-level security policy for table "interacti
+<venv>/lib/python3.12/site-packages/sqlalchemy/engine/default.py:964: sqlalchemy.exc.ProgrammingError: (psycopg2.errors.InsufficientPrivilege) query would be affected by row-level security policy for table "interacti
 E   AssertionError: Regex pattern did not match.
-/home/lfdesousa/work/AuditTrace-AI-worktrees/images-audited/tests/test_alembic_output_media_downgrade_guard_pg.py:173: AssertionError: Regex pattern did not match.
+<worktree>/tests/test_alembic_output_media_downgrade_guard_pg.py:173: AssertionError: Regex pattern did not match.
 E   AssertionError: Regex pattern did not match.
-/home/lfdesousa/work/AuditTrace-AI-worktrees/images-audited/tests/test_alembic_output_media_downgrade_guard_pg.py:173: AssertionError: Regex pattern did not match.
+<worktree>/tests/test_alembic_output_media_downgrade_guard_pg.py:173: AssertionError: Regex pattern did not match.
 FAILED tests/test_alembic_output_media_downgrade_guard_pg.py::TestCountUnderForcedRowSecurity::test_a_plain_count_is_blind_and_the_guard_is_not
 FAILED tests/test_alembic_output_media_downgrade_guard_pg.py::TestForceIsRestored::test_after_a_refused_downgrade_nothing_changed
 FAILED tests/test_alembic_output_media_downgrade_guard_pg.py::TestForceIsRestored::test_after_a_successful_downgrade_force_is_on_again
@@ -20,9 +20,9 @@ FAILED tests/test_alembic_output_media_downgrade_guard_pg.py::TestNonOwnerFailsC
 5 failed, 1 passed, 3 deselected in 2.74s
 ##### N24b-042-drop-FORCE-lift-and-row_security-off (postgres:18.3, shared throwaway)
 E   Failed: DID NOT RAISE RuntimeError
-/home/lfdesousa/work/AuditTrace-AI-worktrees/images-audited/tests/test_alembic_output_media_downgrade_guard_pg.py:136: Failed: DID NOT RAISE RuntimeError
+<worktree>/tests/test_alembic_output_media_downgrade_guard_pg.py:136: Failed: DID NOT RAISE RuntimeError
 E   Failed: DID NOT RAISE RuntimeError
-/home/lfdesousa/work/AuditTrace-AI-worktrees/images-audited/tests/test_alembic_output_media_downgrade_guard_pg.py:143: Failed: DID NOT RAISE RuntimeError
+<worktree>/tests/test_alembic_output_media_downgrade_guard_pg.py:143: Failed: DID NOT RAISE RuntimeError
 FAILED tests/test_alembic_output_media_downgrade_guard_pg.py::TestCountUnderForcedRowSecurity::test_a_plain_count_is_blind_and_the_guard_is_not
 FAILED tests/test_alembic_output_media_downgrade_guard_pg.py::TestForceIsRestored::test_after_a_refused_downgrade_nothing_changed
 2 failed, 4 passed, 3 deselected in 2.83s
