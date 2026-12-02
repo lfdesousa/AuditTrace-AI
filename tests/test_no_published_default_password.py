@@ -133,7 +133,8 @@ class TestComposeRealm:
 _CURL_SHIM = """#!/bin/sh
 # Test double for curl: answers the Keycloak admin calls the script makes, so
 # the script can run to completion on every path; records that the network was
-# reached and which resources were created. CLIENT_EXISTS / USER_EXISTS (=1)
+# reached, which resources were created and the body of the create-user request
+# (user-body). CLIENT_EXISTS / USER_EXISTS (=1)
 # say whether the realm already holds the client / the user.
 echo called >> "$SHIM_DIR/curl-called"
 case "$*" in
@@ -146,6 +147,11 @@ case "$*" in
       echo '[{"id":"client-uuid"}]'
     else echo '[]'; fi ;;
   *"-X POST"*"/users")
+    prev=""
+    for a in "$@"; do
+      if [ "$prev" = "-d" ]; then printf '%s' "$a" > "$SHIM_DIR/user-body"; fi
+      prev="$a"
+    done
     echo user >> "$SHIM_DIR/calls"; touch "$SHIM_DIR/user-created" ;;
   *"users?username="*)
     if [ "$USER_EXISTS" = 1 ] || [ -e "$SHIM_DIR/user-created" ]; then
@@ -237,6 +243,18 @@ def _exposed_paths(script: Path, tmp_path: Path) -> list[tuple[bool, bool]]:
     return exposed
 
 
+def _assert_created_user_is_the_supplied_one(marker: Path) -> None:
+    """The create-user request the script sent carries the SUPPLIED identity
+    and password (positive control: the body was recorded at all)."""
+    body = json.loads((marker.parent / "user-body").read_text())
+    assert body["username"] == IDENTITY["AUDITTRACE_HUMAN_USER"]
+    assert body["email"] == IDENTITY["AUDITTRACE_HUMAN_EMAIL"]
+    assert body["firstName"] == IDENTITY["AUDITTRACE_HUMAN_FIRST_NAME"]
+    assert body["lastName"] == IDENTITY["AUDITTRACE_HUMAN_LAST_NAME"]
+    assert body["credentials"][0]["value"] == OPERATOR_VALUE
+    assert body["credentials"][0]["temporary"] is True
+
+
 def _run_script(env: dict[str, str], script: Path = SCRIPT):
     return subprocess.run(
         ["bash", str(script)],
@@ -320,15 +338,47 @@ def _type_value_at_prompt(
     return proc.returncode, out, shown
 
 
+#: Names that carry the password: the shell variable, the env name it is read
+#: from, and the request body that embeds it (built with ``--arg pw``).
+_PASSWORD_CARRIERS = frozenset(
+    {"TEMP_PASSWORD", "AUDITTRACE_HUMAN_TEMP_PASSWORD", "USER_PAYLOAD"}
+)
+
+_ASSIGNMENT = re.compile(r"\s*(?:export\s+|local\s+)?([A-Za-z_][A-Za-z0-9_]*)\+?=")
+
+
+def _names_re(names: frozenset[str]) -> re.Pattern[str]:
+    alt = "|".join(sorted(map(re.escape, names), key=len, reverse=True))
+    return re.compile(rf"(?<![A-Za-z0-9_])(?:{alt})(?![A-Za-z0-9_])")
+
+
+def _carrier_names(text: str) -> frozenset[str]:
+    """The password carriers plus every variable assigned (transitively) from
+    one of them on a single line, e.g. ``_p="$USER_PAYLOAD"``."""
+    names = set(_PASSWORD_CARRIERS)
+    code = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+    changed = True
+    while changed:
+        changed = False
+        pattern = _names_re(frozenset(names))
+        for line in code:
+            m = _ASSIGNMENT.match(line)
+            if m and m.group(1) not in names and pattern.search(line):
+                names.add(m.group(1))
+                changed = True
+    return frozenset(names)
+
+
 def _password_lines(text: str) -> list[str]:
-    """Stripped non-comment lines naming the password, by EITHER name: the
-    shell variable ``TEMP_PASSWORD`` or the env name it is read from. An alias
-    assigned from either also names one of them, so it is counted too."""
+    """Stripped non-comment lines naming the password by ANY carrier: the
+    variable ``TEMP_PASSWORD``, its env name, the request body
+    ``USER_PAYLOAD`` and any variable assigned from one of them (computed to a
+    fixpoint, single-line assignments)."""
+    pattern = _names_re(_carrier_names(text))
     return [
         line.strip()
         for line in text.splitlines()
-        if re.search(r"(?<![A-Z0-9_])(?:AUDITTRACE_HUMAN_)?TEMP_PASSWORD", line)
-        and not line.lstrip().startswith("#")
+        if pattern.search(line) and not line.lstrip().startswith("#")
     ]
 
 
@@ -339,7 +389,9 @@ _ALLOWED_REFERENCES = (
     r'read -r -s -p ".*" TEMP_PASSWORD',  # silent prompt
     r'if \[\[ -z "\$\{TEMP_PASSWORD//\[\[:space:\]\]/\}" \]\]; then',  # re-gate
     r'echo "error: AUDITTRACE_HUMAN_TEMP_PASSWORD not set" >&2',  # message, no value
-    r'--arg pw "\$TEMP_PASSWORD" \\',  # the one use
+    r'USER_PAYLOAD="\$\(jq -n \\',  # the body is built ...
+    r'--arg pw "\$TEMP_PASSWORD" \\',  # ... from the password, once
+    r'-d "\$USER_PAYLOAD" \\',  # ... and sent once
 )
 
 
@@ -417,6 +469,10 @@ class TestSetupHumanUserScript:
         )
         assert _calls(marker) == expected
         assert OPERATOR_VALUE not in result.stdout + result.stderr
+        if not user_exists:
+            _assert_created_user_is_the_supplied_one(marker)
+        else:
+            assert not (marker.parent / "user-body").exists()
 
     @pytest.mark.parametrize(("client_exists", "user_exists"), PATHS, ids=PATH_IDS)
     def test_the_value_is_prompted_for_on_a_terminal_without_echo(
@@ -498,6 +554,67 @@ class TestSetupHumanUserScript:
         assert len(_password_lines(neutered.read_text())) != len(_ALLOWED_REFERENCES), (
             "static check would be red"
         )
+
+    def test_neuter_a_hard_coded_identity_after_the_loop_is_detected(
+        self, tmp_path: Path
+    ) -> None:
+        """Neuter: a literal assigned after the identity loop overrides the
+        supplied value; the recorded create-user body no longer matches."""
+        neutered = tmp_path / "setup-human-user.sh"
+        text = SCRIPT.read_text()
+        anchor = "    exit 2\n  fi\ndone\n"
+        assert text.count(anchor) == 1
+        neutered.write_text(text.replace(anchor, anchor + 'USER_LAST_NAME="Someone"\n'))
+        env, marker = _shim_env(
+            tmp_path,
+            user_exists=False,
+            AUDITTRACE_HUMAN_TEMP_PASSWORD=OPERATOR_VALUE,
+        )
+        assert _run_script(env, neutered).returncode == 0
+        with pytest.raises(AssertionError):
+            _assert_created_user_is_the_supplied_one(marker)
+
+    def test_neuter_a_prompt_that_echoes_is_detected(self, tmp_path: Path) -> None:
+        """Neuter: ``read -r -s`` -> ``read -r`` (echo on) -> terminal shows it."""
+        neutered = tmp_path / "setup-human-user.sh"
+        text = SCRIPT.read_text()
+        assert "read -r -s -p" in text
+        neutered.write_text(text.replace("read -r -s -p", "read -r -p"))
+        env, _ = _shim_env(tmp_path)
+        _, _, shown = _type_value_at_prompt(neutered, env, OPERATOR_VALUE)
+        assert OPERATOR_VALUE.encode() in shown, "the guard would be red"
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            pytest.param(
+                'if [[ "${AT_DEBUG:-0}" == 1 ]]; then log "payload $USER_PAYLOAD"; fi\n',
+                id="env-gated-debug-print-of-the-request-body",
+            ),
+            pytest.param(
+                '_p="$USER_PAYLOAD"\nif [[ -n "${AT_DEBUG:-}" ]]; then echo "$_p"; fi\n',
+                id="alias-of-the-request-body-printed",
+            ),
+            pytest.param(
+                '_q="$TEMP_PASSWORD"\n_r="$_q"\nif [[ -n "${AT_DEBUG:-}" ]]; then echo "$_r"; fi\n',
+                id="alias-of-the-alias-of-the-password-printed",
+            ),
+        ],
+    )
+    def test_neuter_a_print_of_a_derived_carrier_on_no_normal_path_is_detected(
+        self, extra: str
+    ) -> None:
+        """Neuter: a print, gated on a variable no normal path sets, of the
+        body that embeds the password (or an alias of it). No run reaches it;
+        the static check counts the carriers, so it goes red."""
+        text = SCRIPT.read_text()
+        anchor = '  log "user id: $USER_ID"\n'
+        assert anchor in text
+        neutered = text.replace(anchor, anchor + extra)
+        assert len(_password_lines(neutered)) != len(_ALLOWED_REFERENCES)
+
+    def test_the_real_script_has_exactly_the_pinned_carrier_set(self) -> None:
+        assert _carrier_names(SCRIPT.read_text()) == _PASSWORD_CARRIERS
 
     @pytest.mark.parametrize(
         ("anchor", "line", "paths"),
