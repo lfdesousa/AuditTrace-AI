@@ -448,16 +448,13 @@ class TestACC4bTheFailureSetIsClosed:
         assert max(map(len, FAILURE_CLASSES)) <= 32  # interactions.failure_class width
 
     async def test_the_row_writer_refuses_a_ninth_code(self, client: Any) -> None:
-        from fastapi import Request
-
         from audittrace.identity import sentinel_user_context
         from audittrace.routes import images
 
-        scope = {"type": "http", "headers": [], "method": "POST", "path": "/"}
         with pytest.raises(ValueError, match="unknown images failure_class"):
             await images._store_row(
                 project="default",
-                request=Request(scope),
+                source="unknown",
                 user=sentinel_user_context(),
                 model="m",
                 session_id=None,

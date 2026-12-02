@@ -13,12 +13,19 @@ headers suppressed) -> digest the body OFF the event loop -> persist -> answer. 
 ``ImagesError`` on the way becomes an OpenAI-shaped error AND a ``status="failed"`` row.
 An image is relayed only when its success row was stored: ``_persist_interaction`` is
 best-effort and answers ``None`` for a refused write, which this route treats as a failure.
-A call leaves exactly one row on a healthy database, by two rules: every caller string a
-row stores is bounded up front (the project tag, see ``images_request.over_long_project``),
-and a failed row stores NO caller text at all (``_write_failed_row`` takes none), so even a
-value nobody foresaw that the database refuses on the success row cannot also refuse the
-failed row. The one exception is a database that refuses every write: no image is relayed,
-and the attempt is logged at ERROR with identifiers only.
+A call leaves exactly one row on a healthy database, by two rules. Every caller string a
+row stores is bounded up front (the project tag, see ``images_request.over_long_project``).
+The failed row is written in TWO steps: first with the bounded caller text the success row
+would have held (the project, the prompt capped at ``images_max_prompt_chars``, the model cut
+at 128, the shape-checked session id, source and console message id), so a refusal records
+what was asked and for which project (spec 4.3); only when the database REFUSES that write
+(``RowNotStoredError``) is a FALLBACK row written that stores no caller text at all: project
+``default``, empty question, answer and model, source ``unknown``, a session id computed from
+the user alone, no console message id, and a fixed detail. Where caller text is itself the
+reason for the refusal (an over-long project, a body that cannot be stored, an over-long
+prompt) the call goes straight to the fallback form. The one exception to "exactly one row"
+is a database that refuses every write: no image is relayed, and each refused attempt is
+logged at ERROR with identifiers only.
 ``chat.py`` is reused, not changed: ``_persist_interaction`` for the row,
 ``_openai_error_body`` for the envelope.
 """
@@ -43,6 +50,7 @@ from audittrace.identity import UserContext
 from audittrace.routes._message_id_bind import bound_message_id, header_message_id
 from audittrace.routes._session_bind import header_session_id
 from audittrace.routes.chat import (
+    _compute_session_id,
     _detect_source,
     _openai_error_body,
     _persist_interaction,
@@ -123,14 +131,20 @@ class RowNotStoredError(Exception):
     an image is never relayed unless its success row exists."""
 
 
-#: The project a failed row carries: the failed row stores no caller text at all.
-_FAILED_ROW_PROJECT = "default"
+#: What the fallback row carries in place of caller text.
+_FALLBACK_PROJECT = "default"
+_FALLBACK_SOURCE = "unknown"
+#: The detail of a fallback row written after the first failed row was refused: fixed, so it
+#: cannot echo the text the database refused. The failure class column names the reason.
+_FALLBACK_DETAIL = (
+    "the first failed row was refused by the database; stored without caller text"
+)
 
 
 async def _store_row(
     *,
     project: str,
-    request: Request,
+    source: str,
     user: UserContext,
     model: str,
     session_id: str | None,
@@ -151,7 +165,7 @@ async def _store_row(
         raise ValueError(f"unknown images failure_class: {failure_class!r}")
     stored = await _persist_interaction(
         project,
-        _detect_source(request),
+        source,
         question,
         answer,
         prompt_tokens,
@@ -193,7 +207,7 @@ async def _write_success_row(
     project tag, bounded up front by ``images_request.over_long_project``)."""
     await _store_row(
         project=_resolve_project(request, payload),
-        request=request,
+        source=_detect_source(request),
         user=user,
         model=model,
         session_id=session_id,
@@ -212,24 +226,25 @@ async def _write_failed_row(
     *,
     request: Request,
     user: UserContext,
+    payload: dict[str, Any],
     model: str,
+    question: str,
     session_id: str | None,
     started: float,
     error: ImagesError,
 ) -> None:
-    """The failed row: it takes NO caller text (no payload, no prompt), so a value the
-    database refuses on the success row cannot also refuse this row. Project is
-    ``default``, question and answer are empty, the detail is the error's fixed text; the
-    model is cut at ``_MODEL_CHARS``; the session id has the bounded shape of
-    ``header_session_id`` or is computed."""
+    """Step 1 of the failed row: the bounded caller text, as the success row would hold it
+    (project, capped prompt, model cut at 128, the shape-checked session id, source and
+    console message id) and the error's detail. Raises :class:`RowNotStoredError` when the
+    database refuses it."""
     await _store_row(
-        project=_FAILED_ROW_PROJECT,
-        request=request,
+        project=_resolve_project(request, payload),
+        source=_detect_source(request),
         user=user,
         model=model,
         session_id=session_id,
         started=started,
-        question="",
+        question=question,
         answer="",
         prompt_tokens=0,
         completion_tokens=0,
@@ -237,6 +252,74 @@ async def _write_failed_row(
         error_detail=error.error_detail,
         output_media=None,
     )
+
+
+async def _write_fallback_row(
+    *,
+    user: UserContext,
+    started: float,
+    error: ImagesError,
+    detail: str | None,
+) -> None:
+    """Step 2: a row that stores NO caller text, so a value the database refused on the
+    earlier rows cannot refuse it. It takes no request, payload, prompt or model: project
+    ``default``, source ``unknown``, empty question, answer and model, a session id computed
+    from the user alone, and no console message id (the binding is cleared for the write)."""
+    with bound_message_id(None):
+        await _store_row(
+            project=_FALLBACK_PROJECT,
+            source=_FALLBACK_SOURCE,
+            user=user,
+            model="",
+            session_id=_compute_session_id(_FALLBACK_SOURCE, "", user.user_id),
+            started=started,
+            question="",
+            answer="",
+            prompt_tokens=0,
+            completion_tokens=0,
+            failure_class=error.failure_class,
+            error_detail=detail,
+            output_media=None,
+        )
+
+
+async def _write_failed_rows(
+    *,
+    request: Request,
+    user: UserContext,
+    payload: Any,
+    model: str,
+    question: str,
+    session_id: str | None,
+    started: float,
+    error: ImagesError,
+    caller_text_ok: bool,
+) -> None:
+    """One failed row per call, in two steps. With ``caller_text_ok`` the first attempt keeps
+    the bounded caller text; it is skipped when caller text is itself the reason for the
+    refusal. The fallback row is written only when no earlier row was stored. When the
+    database refuses the fallback too, it is already logged at ERROR and the caller still
+    gets the mapped error, never the image."""
+    detail = error.error_detail
+    if caller_text_ok:
+        try:
+            await _write_failed_row(
+                request=request,
+                user=user,
+                payload=payload if isinstance(payload, dict) else {},
+                model=model,
+                question=question,
+                session_id=session_id,
+                started=started,
+                error=error,
+            )
+            return
+        except RowNotStoredError:
+            detail = _FALLBACK_DETAIL
+    with contextlib.suppress(RowNotStoredError):
+        await _write_fallback_row(
+            user=user, started=started, error=error, detail=detail
+        )
 
 
 def _span_attributes(
@@ -296,6 +379,7 @@ async def _generate(
     question = ""
     session_id: str | None = header_session_id(request)
     failure_class: str | None = None
+    caller_text_ok = False
     with telemetry.start_span("images.generate"):
         try:
             unreadable: ImagesError | None = None
@@ -314,6 +398,12 @@ async def _generate(
                 unreadable = images_request.over_long_project(
                     request.headers.get("x-project"), payload
                 )
+            # Caller text may sit on the first failed row only when it is not itself the
+            # reason for the refusal (fail closed: False until proven, so any earlier
+            # exception goes straight to the fallback row).
+            caller_text_ok = unreadable is None and not images_request.prompt_over_cap(
+                payload, settings
+            )
             model = images_request.model_of(payload)
             question = images_request.question_of(payload, settings)
             session_id = _resolve_session_id(
@@ -346,17 +436,17 @@ async def _generate(
         except Exception as exc:  # noqa: BLE001 - the route-level last resort, see _as_images_error
             error = _as_images_error(exc)
             failure_class = error.failure_class
-            # One ATTEMPT: when the database refuses this row too, it is already logged
-            # at ERROR and the caller still gets the mapped error, never the image.
-            with contextlib.suppress(RowNotStoredError):
-                await _write_failed_row(
-                    request=request,
-                    user=user,
-                    model=model,
-                    session_id=session_id,
-                    started=started,
-                    error=error,
-                )
+            await _write_failed_rows(
+                request=request,
+                user=user,
+                payload=payload,
+                model=model,
+                question=question,
+                session_id=session_id,
+                started=started,
+                error=error,
+                caller_text_ok=caller_text_ok,
+            )
             telemetry.set_current_span_attributes(
                 _span_attributes(user, model, route, None, failure_class)
             )

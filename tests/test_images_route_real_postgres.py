@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import base64
 import inspect
+import json
 import logging
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -330,22 +331,83 @@ class TestProjectBound:
         ]
 
 
-class TestTheFailedRowStoresNoCallerText:
-    """A last-resort row that stores caller text can be refused for the same reason as the
-    success row and leave a call with no row. The failed row takes none."""
+async def _add_check(db: _Db, name: str, condition: str) -> None:
+    async with db.factory() as session:
+        await session.execute(
+            text(f"ALTER TABLE interactions ADD CONSTRAINT {name} CHECK ({condition})")
+        )
+        await session.commit()
+
+
+class TestTheFailedRowKeepsTheBoundedCallerText:
+    """B6-r5: a refusal row (an upstream 400/401/500) records what was asked and for which
+    project, as spec 4.3 says; the caller-text-free form is the FALLBACK only."""
+
+    @pytest.mark.parametrize(
+        ("status", "failure_class"),
+        [
+            (400, "images_upstream_rejected"),
+            (401, "images_upstream_auth"),
+            (500, "images_upstream_error"),
+        ],
+    )
+    async def test_an_upstream_refusal_keeps_the_project_and_the_prompt(
+        self,
+        status: int,
+        failure_class: str,
+        pg: _Db,
+        tolerant: Any,
+        served: FakeUpstream,
+    ) -> None:
+        served.respond = lambda _i: (
+            status,
+            {"content-type": "application/json"},
+            json.dumps({"error": {"message": "refused", "code": "x"}}).encode(),
+        )
+        response = post_images(
+            tolerant,
+            good_request(prompt="a red tractor in a field, marker-dev1"),
+            headers={"X-Project": "team-a"},
+        )
+        rows = await pg.rows()
+        assert response.status_code in (400, 502)
+        assert [(r.status, r.failure_class, r.project, r.question) for r in rows] == [
+            (
+                "failed",
+                failure_class,
+                "team-a",
+                "a red tractor in a field, marker-dev1",
+            )
+        ]
+
+
+class TestTheFallbackRowStoresNoCallerText:
+    """When the first failed-row write is refused, ONE fallback row is written that holds
+    no caller text: project ``default``, empty question and answer, empty model, a computed
+    session id, ``unknown`` source, no console message id, a fixed detail."""
+
+    async def test_a_success_row_refused_for_its_model_still_leaves_one_failed_row(
+        self, pg: _Db, tolerant: Any, served: FakeUpstream
+    ) -> None:
+        # n22: a refusal keyed on the caller's model; both the success row and the first
+        # failed row carry it, so only the fallback can be stored.
+        await _add_check(pg, "no_poison_model", "model NOT LIKE 'POISON%'")
+        response = post_images(tolerant, good_request(model="POISON-model"))
+        rows = await pg.rows()
+        assert B64 not in response.text
+        assert response.status_code == 502
+        assert [(r.status, r.failure_class, r.model) for r in rows] == [
+            ("failed", "images_upstream_error", "")
+        ]
 
     async def test_a_success_row_refused_for_its_project_still_leaves_a_failed_row(
         self, pg: _Db, tolerant: Any, served: FakeUpstream
     ) -> None:
-        # An unforeseen refusal that depends on caller text (a value inside the bound).
-        async with pg.factory() as db:
-            await db.execute(
-                text(
-                    "ALTER TABLE interactions ADD CONSTRAINT no_poison "
-                    "CHECK (project <> 'poison' AND question NOT LIKE '%poison%')"
-                )
-            )
-            await db.commit()
+        await _add_check(
+            pg,
+            "no_poison",
+            "project <> 'poison' AND question NOT LIKE '%poison%'",
+        )
         response = post_images(
             tolerant,
             {**good_request(prompt="a poison prompt"), "project": "poison"},
@@ -358,13 +420,62 @@ class TestTheFailedRowStoresNoCallerText:
             ("failed", "images_upstream_error", "default", "")
         ]
 
-    async def test_the_failed_row_writer_is_given_no_caller_controlled_string(
+    async def test_the_fallback_row_carries_no_caller_identifier(
+        self, pg: _Db, tolerant: Any, served: FakeUpstream
+    ) -> None:
+        await _add_check(pg, "no_poison_model", "model NOT LIKE 'POISON%'")
+        post_images(
+            tolerant,
+            good_request(model="POISON-model", prompt="a secret prompt"),
+            headers={
+                "X-Source": "mysource",
+                "X-Session-Id": "caller-session-1",
+                "X-AuditTrace-Message-Id": "msg-caller-1",
+                "X-Project": "team-a",
+            },
+        )
+        (row,) = await pg.rows()
+        assert row.project == "default"
+        assert row.source == "unknown"
+        assert row.question == "" and row.answer == ""
+        assert row.model == ""
+        assert row.client_message_id is None
+        assert row.session_id not in (None, "", "caller-session-1")
+        assert row.session_id.startswith("unknown-")
+        assert "POISON" not in (row.error_detail or "")
+        assert "secret" not in (row.error_detail or "")
+
+    async def test_the_first_attempt_keeps_the_caller_identifiers(
+        self, pg: _Db, tolerant: Any, served: FakeUpstream
+    ) -> None:
+        served.respond = lambda _i: (500, {"content-type": "text/plain"}, b"boom")
+        post_images(
+            tolerant,
+            good_request(),
+            headers={
+                "X-Source": "mysource",
+                "X-Session-Id": "caller-session-1",
+                "X-AuditTrace-Message-Id": "msg-caller-1",
+            },
+        )
+        (row,) = await pg.rows()
+        assert (row.source, row.session_id, row.client_message_id, row.model) == (
+            "mysource",
+            "caller-session-1",
+            "msg-caller-1",
+            "flux",
+        )
+
+    async def test_the_fallback_writer_is_given_no_caller_controlled_string(
         self,
         pg: _Db,
         tolerant: Any,
         served: FakeUpstream,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        # Hostile text WITHOUT a NUL in every field a row could store; the database
+        # refuses the first failed row for the model, so the fallback is written.
+        await _add_check(pg, "no_hostile_model", "model NOT LIKE 'HOSTILE%'")
         calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
         real = images_route._persist_interaction
 
@@ -373,32 +484,96 @@ class TestTheFailedRowStoresNoCallerText:
             return await real(*args, **kwargs)
 
         monkeypatch.setattr(images_route, "_persist_interaction", spy)
-        # Hostile caller text in every field a row could store; the call is refused (a
-        # NUL), so only the failed row is written.
-        response = post_images(
+        served.respond = lambda _i: (500, {"content-type": "text/plain"}, b"boom")
+        post_images(
             tolerant,
             {
-                **good_request(prompt=f"HOSTILE-PROMPT{NUL}"),
+                **good_request(prompt="HOSTILE-PROMPT"),
                 "model": "HOSTILE-MODEL",
                 "project": "HOSTILE-PROJECT",
                 "metadata": {"project": "HOSTILE-META"},
             },
-            headers={"X-Project": "HOSTILE-HEADER"},
+            headers={
+                "X-Project": "HOSTILE-HEADER",
+                "X-Source": "hostile-source",
+                "X-Session-Id": "HOSTILE-SESSION",
+                "X-AuditTrace-Message-Id": "HOSTILE-MSG",
+            },
         )
-        assert response.status_code == 400
-        assert len(calls) == 1
-        args, kwargs = calls[0]
-        project, _source, question, answer = args[0], args[1], args[2], args[3]
-        assert (project, question, answer) == ("default", "", "")
+        assert len(calls) == 2, "first attempt refused, then exactly one fallback"
+        first_args, _ = calls[0]
+        assert first_args[0] == "HOSTILE-HEADER" and first_args[2] == "HOSTILE-PROMPT"
+        args, kwargs = calls[1]
+        assert (args[0], args[2], args[3], args[7]) == ("default", "", "", "")
         stored_text = " ".join(
             str(v) for v in [*args, *kwargs.values()] if isinstance(v, str)
         )
-        for marker in ("HOSTILE-PROMPT", "HOSTILE-PROJECT", "HOSTILE-META"):
+        for marker in (
+            "HOSTILE-PROMPT",
+            "HOSTILE-MODEL",
+            "HOSTILE-PROJECT",
+            "HOSTILE-META",
+            "HOSTILE-HEADER",
+            "HOSTILE-SESSION",
+            "hostile-source",
+        ):
             assert marker not in stored_text
-        assert "HOSTILE-HEADER" not in stored_text
+        assert kwargs.get("client_message_id") is None
+        (row,) = await pg.rows()
+        assert row.client_message_id is None
 
-    def test_the_failed_row_writer_has_no_parameter_that_could_carry_caller_text(
+    @pytest.mark.parametrize(
+        ("body", "headers"),
+        [
+            ({**good_request(), "prompt": f"a{NUL}b"}, {}),
+            (good_request(), {"X-Project": "p" * 300}),
+            (good_request(prompt="p" * 100000), {"X-Project": "team-a"}),
+        ],
+        ids=["nul_body", "over_long_project", "over_long_prompt"],
+    )
+    async def test_when_caller_text_is_the_refusal_reason_the_first_write_is_the_fallback(
+        self,
+        body: dict[str, Any],
+        headers: dict[str, str],
+        pg: _Db,
+        tolerant: Any,
+        served: FakeUpstream,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        calls: list[tuple[Any, ...]] = []
+        real = images_route._persist_interaction
+
+        async def spy(*args: Any, **kwargs: Any) -> Any:
+            calls.append(args)
+            return await real(*args, **kwargs)
+
+        monkeypatch.setattr(images_route, "_persist_interaction", spy)
+        response = post_images(tolerant, body, headers=headers)
+        assert response.status_code == 400
+        assert len(calls) == 1
+        assert (calls[0][0], calls[0][2], calls[0][3], calls[0][7]) == (
+            "default",
+            "",
+            "",
+            "",
+        )
+        (row,) = await pg.rows()
+        assert (row.status, row.project, row.question, row.model) == (
+            "failed",
+            "default",
+            "",
+            "",
+        )
+
+    def test_the_failed_row_writer_takes_the_request_only_to_read_bounded_fields(
         self,
     ) -> None:
-        names = set(inspect.signature(images_route._write_failed_row).parameters)
-        assert not names & {"payload", "question", "project", "answer", "prompt"}
+        names = set(inspect.signature(images_route._write_fallback_row).parameters)
+        assert not names & {
+            "payload",
+            "question",
+            "project",
+            "answer",
+            "prompt",
+            "model",
+        }

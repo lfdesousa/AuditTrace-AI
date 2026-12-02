@@ -108,6 +108,13 @@ def question_of(payload: Any, settings: Settings) -> str:
     return ""
 
 
+def prompt_over_cap(payload: Any, settings: Settings) -> bool:
+    """True when the prompt is text longer than the cap: the one prompt the row never
+    stores (its length and sha256 go in the detail instead, S4)."""
+    prompt = payload.get("prompt") if isinstance(payload, dict) else None
+    return isinstance(prompt, str) and len(prompt) > settings.images_max_prompt_chars
+
+
 def validate(payload: Any, settings: Settings) -> None:
     """Raise ``images_bad_request`` unless the request is one this deployment serves."""
     if not isinstance(payload, dict):
