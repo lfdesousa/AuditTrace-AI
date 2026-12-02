@@ -1,0 +1,8 @@
+HEAD ded5487f6cef2da0f23d6266372221cb103f6fad  tree efc5e2176af0e8d9d16e250647e96253d9364e66  (round 4 code head; the evidence commit after it adds evidence files only)
+command: RUN_TESTS_WORKERS=4 PYTHONPATH=<worktree>/src make test (run from the worktree, outside /tmp; the target took the lock itself)
+result: 14633 passed, 0 failed, 0 skipped (6 warnings) in 2004.33s; make exit 0
+no-skip check: No skipped tests in junit.xml
+coverage: total 99.03 percent; per-file gate PASS (269 files checked, 293 measured files reported, lines >= 90 percent, branches >= 90 percent on 220 files with branches)
+delta vs round 3 (14622): +11 = the 11 tests of tests/test_images_route_real_postgres.py
+gates: ruff check src bff tests clean; ruff format --check clean (817 files); mypy src bff tests clean (814 source files)
+secret scan e5e4d247..ded5487f: gitleaks exit 0, 14 commits scanned (= git rev-list --count)
