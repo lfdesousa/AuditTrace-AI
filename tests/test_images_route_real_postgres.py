@@ -565,7 +565,7 @@ class TestTheFallbackRowStoresNoCallerText:
             "",
         )
 
-    def test_the_failed_row_writer_takes_the_request_only_to_read_bounded_fields(
+    def test_the_fallback_row_writer_takes_no_caller_controlled_parameter(
         self,
     ) -> None:
         names = set(inspect.signature(images_route._write_fallback_row).parameters)
@@ -577,3 +577,96 @@ class TestTheFallbackRowStoresNoCallerText:
             "prompt",
             "model",
         }
+
+
+def _echoing_400(marker: str) -> Any:
+    """An upstream refusal that echoes the caller's prompt back, as providers do."""
+    body = json.dumps(
+        {"error": {"message": f"Your prompt '{marker}' violates policy"}}
+    ).encode()
+    return lambda _i: (400, {"content-type": "application/json"}, body)
+
+
+class TestTheFallbackDetailIsFixed:
+    """B7-r6: after a refused first write the fallback row's detail is the fixed text, never
+    the error's own text (an upstream may echo the caller's prompt, and a refusal keyed on
+    that text must not leave the call without its row). Neuter: keep ``error.error_detail``
+    for the fallback -> both tests fail."""
+
+    async def test_an_upstream_echo_of_the_prompt_never_reaches_the_fallback_row(
+        self, pg: _Db, tolerant: Any, served: FakeUpstream
+    ) -> None:
+        await _add_check(pg, "no_echo_question", "question NOT LIKE '%ECHOME%'")
+        served.respond = _echoing_400("ECHOME secret plan")
+        response = post_images(
+            tolerant,
+            good_request(prompt="ECHOME secret plan"),
+            headers={"X-Project": "team-a"},
+        )
+        rows = await pg.rows()
+        assert response.status_code == 400
+        assert len(rows) == 1
+        (row,) = rows
+        assert row.status == "failed"
+        assert row.failure_class == "images_upstream_rejected"
+        assert row.error_detail == images_route._FALLBACK_DETAIL
+        assert "ECHOME" not in json.dumps(
+            {
+                c.name: str(getattr(row, c.name))
+                for c in InteractionRecord.__table__.columns
+            }
+        )
+
+    async def test_a_refusal_keyed_on_the_upstream_text_still_leaves_one_row(
+        self, pg: _Db, tolerant: Any, served: FakeUpstream
+    ) -> None:
+        await _add_check(
+            pg,
+            "no_upstream_text",
+            "error_detail IS NULL OR error_detail NOT LIKE '%boom-marker%'",
+        )
+        served.respond = lambda _i: (
+            500,
+            {"content-type": "text/plain"},
+            b"boom-marker",
+        )
+        response = post_images(
+            tolerant, good_request(), headers={"X-Project": "team-a"}
+        )
+        rows = await pg.rows()
+        assert response.status_code == 502
+        assert len(rows) == 1
+        assert rows[0].status == "failed"
+        assert rows[0].error_detail != "boom-marker"
+        assert "boom-marker" not in (rows[0].error_detail or "")
+
+
+class TestThePromptCapBoundary:
+    """A-r6-1: a prompt exactly at the cap keeps its project and prompt on the failed row;
+    one character over goes straight to the caller-text-free fallback. Neuter: move the
+    boundary by one (``> cap + 1``) -> the over-cap case fails."""
+
+    async def test_a_prompt_at_the_cap_keeps_the_project_and_the_prompt(
+        self, pg: _Db, tolerant: Any, served: FakeUpstream
+    ) -> None:
+        cap = images_route.get_settings().images_max_prompt_chars
+        prompt = "q" * cap
+        served.respond = _echoing_400("x")
+        post_images(
+            tolerant, good_request(prompt=prompt), headers={"X-Project": "team-a"}
+        )
+        (row,) = await pg.rows()
+        assert (row.project, row.question) == ("team-a", prompt)
+
+    async def test_a_prompt_one_over_the_cap_goes_straight_to_the_fallback(
+        self, pg: _Db, tolerant: Any, served: FakeUpstream
+    ) -> None:
+        cap = images_route.get_settings().images_max_prompt_chars
+        response = post_images(
+            tolerant,
+            good_request(prompt="q" * (cap + 1)),
+            headers={"X-Project": "team-a"},
+        )
+        (row,) = await pg.rows()
+        assert response.status_code == 400
+        assert (row.project, row.question) == ("default", "")
