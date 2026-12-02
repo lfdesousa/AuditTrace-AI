@@ -11,7 +11,7 @@ FILES=(
   tests/test_images_route.py tests/test_images_integrity.py tests/test_images_trace_headers.py
   tests/test_images_event_loop.py tests/test_images_evidence_rows.py tests/test_alembic_output_media.py
   tests/test_alembic_output_media_downgrade_guard_pg.py tests/test_integrity_evidence.py
-  tests/test_evidence_routes.py "tests/test_memory_routes.py::TestEventClassValues"
+  tests/test_evidence_routes.py tests/test_images_evidence_hygiene.py "tests/test_memory_routes.py::TestEventClassValues"
   tests/test_alembic_console_evidence.py tests/test_lc10a_migration_039_static.py tests/test_refusal_ingest.py
   tests/bff/test_images_route.py tests/bff/test_chat_route_errors.py tests/bff/test_chat_exchange_scope.py
   tests/bff/test_chat_route_last_resort.py tests/bff/test_all_routes_errors.py

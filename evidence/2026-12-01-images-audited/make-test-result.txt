@@ -1,66 +1,32 @@
-HEAD dfd6fb46ac6bb1e5b8407425c9927303323a8219  tree 4e433ef7b61a7019f74ee48576cd87b2b3dc6e1e
+HEAD b593f96b5b0c9553282e745e0f6986df76c7fd63  tree b408fb346eefd3227b007d1307db392a0f537b67  (round 2 code head; evidence-only commits follow it)
 command: RUN_TESTS_WORKERS=4 PYTHONPATH=<worktree>/src make test   (the worktree's .venv and .gate-venv are symlinks to the main checkout's lock-matching venvs)
 run-tests: G5 (pre-pytest): .venv/bin/python / <venv>/bin/python3 == <dev-lock>, .gate-venv == <gate-lock>
 check-venv-matches-lock: environment == <dev-lock> (197 pins)
 check-venv-matches-lock: environment == <dev-lock> (197 pins)
 check-freeze-matches-lock: gate venv == <gate-lock> (67 pins)
-run-tests: D6 serial pre-collection -> /tmp/audittrace-run-tests-shim.ATeatW/collected-ids.txt
+run-tests: forcing CI shape — KUBECONFIG=<tmp-shim>/nonexistent-kubeconfig (does not exist), kubectl+helm shim at <tmp-shim>
+run-tests: diagnostic probes (non-fatal, informational only):
+run-tests: command -v helm -> <tmp-shim>/helm
+run-tests: D6 serial pre-collection -> <tmp>/collected-ids.txt
 run-tests: workers=4 (0 = serial)
-Required test coverage of 90% reached. Total coverage: 99.01%
-================ 14563 passed, 6 warnings in 1857.64s (0:30:57) ================
+Required test coverage of 90% reached. Total coverage: 99.02%
+================ 14573 passed, 6 warnings in 2303.98s (0:38:23) ================
 run-tests: G5 (post-pytest): .venv/bin/python / <venv>/bin/python3 == <dev-lock>, .gate-venv == <gate-lock>
 check-venv-matches-lock: environment == <dev-lock> (197 pins)
 check-venv-matches-lock: environment == <dev-lock> (197 pins)
 check-freeze-matches-lock: gate venv == <gate-lock> (67 pins)
 [no-skip-check] No skipped tests in junit.xml. Good.
 per-file coverage gate: PASS (269 files checked, 293 measured files all reported, lines >= 90%, branches >= 90% on 220 file(s) with branches)
-[collected-vs-junit] collected=14563 junit_testcases=14563 workers=4
+[collected-vs-junit] collected=14573 junit_testcases=14573 workers=4
 ✅ Tests passed (scripts/ci/run-tests.sh)
 
-per-file rows of the new and changed source files:
+per-file rows of the source files changed in round 2:
 bff/app.py                                                        443      0     14      0   100%
-bff/chat_caller_scope.py                                           17      0      0      0   100%
-bff/chat_last_resort.py                                            32      0      2      0   100%
-bff/chat_refusal.py                                                19      0      0      0   100%
 bff/chat_refusals.py                                               38      0      0      0   100%
-bff/chat_scopes.py                                                  5      0      0      0   100%
-bff/config.py                                                      61      0      2      0   100%
-bff/images_refusals.py                                              8      0      2      0   100%
-bff/proxy.py                                                       32      0      6      0   100%
-bff/refusal_record.py                                              63      1     18      1    98%   50
 src/audittrace/config.py                                          231      1     30      1    99%   20
-src/audittrace/db/models.py                                       294      0      0      0   100%
-src/audittrace/integrity.py                                        19      0      6      0   100%
-src/audittrace/models.py                                          528      0     14      0   100%
-src/audittrace/routes/_refusal_request.py                          19      0      2      0   100%
-src/audittrace/routes/audit.py                                    170     12     42      2    93%   197-199, 524-526, 568-569, 663-665, 670->672, 673
-src/audittrace/routes/chat.py                                     768      0    222      3    99%   1599->1607, 1943->1951, 2195->2303
-src/audittrace/routes/evidence.py                                  47      3      6      0    94%   56-58
-src/audittrace/routes/images.py                                    99      1     12      1    98%   73
-src/audittrace/routes/memory_scan.py                                6      0      0      0   100%
-src/audittrace/server.py                                          227      0     38      0   100%
-src/audittrace/services/evidence/__init__.py                        0      0      0      0   100%
-src/audittrace/services/evidence/compose.py                        24      0      0      0   100%
-src/audittrace/services/evidence/integrity_view.py                 17      0      2      0   100%
-src/audittrace/services/evidence/visibility.py                     18      0      4      0   100%
-src/audittrace/services/images/__init__.py                          0      0      0      0   100%
-src/audittrace/services/images/errors.py                           10      0      0      0   100%
-src/audittrace/services/images/image_digest.py                     23      0      6      0   100%
-src/audittrace/services/images/metric.py                            6      0      0      0   100%
-src/audittrace/services/images/request.py                          44      0     20      1    98%   71->81
+src/audittrace/routes/images.py                                    98      1     12      1    98%   73
+src/audittrace/server.py                                          226      0     38      0   100%
 src/audittrace/services/images/response_digest.py                  46      0     16      1    98%   38->42
-src/audittrace/services/images/route.py                            29      0      6      0   100%
-src/audittrace/services/images/upstream.py                         53      2     16      1    96%   57-58
+src/audittrace/services/images/upstream.py                         53      0     16      0   100%
 TOTAL line:
-TOTAL                                                           26007    216   6118    102    99%
-
-history of the full-suite runs of this build (each on the commit named; the last one is the claim):
- run 1 (HEAD 6e915bb2, aborted by the builder at 59 percent): 244 failures in six Postgres modules
-   (tests/test_acl_ownership_rls.py, tests/test_acl_write_path_lapsed_clock.py, tests/test_acl_write_path_rls.py,
-   tests/test_console_acl_routes_rls_postgres.py, tests/test_evidence_rls_postgres.py,
-   tests/test_refusal_ingest_rls_postgres.py): the hand-listed migration files of the shared schema builder
-   lacked 042. Fixed in 69fe891b; the six modules then ran 448 passed.
- run 2 (HEAD 69fe891b): 1 failed, 14562 passed: tests/test_log_call_redaction.py::
-   test_g6b_tracer_escape_sites_in_tests_are_frozen (a new tracer-escape test site must be added by hand).
-   Fixed in dfd6fb46.
- run 3 (HEAD dfd6fb46, tree 4e433ef7b61a7019f74ee48576cd87b2b3dc6e1e): 14563 passed, 0 failed, 0 skipped.
+TOTAL                                                           26005    214   6118    101    99%

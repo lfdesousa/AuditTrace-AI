@@ -1,5 +1,5 @@
 # Neuter results (each guard broken ALONE, test run, file restored byte for byte, sha256 checked).
-# Source logs: neuters.log (N01-N24b, B01-B09; first run), neuters-rerun.log (N13/N19/N24 re-runs without -x), neuters-batch2.log (N25-N37, B10-B13).
+# Source logs (local scratch, gitignored, not committed): neuters.log (N01-N24b, B01-B09; first run), neuters-rerun.log (N13/N19/N24 re-runs without -x), neuters-batch2.log (N25-N37, B10-B13). Round-2 neuters of the new guards: neuters-r2.txt (committed).
 # runner: evidence/2026-12-01-images-audited/neuters.py (51 neuters: 38 server incl. 3 on the Postgres 18.3 migration guard, 13 BFF).
 
 N01-ignore-images_url [neuters.log]: RED (AC1) -> tests/test_images_route.py::TestAC1RouteExistsOnlyWhenConfigured::test_unconfigured_is_an_explicit_501_with_a_failed_row
