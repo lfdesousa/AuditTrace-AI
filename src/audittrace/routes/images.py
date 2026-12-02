@@ -13,6 +13,12 @@ headers suppressed) -> digest the body OFF the event loop -> persist -> answer. 
 ``ImagesError`` on the way becomes an OpenAI-shaped error AND a ``status="failed"`` row.
 An image is relayed only when its success row was stored: ``_persist_interaction`` is
 best-effort and answers ``None`` for a refused write, which this route treats as a failure.
+A call leaves exactly one row on a healthy database, by two rules: every caller string a
+row stores is bounded up front (the project tag, see ``images_request.over_long_project``),
+and a failed row stores NO caller text at all (``_write_failed_row`` takes none), so even a
+value nobody foresaw that the database refuses on the success row cannot also refuse the
+failed row. The one exception is a database that refuses every write: no image is relayed,
+and the attempt is logged at ERROR with identifiers only.
 ``chat.py`` is reused, not changed: ``_persist_interaction`` for the row,
 ``_openai_error_body`` for the envelope.
 """
@@ -117,30 +123,34 @@ class RowNotStoredError(Exception):
     an image is never relayed unless its success row exists."""
 
 
-async def _write_row(
+#: The project a failed row carries: the failed row stores no caller text at all.
+_FAILED_ROW_PROJECT = "default"
+
+
+async def _store_row(
     *,
+    project: str,
     request: Request,
     user: UserContext,
-    payload: Any,
     model: str,
     session_id: str | None,
     started: float,
     question: str,
-    answer: str = "",
-    prompt_tokens: int = 0,
-    completion_tokens: int = 0,
-    failure_class: str | None = None,
-    error_detail: str | None = None,
-    output_media: str | None = None,
+    answer: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    failure_class: str | None,
+    error_detail: str | None,
+    output_media: str | None,
 ) -> None:
-    """The ONE writer of this route's rows. A failure class outside the closed set is a
+    """The ONE place that calls the row writer. A failure class outside the closed set is a
     programming error and is refused before anything is written. A write the database
     did not accept is logged at ERROR with the call's identifiers (never caller text) and
     raised as :class:`RowNotStoredError`."""
     if failure_class is not None and failure_class not in FAILURE_CLASSES:
         raise ValueError(f"unknown images failure_class: {failure_class!r}")
     stored = await _persist_interaction(
-        _resolve_project(request, payload if isinstance(payload, dict) else {}),
+        project,
         _detect_source(request),
         question,
         answer,
@@ -165,6 +175,68 @@ async def _write_row(
             failure_class,
         )
         raise RowNotStoredError(failure_class or "success")
+
+
+async def _write_success_row(
+    *,
+    request: Request,
+    user: UserContext,
+    payload: dict[str, Any],
+    model: str,
+    session_id: str | None,
+    started: float,
+    question: str,
+    digest: ResponseDigest,
+    host: str,
+) -> None:
+    """The success row: the only row that stores caller text (the prompt, capped, and the
+    project tag, bounded up front by ``images_request.over_long_project``)."""
+    await _store_row(
+        project=_resolve_project(request, payload),
+        request=request,
+        user=user,
+        model=model,
+        session_id=session_id,
+        started=started,
+        question=question,
+        answer=digest.revised_prompt,
+        prompt_tokens=digest.prompt_tokens,
+        completion_tokens=digest.completion_tokens,
+        failure_class=None,
+        error_detail=None,
+        output_media=_output_media(digest, host),
+    )
+
+
+async def _write_failed_row(
+    *,
+    request: Request,
+    user: UserContext,
+    model: str,
+    session_id: str | None,
+    started: float,
+    error: ImagesError,
+) -> None:
+    """The failed row: it takes NO caller text (no payload, no prompt), so a value the
+    database refuses on the success row cannot also refuse this row. Project is
+    ``default``, question and answer are empty, the detail is the error's fixed text; the
+    model is cut at ``_MODEL_CHARS``; the session id has the bounded shape of
+    ``header_session_id`` or is computed."""
+    await _store_row(
+        project=_FAILED_ROW_PROJECT,
+        request=request,
+        user=user,
+        model=model,
+        session_id=session_id,
+        started=started,
+        question="",
+        answer="",
+        prompt_tokens=0,
+        completion_tokens=0,
+        failure_class=error.failure_class,
+        error_detail=error.error_detail,
+        output_media=None,
+    )
 
 
 def _span_attributes(
@@ -236,6 +308,12 @@ async def _generate(
                 # drop it before ANY step reads a caller string (hash, model, prompt).
                 payload = None
                 unreadable = images_request.unencodable_body()
+            if unreadable is None:
+                # A project tag the index of ``interactions.project`` cannot hold: refused
+                # before the upstream is called, so no image is generated and billed.
+                unreadable = images_request.over_long_project(
+                    request.headers.get("x-project"), payload
+                )
             model = images_request.model_of(payload)
             question = images_request.question_of(payload, settings)
             session_id = _resolve_session_id(
@@ -254,7 +332,7 @@ async def _generate(
                 max_bytes=settings.images_max_response_bytes,
             )
             digest = await asyncio.to_thread(digest_response, body)
-            await _write_row(
+            await _write_success_row(
                 request=request,
                 user=user,
                 payload=payload,
@@ -262,10 +340,8 @@ async def _generate(
                 session_id=session_id,
                 started=started,
                 question=question,
-                answer=digest.revised_prompt,
-                prompt_tokens=digest.prompt_tokens,
-                completion_tokens=digest.completion_tokens,
-                output_media=_output_media(digest, route.host),
+                digest=digest,
+                host=route.host,
             )
         except Exception as exc:  # noqa: BLE001 - the route-level last resort, see _as_images_error
             error = _as_images_error(exc)
@@ -273,16 +349,13 @@ async def _generate(
             # One ATTEMPT: when the database refuses this row too, it is already logged
             # at ERROR and the caller still gets the mapped error, never the image.
             with contextlib.suppress(RowNotStoredError):
-                await _write_row(
+                await _write_failed_row(
                     request=request,
                     user=user,
-                    payload=payload,
                     model=model,
                     session_id=session_id,
                     started=started,
-                    question=question,
-                    failure_class=failure_class,
-                    error_detail=error.error_detail,
+                    error=error,
                 )
             telemetry.set_current_span_attributes(
                 _span_attributes(user, model, route, None, failure_class)

@@ -9,6 +9,12 @@ Shapes: a NUL in the prompt, the model, ``metadata.project``; a NUL in the upstr
 refuses (a real CHECK constraint, not a monkeypatched raise); a database that refuses every
 write (the table is absent).
 
+Round 5 adds the project-tag bound (``interactions.project`` carries a btree index that
+cannot hold a long value) and the caller-text-free failed row; see ``TestProjectBound``
+and ``TestTheFailedRowStoresNoCallerText``. Neuters: drop the bound ->
+``TestProjectBound``; give the failed row caller text again ->
+``TestTheFailedRowStoresNoCallerText``.
+
 Neuters (each alone, recorded in the build record): drop the ``None`` check of the row
 writer -> ``TestAnUnstoredSuccessRowIsNeverRelayed``; drop the NUL classification of the
 caller body -> ``TestNulCallerText``; drop it from the upstream digest / error body ->
@@ -18,6 +24,7 @@ caller body -> ``TestNulCallerText``; drop it from the upstream digest / error b
 from __future__ import annotations
 
 import base64
+import inspect
 import logging
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -30,6 +37,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from audittrace.db.models import Base, InteractionRecord
+from audittrace.routes import images as images_route
 from audittrace.services.images import request as images_request
 from tests._images_rig import (
     JPEG,
@@ -252,3 +260,145 @@ class TestAnUnstoredSuccessRowIsNeverRelayed:
         ]
         assert any("image audit row not stored" in m for m in messages)
         assert not any("a lighthouse" in m for m in messages)
+
+
+class TestProjectBound:
+    """B5-r4: a project tag the btree index of ``interactions.project`` cannot hold (any of
+    the three sources) left a call with ZERO rows on a healthy database. It is now a 400
+    ``images_bad_request`` with one failed row, and the upstream is never called."""
+
+    @pytest.mark.parametrize(
+        ("headers", "body"),
+        [
+            ({"X-Project": "p" * 8000}, good_request()),
+            ({}, {**good_request(), "metadata": {"project": "m" * 20000}}),
+            ({}, {**good_request(), "project": "b" * 20000}),
+            ({}, {**good_request(), "metadata": {"project": "m" * 256}}),
+            ({"X-Project": "short"}, {**good_request(), "project": "b" * 20000}),
+        ],
+        ids=[
+            "header_8k",
+            "metadata_20k",
+            "body_20k",
+            "metadata_just_over",
+            "header_wins_but_body_over",
+        ],
+    )
+    async def test_an_over_long_project_is_a_400_with_one_row_and_no_upstream_call(
+        self,
+        headers: dict[str, str],
+        body: dict[str, Any],
+        pg: _Db,
+        tolerant: Any,
+        served: FakeUpstream,
+    ) -> None:
+        response = post_images(tolerant, body, headers=headers)
+        rows = await pg.rows()
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "images_bad_request"
+        assert response.json()["error"]["param"] == "project"
+        assert [(r.status, r.failure_class, r.project) for r in rows] == [
+            ("failed", "images_bad_request", "default")
+        ]
+        assert served.requests == []
+        assert B64 not in response.text
+
+    @pytest.mark.parametrize("where", ["metadata", "body"])
+    async def test_a_project_at_the_limit_is_stored_whole(
+        self, where: str, pg: _Db, tolerant: Any, served: FakeUpstream
+    ) -> None:
+        project = "é" * images_request.PROJECT_MAX_CHARS
+        body = (
+            {**good_request(), "metadata": {"project": project}}
+            if where == "metadata"
+            else {**good_request(), "project": project}
+        )
+        response = post_images(tolerant, body)
+        rows = await pg.rows()
+        assert response.status_code == 200
+        assert [(r.status, r.project) for r in rows] == [("success", project)]
+
+    async def test_a_wide_unicode_project_at_the_limit_fits_the_index(
+        self, pg: _Db, tolerant: Any, served: FakeUpstream
+    ) -> None:
+        # 255 four-byte characters = 1020 bytes, below the btree limit of about 2700.
+        project = "\U0001f600" * images_request.PROJECT_MAX_CHARS
+        response = post_images(tolerant, {**good_request(), "project": project})
+        assert response.status_code == 200
+        assert [(r.status, r.project) for r in await pg.rows()] == [
+            ("success", project)
+        ]
+
+
+class TestTheFailedRowStoresNoCallerText:
+    """A last-resort row that stores caller text can be refused for the same reason as the
+    success row and leave a call with no row. The failed row takes none."""
+
+    async def test_a_success_row_refused_for_its_project_still_leaves_a_failed_row(
+        self, pg: _Db, tolerant: Any, served: FakeUpstream
+    ) -> None:
+        # An unforeseen refusal that depends on caller text (a value inside the bound).
+        async with pg.factory() as db:
+            await db.execute(
+                text(
+                    "ALTER TABLE interactions ADD CONSTRAINT no_poison "
+                    "CHECK (project <> 'poison' AND question NOT LIKE '%poison%')"
+                )
+            )
+            await db.commit()
+        response = post_images(
+            tolerant,
+            {**good_request(prompt="a poison prompt"), "project": "poison"},
+            headers={"X-Project": "poison"},
+        )
+        rows = await pg.rows()
+        assert B64 not in response.text
+        assert response.status_code == 502
+        assert [(r.status, r.failure_class, r.project, r.question) for r in rows] == [
+            ("failed", "images_upstream_error", "default", "")
+        ]
+
+    async def test_the_failed_row_writer_is_given_no_caller_controlled_string(
+        self,
+        pg: _Db,
+        tolerant: Any,
+        served: FakeUpstream,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+        real = images_route._persist_interaction
+
+        async def spy(*args: Any, **kwargs: Any) -> Any:
+            calls.append((args, kwargs))
+            return await real(*args, **kwargs)
+
+        monkeypatch.setattr(images_route, "_persist_interaction", spy)
+        # Hostile caller text in every field a row could store; the call is refused (a
+        # NUL), so only the failed row is written.
+        response = post_images(
+            tolerant,
+            {
+                **good_request(prompt=f"HOSTILE-PROMPT{NUL}"),
+                "model": "HOSTILE-MODEL",
+                "project": "HOSTILE-PROJECT",
+                "metadata": {"project": "HOSTILE-META"},
+            },
+            headers={"X-Project": "HOSTILE-HEADER"},
+        )
+        assert response.status_code == 400
+        assert len(calls) == 1
+        args, kwargs = calls[0]
+        project, _source, question, answer = args[0], args[1], args[2], args[3]
+        assert (project, question, answer) == ("default", "", "")
+        stored_text = " ".join(
+            str(v) for v in [*args, *kwargs.values()] if isinstance(v, str)
+        )
+        for marker in ("HOSTILE-PROMPT", "HOSTILE-PROJECT", "HOSTILE-META"):
+            assert marker not in stored_text
+        assert "HOSTILE-HEADER" not in stored_text
+
+    def test_the_failed_row_writer_has_no_parameter_that_could_carry_caller_text(
+        self,
+    ) -> None:
+        names = set(inspect.signature(images_route._write_failed_row).parameters)
+        assert not names & {"payload", "question", "project", "answer", "prompt"}

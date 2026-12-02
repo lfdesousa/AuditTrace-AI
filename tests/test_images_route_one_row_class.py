@@ -278,16 +278,19 @@ class TestLastResort:
     ) -> None:
         from audittrace.routes import images as route_module
 
-        real = route_module._write_row
+        real = route_module._write_failed_row
         calls: list[str | None] = []
 
-        async def flaky(**kwargs: Any) -> None:
-            calls.append(kwargs.get("failure_class"))
-            if kwargs.get("failure_class") is None:
-                raise RuntimeError("row store hiccup")
+        async def flaky_success(**_kwargs: Any) -> None:
+            calls.append(None)
+            raise RuntimeError("row store hiccup")
+
+        async def spy_failed(**kwargs: Any) -> None:
+            calls.append(kwargs["error"].failure_class)
             await real(**kwargs)
 
-        monkeypatch.setattr(route_module, "_write_row", flaky)
+        monkeypatch.setattr(route_module, "_write_success_row", flaky_success)
+        monkeypatch.setattr(route_module, "_write_failed_row", spy_failed)
         response = post_images(tolerant, good_request())
         assert calls == [None, "images_upstream_error"]
         assert B64 not in response.text

@@ -41,6 +41,35 @@ def unencodable_body() -> ImagesError:
     )
 
 
+#: The longest project tag stored on a row. ``interactions.project`` carries a btree index
+#: (migration 002) whose entries cannot exceed about 2700 bytes; 255 characters are at most
+#: 1020 bytes in UTF-8, safely below, and match the 255 of the session and message ids.
+PROJECT_MAX_CHARS = 255
+
+
+def over_long_project(header: str | None, payload: Any) -> ImagesError | None:
+    """An ``images_bad_request`` when the project tag from ANY of its three sources (the
+    ``X-Project`` header, ``metadata.project``, the body ``project``) is longer than
+    :data:`PROJECT_MAX_CHARS` after stripping, else ``None``. All three are checked, not
+    only the one that wins the precedence, so the rule never depends on which source is
+    read. The refusal text is fixed: the value is never echoed."""
+    candidates: list[Any] = [header]
+    if isinstance(payload, dict):
+        metadata = payload.get("metadata")
+        if isinstance(metadata, dict):
+            candidates.append(metadata.get("project"))
+        candidates.append(payload.get("project"))
+    for value in candidates:
+        if isinstance(value, str) and len(value.strip()) > PROJECT_MAX_CHARS:
+            return _bad(
+                f"The project tag is longer than the {PROJECT_MAX_CHARS} characters "
+                "this deployment accepts.",
+                param="project",
+                detail=f"the project tag is longer than {PROJECT_MAX_CHARS} characters",
+            )
+    return None
+
+
 #: A NUL (U+0000) as ``json.dumps`` writes it: an odd run of backslashes before ``u0000``
 #: is the escape; an even run is a literal backslash followed by the text ``u0000``.
 _NUL_ESCAPE = re.compile(r"(?<!\\)(?:\\\\)*\\u0000")

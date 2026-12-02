@@ -455,15 +455,20 @@ class TestACC4bTheFailureSetIsClosed:
 
         scope = {"type": "http", "headers": [], "method": "POST", "path": "/"}
         with pytest.raises(ValueError, match="unknown images failure_class"):
-            await images._write_row(
+            await images._store_row(
+                project="default",
                 request=Request(scope),
                 user=sentinel_user_context(),
-                payload={},
                 model="m",
                 session_id=None,
                 started=0.0,
                 question="",
+                answer="",
+                prompt_tokens=0,
+                completion_tokens=0,
                 failure_class="images_a_ninth_code",
+                error_detail=None,
+                output_media=None,
             )
         assert await all_rows() == []
 
