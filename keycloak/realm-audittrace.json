@@ -1088,13 +1088,6 @@
       "firstName": "Luis Filipe",
       "lastName": "de Sousa",
       "email": "lde.sousa@gmail.com",
-      "credentials": [
-        {
-          "type": "password",
-          "value": "change-me-on-first-login",
-          "temporary": true
-        }
-      ],
       "realmRoles": [
         "default-roles-audittrace"
       ]

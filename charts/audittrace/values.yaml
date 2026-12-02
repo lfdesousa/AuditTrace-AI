@@ -830,13 +830,9 @@ keycloak:
   # ─────────────────────────────────────────────────────────────────────
   hostnameUrl: "https://audittrace.local"
   # The realm import seeds one user WITHOUT a credential: a fresh install
-  # ships no published password (an internet-exposed deploy must not). Opt in
-  # by setting a temporary password the first login must change, e.g.
-  # `--set-string keycloak.seededUser.temporaryPassword=<value>`; or set the
-  # password through the Keycloak admin console. The import runs on the first
-  # start only, so this never alters an existing realm.
-  seededUser:
-    temporaryPassword: ""
+  # ships no published password (an internet-exposed deploy must not). Set the
+  # first password in the Keycloak admin console (Users > the user >
+  # Credentials). The import runs on the first start only.
   externalIssuers:
     - "https://audittrace.local/realms/audittrace"
   # `audittrace-webui` Keycloak client config. The realm-import JSON at

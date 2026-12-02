@@ -15,21 +15,18 @@ you a short code, you approve it in any browser on any device, the
 CLI polls and picks up a refreshable Bearer. One interactive login,
 ~30 days of silent refreshes after that.
 
-> **Which password does `luis` have?** It depends on how the stack was
-> created.
+> **Which password does `luis` have?** None is shipped. Nothing is
+> published, so a fresh, internet-exposed install carries no known
+> credential.
 >
-> - **Helm chart install (default values):** the realm seeds the `luis`
->   user with **no password**. Nothing is published, so a fresh,
->   internet-exposed install carries no known credential. Set one before
->   the first login: either pass
->   `--set-string keycloak.seededUser.temporaryPassword=<value>` at the
->   first install (the realm import runs on first start only), or set it
->   afterwards in the Keycloak admin console (Scenario 9 shows the admin
->   API form).
-> - **Docker Compose dev stack** (`keycloak/realm-audittrace.json`) and
->   `scripts/setup-human-user.sh`: the value `change-me-on-first-login`
->   below is the dev default. It is a local-loop convenience, never a
->   chart default.
+> - **Helm chart install and Docker Compose dev stack:** the realm seeds
+>   the `luis` user with **no password**. Set the first one in the
+>   Keycloak admin console (Users, `luis`, Credentials, "Set password",
+>   temporary on) before the first login; Scenario 9 shows the admin API
+>   form.
+> - **`scripts/setup-human-user.sh`:** it creates the user with a
+>   temporary password **you** supply in `AUDITTRACE_HUMAN_TEMP_PASSWORD`
+>   (or at its prompt), and refuses to run without one.
 
 ---
 
@@ -127,7 +124,7 @@ Expected output:
 
   Client:      audittrace-opencode  (uuid=...)
   User:        luis   (id=...)
-  Temp pw:     change-me-on-first-login  (will be forced to reset on first login)
+  Password:    the temporary one you supplied (must be changed at first login)
 ```
 
 Then carry on with Scenario 1.
@@ -361,9 +358,8 @@ curl -sk -X PUT \
 Then run Scenario 1 with the new password — Keycloak will force you
 to change it again (because `temporary: true`).
 
-Precedent: on 2026-04-15 this exact flow was used to reset `luis`
-from `change-me-on-first-login` (realm JSON default) to
-`temp-luis-2026`.
+Precedent: on 2026-04-15 this exact flow was used to reset the password
+of `luis` (the realm JSON default of that time) to a new temporary one.
 
 ---
 

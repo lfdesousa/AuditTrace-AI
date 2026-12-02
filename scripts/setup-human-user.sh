@@ -18,12 +18,12 @@
 #
 # Creates (if missing):
 #   • Public client ``audittrace-opencode`` with Device Flow enabled
-#   • Realm user ``luis`` with a temporary password
+#   • Realm user ``luis`` with a temporary password YOU supply
+#     (AUDITTRACE_HUMAN_TEMP_PASSWORD, or a prompt; no default is shipped)
 #   • Audience mapper (aud=audittrace-server) on the client
 #
-# Prints the client-id, the user-id, and the temporary password to
-# stdout — capture them in your notes, then complete the password
-# reset via the Device Flow login screen.
+# Prints the client-id and the user-id to stdout (never the password);
+# the user completes the password reset via the Device Flow login screen.
 
 set -euo pipefail
 
@@ -35,7 +35,7 @@ ADMIN_PASSWORD="${KEYCLOAK_ADMIN_PASSWORD:-}"
 CLIENT_ID="${CLIENT_ID:-audittrace-opencode}"
 USERNAME="${AUDITTRACE_HUMAN_USER:-luis}"
 USER_EMAIL="${AUDITTRACE_HUMAN_EMAIL:-lde.sousa@gmail.com}"
-TEMP_PASSWORD="${AUDITTRACE_HUMAN_TEMP_PASSWORD:-change-me-on-first-login}"
+TEMP_PASSWORD="${AUDITTRACE_HUMAN_TEMP_PASSWORD:-}"
 
 require() {
   command -v "$1" >/dev/null 2>&1 || {
@@ -59,6 +59,22 @@ if [[ -z "$ADMIN_PASSWORD" ]]; then
   echo "error: KEYCLOAK_ADMIN_PASSWORD not set" >&2
   echo "(export the master-realm admin password before running)" >&2
   exit 3
+fi
+
+# The temporary password has NO default: a published default is a known
+# credential. Supply it in AUDITTRACE_HUMAN_TEMP_PASSWORD, or type it at the
+# prompt (terminal only, not echoed). Checked before any network call.
+if [[ -z "$TEMP_PASSWORD" ]]; then
+  if [[ -t 0 ]]; then
+    read -r -s -p "Temporary password for '$USERNAME' (not echoed): " TEMP_PASSWORD
+    echo >&2
+  fi
+  if [[ -z "$TEMP_PASSWORD" ]]; then
+    echo "error: AUDITTRACE_HUMAN_TEMP_PASSWORD not set" >&2
+    echo "(no default is shipped: export a temporary password of your choice," >&2
+    echo " or run on a terminal to be prompted; the user must change it at first login)" >&2
+    exit 2
+  fi
 fi
 
 # ───────────────────────── master-realm admin token ─────────────────
@@ -185,7 +201,7 @@ cat <<EOF
 
   Client:      $CLIENT_ID  (uuid=$CLIENT_UUID)
   User:        $USERNAME   (id=$USER_ID)
-  Temp pw:     $TEMP_PASSWORD  (will be forced to reset on first login)
+  Password:    the temporary one you supplied (must be changed at first login)
 
   Test it:
     scripts/audittrace-login

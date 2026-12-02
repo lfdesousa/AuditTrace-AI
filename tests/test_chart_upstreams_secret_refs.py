@@ -1,14 +1,16 @@
-"""WU-P P1 / P3 / P5 -- additive chart options, hermetic (``helm template`` only).
+"""Chart upstream base URLs, existing-Secret S3 keys, no default realm credential.
 
-* **P1** ``externalLLM.{chat,embed,summarizer}.baseUrl`` (default empty): empty
+Additive chart options, hermetic (``helm template`` only).
+
+* ``externalLLM.{chat,embed,summarizer}.baseUrl`` (default empty): empty
   keeps the in-cluster ``http://<release>-llm-<x>:<port>/v1`` value; set gives
   exactly one env entry per name, equal to the value.
-* **P3** ``objectStorage.aws.existingSecret``: empty keeps the literal env
+* ``objectStorage.aws.existingSecret``: empty keeps the literal env
   values; set makes both key envs ``valueFrom.secretKeyRef`` and no literal
   reaches the render.
-* **P5** at default values the rendered Keycloak realm carries no ``credentials``
-  for any user (an internet-exposed fresh install must not ship a published
-  password); ``keycloak.seededUser.temporaryPassword`` is the explicit opt-in.
+* at every render the Keycloak realm carries no ``credentials`` for any user (an
+  internet-exposed fresh install must not ship a published password); the first
+  password is set in the Keycloak admin console. There is no chart value for it.
 
 Falsifiability (each guard alone, RED then restored): see the ``neuter`` tests,
 which re-render a copy of the chart with the guard removed.
@@ -258,49 +260,50 @@ class TestP5NoDefaultCredentials:
 
     def test_no_password_value_anywhere_in_the_default_realm(self) -> None:
         text = json.dumps(_realm())
-        assert "change-me-on-first-login" not in text
         assert '"credentials"' not in text
 
-    def test_explicit_opt_in_restores_a_temporary_credential(self) -> None:
+    def test_a_stale_opt_in_value_has_no_effect(self) -> None:
+        """The removed ``keycloak.seededUser.temporaryPassword`` value is inert."""
         realm = _realm(("--set", "keycloak.seededUser.temporaryPassword=op-chosen-1"))
-        creds = [c for u in realm["users"] for c in u.get("credentials", [])]
-        assert creds == [
-            {"type": "password", "value": "op-chosen-1", "temporary": True}
-        ]
-
-    def test_opt_in_value_is_json_escaped(self) -> None:
-        tricky = 'a"b\\\\c'
-        realm = _realm(
-            ("--set-string", f"keycloak.seededUser.temporaryPassword={tricky}")
-        )
-        [cred] = [c for u in realm["users"] for c in u.get("credentials", [])]
-        assert cred["value"] == tricky.replace("\\\\", "\\")
+        assert [u for u in realm["users"] if u.get("credentials")] == []
+        assert "op-chosen-1" not in json.dumps(realm)
 
     def test_neuter_restore_the_block(self, tmp_path: Path) -> None:
         chart = _copy_chart(tmp_path)
         f = chart / "files/realm-audittrace.json"
         text = f.read_text()
-        anchor = "{{- with .Values.keycloak.seededUser.temporaryPassword }}"
-        assert anchor in text
-        f.write_text(text.replace(anchor, '{{- with "change-me-on-first-login" }}'))
+        anchor = '      "email": "lde.sousa@gmail.com",\n'
+        assert text.count(anchor) == 1
+        block = (
+            '      "credentials": [{"type": "password", "value": "x", '
+            '"temporary": true}],\n'
+        )
+        f.write_text(text.replace(anchor, anchor + block))
         users = _realm(chart=chart)["users"]
         assert [u["username"] for u in users if u.get("credentials")], (
-            "the restored block puts a credential back, so the P5 default test is falsifiable"
+            "the restored block puts a credential back, so the default test is falsifiable"
         )
 
 
 class TestP5DocsStateTheTruth:
-    """ADDENDUM-2 A2: the guide and ADR-032 say a chart install seeds no password."""
+    """The guide, ADR-032 and the README say a fresh install seeds no password."""
 
     def test_guide_distinguishes_chart_from_compose_default(self) -> None:
         text = (REPO_ROOT / "docs/guides/oauth2-device-flow-user-guide.md").read_text()
-        assert "no password" in text and "keycloak.seededUser.temporaryPassword" in text
-        assert "Docker Compose dev stack" in text
+        assert "no password" in text and "Keycloak admin console" in text
+        assert "temporaryPassword" not in text
+        assert "AUDITTRACE_HUMAN_TEMP_PASSWORD" in text
 
     def test_adr_032_carries_a_dated_addendum_by_addition(self) -> None:
         text = (REPO_ROOT / "docs/ADR-032-oauth2-device-flow.md").read_text()
         assert (
-            "## Addendum (2026-12-02): the Helm chart realm seeds no password" in text
+            "## Addendum (2026-12-02): no shipped file carries a default password"
+            in text
         )
         # the original caveat is still there (added to, not rewritten)
         assert "Shipped temporary password in realm JSON" in text
+
+    def test_readme_says_how_the_first_password_is_set(self) -> None:
+        text = (REPO_ROOT / "README.md").read_text()
+        assert "WITHOUT a password" in text and "Keycloak admin console" in text
+        assert "AUDITTRACE_HUMAN_TEMP_PASSWORD" in text

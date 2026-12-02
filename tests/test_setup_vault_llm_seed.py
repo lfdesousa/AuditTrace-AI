@@ -8,9 +8,9 @@ stdin is exactly the key (whitespace stripped), and a value outside
 ``ALLOW_LIST`` is refused (it is exported inside a single-quoted shell
 template, PM-4, so the class must never contain a quote or a shell character).
 
-WU-P P2: the allow-list is ``^[A-Za-z0-9._~+/=-]{20,512}$`` (RFC 6750 b64token
+The allow-list is ``^[A-Za-z0-9._~+/=-]{20,512}$`` (RFC 6750 b64token
 alphabet, bounded). It is extracted from the script text and exercised by the
-13-case table below in Python (``re.fullmatch``, never ``re.match`` with ``$``,
+table of cases below in Python (``re.fullmatch``, never ``re.match`` with ``$``,
 which accepts a trailing newline) and in bash ``[[ =~ ]]``.
 """
 
@@ -29,8 +29,9 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "setup-vault.sh"
 KEY = "Ab1" * 16  # 48 chars, [A-Za-z0-9]; low-entropy fake (never a real key)
 ALLOW_LIST = r"^[A-Za-z0-9._~+/=-]{20,512}$"
 
-#: (label, value, accepted) -- the 12 cases measured by the spec plus the
-#: trailing-newline case (ADDENDUM-2 A1). Values are low-entropy fakes.
+#: (label, value, accepted): the quote/shell-character rows, the length bounds on
+#: both sides (accepted at exactly 20 and 512, refused at 19 and 513) and the
+#: trailing-newline case. Values are low-entropy fakes.
 CASES = [
     ("alnum48", KEY, True),
     ("b64token80", ("Ab1._~+/=-" * 9)[:80], True),
@@ -43,6 +44,8 @@ CASES = [
     ("newline-inside", KEY[:20] + "\n" + KEY[20:], False),
     ("empty", "", False),
     ("19-chars", "A" * 19, False),
+    ("20-chars", "A" * 20, True),
+    ("512-chars", "A" * 512, True),
     ("513-chars", "A" * 513, False),
     ("valid-plus-trailing-newline", KEY + "\n", False),
 ]
@@ -110,11 +113,27 @@ def test_an_allow_listed_value_is_seeded_via_stdin(tmp_path, good):
     assert stdin == good and good not in "".join(argv)
 
 
-def test_a_key_file_ending_in_a_newline_is_stored_without_it(tmp_path):
-    """ADDENDUM-2 A1 (seeder end to end): the file ends in a newline; the stored
-    value has none, because whitespace is stripped before the pattern check."""
-    result, _argv, stdin = _run(tmp_path, CASES[1][1] + "\n")
-    assert result.returncode == 0 and stdin == CASES[1][1] and "\n" not in stdin
+def test_a_newline_inside_the_key_file_is_stripped_before_the_pattern_check(tmp_path):
+    """Non-vacuous newline case: an INTERIOR newline survives ``$(<file)``, so only
+    the whitespace strip lets this value through (the table's newline-inside row
+    pins the pattern; this pins the strip). Trailing newlines would not prove it:
+    command substitution drops them anyway."""
+    split = CASES[1][1][:30] + "\n" + CASES[1][1][30:]
+    result, _argv, stdin = _run(tmp_path, split + "\n")
+    assert result.returncode == 0, result.stderr
+    assert stdin == CASES[1][1] and "\n" not in stdin
+
+
+def test_neuter_the_whitespace_strip_turns_the_interior_newline_case_red(tmp_path):
+    """Neuter: read the file without ``tr`` -> the interior newline reaches the
+    pattern check and the value is refused."""
+    src = _function_source("seed_kv_stdin")
+    anchor = "$(tr -d '[:space:]' < \"${SECRETS_DIR}/${file}\")"
+    assert anchor in src
+    neutered = src.replace(anchor, '$(cat "${SECRETS_DIR}/${file}")')
+    split = CASES[1][1][:30] + "\n" + CASES[1][1][30:]
+    result, argv, _stdin = _run(tmp_path, split + "\n", neutered)
+    assert result.returncode != 0 and argv is None
 
 
 def _script_pattern() -> str:
