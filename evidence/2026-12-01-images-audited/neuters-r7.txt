@@ -1,0 +1,9 @@
+Round 7 (tests only; src/ unchanged). File: tests/test_images_route_real_postgres.py, 35 tests (31 + 4 new).
+Each neuter applied alone to a clean tree, then restored (sha256 of both source files equal to the original).
+M6 after-refusal fallback keeps the error's own detail (the fixed-detail line removed): 2 failed, 33 passed (RED)
+  TestTheFallbackDetailIsFixed::test_an_upstream_echo_of_the_prompt_never_reaches_the_fallback_row
+  TestTheFallbackDetailIsFixed::test_a_refusal_keyed_on_the_upstream_text_still_leaves_one_row
+M7 prompt_over_cap boundary moved by one (> cap + 1): 1 failed, 34 passed (RED)
+  TestThePromptCapBoundary::test_a_prompt_one_over_the_cap_goes_straight_to_the_fallback
+Restored: 35 passed (GREEN).
+Determinism: 35 passed three times (-n 4); 35 passed in one seeded permutation (seed 20261202, 35 explicit ids).
