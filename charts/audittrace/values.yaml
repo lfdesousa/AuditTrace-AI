@@ -449,6 +449,21 @@ llmStub:
       memory: 256Mi
 
 # -- Istio --------------------------------------------------------------------
+# -- Hostname egress under a REGISTRY_ONLY mesh -------------------------------
+# An upstream reached by DNS name (hosted OpenAI-compatible API, S3 endpoint,
+# observability hosts) is black-holed unless registered. Each entry renders one
+# networking.istio.io/v1beta1 ServiceEntry in the release namespace with
+# exportTo ["."] (never mesh-wide). Fail-closed validation: see
+# templates/external/serviceentry-llm.yaml. Default [] renders nothing.
+#   - name: hosted-model-a            # lowercase DNS label, unique
+#     hosts: ["api.example.invalid"]  # no "*" / "*.x"
+#     ports:
+#       - {number: 443, name: https, protocol: TLS}   # HTTP HTTPS TLS TCP GRPC HTTP2
+#     location: MESH_EXTERNAL         # default; or MESH_INTERNAL
+#     resolution: DNS                 # default; or NONE, STATIC
+egress:
+  serviceEntries: []
+
 istio:
   enabled: true
   gateway:

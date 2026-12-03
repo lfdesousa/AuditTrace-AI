@@ -1,1 +1,1 @@
-{{- /* ServiceEntry not needed — headless Services + Endpoints handle DNS resolution */ -}}
+{{- /* Observability hosts reached by DNS name are registered through egress.serviceEntries (templates/external/serviceentry-llm.yaml renders them); nothing is rendered here. */ -}}
