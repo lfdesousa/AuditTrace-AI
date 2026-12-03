@@ -272,7 +272,7 @@ class TestNoDefaultCredentials:
         chart = _copy_chart(tmp_path)
         f = chart / "files/realm-audittrace.json"
         text = f.read_text()
-        anchor = '      "email": "lde.sousa@gmail.com",\n'
+        anchor = '      "email": "demo-user@example.invalid",\n'
         assert text.count(anchor) == 1
         block = (
             '      "credentials": [{"type": "password", "value": "x", '

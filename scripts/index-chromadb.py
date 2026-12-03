@@ -25,9 +25,9 @@ Usage:
       --index-only
 
     # Legacy mode — direct ChromaDB indexing (backward compat)
-    python scripts/index-chromadb.py --legacy --user-id kc-luis-001
+    python scripts/index-chromadb.py --legacy --user-id kc-demo-user-001
     python scripts/index-chromadb.py --legacy --collections decisions skills
-    python scripts/index-chromadb.py --legacy --dry-run --user-id kc-luis-001
+    python scripts/index-chromadb.py --legacy --dry-run --user-id kc-demo-user-001
 """
 
 from __future__ import annotations

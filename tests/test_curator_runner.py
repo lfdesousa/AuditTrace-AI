@@ -381,7 +381,7 @@ def test_tagger_flag_coverage_matches_shared_taxonomy():
 @pytest.mark.parametrize(
     "text,expected_flag",
     [
-        ("contact me at luis@example.com", FLAG_PII),
+        ("contact me at demo-user@example.com", FLAG_PII),
         ("please send a price quote for the invoice", FLAG_PRICING),
         ("our counterparty asked for terms", FLAG_COUNTERPARTY_NONPUBLIC),
         ("see #384 for details", FLAG_INTERNAL_ID),
@@ -397,7 +397,7 @@ def test_tag_sensitivity_default_public_safe():
 
 
 def test_tag_sensitivity_multi_label():
-    tags = tag_sensitivity("see #384, contact luis@example.com")
+    tags = tag_sensitivity("see #384, contact demo-user@example.com")
     assert FLAG_INTERNAL_ID in tags
     assert FLAG_PII in tags
     assert FLAG_PUBLIC_SAFE not in tags
@@ -1417,7 +1417,7 @@ def test_phase_dedup_dry_run(tmp_path):
 def test_phase_tag_counts_flags(tmp_path):
     runner = CuratorRunner(_cfg(tmp_path))
     runner.raw = [
-        _raw(document_id="a", text="contact luis@example.com"),
+        _raw(document_id="a", text="contact demo-user@example.com"),
         _raw(document_id="b", text="clean text"),
     ]
     runner.phase_tag()

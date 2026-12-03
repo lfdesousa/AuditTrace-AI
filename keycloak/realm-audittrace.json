@@ -1082,12 +1082,12 @@
   "identityProviderMappers": [],
   "users": [
     {
-      "username": "luis",
+      "username": "demo-user",
       "enabled": true,
       "emailVerified": true,
-      "firstName": "Luis Filipe",
-      "lastName": "de Sousa",
-      "email": "lde.sousa@gmail.com",
+      "firstName": "Demo",
+      "lastName": "User",
+      "email": "demo-user@example.invalid",
       "realmRoles": [
         "default-roles-audittrace"
       ]

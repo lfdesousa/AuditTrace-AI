@@ -15,13 +15,13 @@ you a short code, you approve it in any browser on any device, the
 CLI polls and picks up a refreshable Bearer. One interactive login,
 ~30 days of silent refreshes after that.
 
-> **Which password does `luis` have?** None is shipped. Nothing is
+> **Which password does `demo-user` have?** None is shipped. Nothing is
 > published, so a fresh, internet-exposed install carries no known
 > credential.
 >
 > - **Helm chart install and Docker Compose dev stack:** the realm seeds
->   the `luis` user with **no password**. Set the first one in the
->   Keycloak admin console (Users, `luis`, Credentials, "Set password",
+>   the `demo-user` user with **no password**. Set the first one in the
+>   Keycloak admin console (Users, `demo-user`, Credentials, "Set password",
 >   temporary on) before the first login; Scenario 9 shows the admin API
 >   form.
 > - **`scripts/setup-human-user.sh`:** it creates the user with a
@@ -65,9 +65,9 @@ stderr so stdout can remain the access_token channel for other modes):
 Open the **`verification_uri_complete`** (the second URL) in any
 browser — the code is pre-filled. Log in as:
 
-- **Username:** `luis`
-- **Password:** `temp-luis-2026` *(the 2026-04-15 reset; if that fails
-  see Scenario 9)*
+- **Username:** `demo-user`
+- **Password:** the temporary password you set for this user (none is
+  shipped; see the note at the top, and Scenario 9 for the admin API form)
 
 Keycloak will force you to change the password on first login. Pick
 anything strong — the `tokens.json` carries a 30-day refresh window,
@@ -101,7 +101,7 @@ scripts/audittrace-login --show-unsafe | cut -c1-80
 
 The realm JSON import only runs on Keycloak's first boot. If your
 Postgres has the `sovereign-ai` realm from before ADR-032 shipped,
-the new `audittrace-opencode` public client + `luis` user are NOT
+the new `audittrace-opencode` public client + `demo-user` user are NOT
 there yet. Symptom: Scenario 1 fails with HTTP 401 or 404 from the
 device-auth endpoint.
 
@@ -118,12 +118,12 @@ Expected output:
 [setup-human-user] requesting admin token from master realm
 [setup-human-user] creating client 'audittrace-opencode'
 [setup-human-user] adding audience mapper
-[setup-human-user] creating user 'luis'
+[setup-human-user] creating user 'demo-user'
 
   ✅ Keycloak ready for ADR-032 Device Flow
 
   Client:      audittrace-opencode  (uuid=...)
-  User:        luis   (id=...)
+  User:        demo-user   (id=...)
   Password:    the temporary one you supplied (must be changed at first login)
 ```
 
@@ -295,7 +295,7 @@ The next `scripts/audittrace-login` runs the full Device Flow.
 Note: this does NOT revoke the refresh token on the Keycloak side —
 it just deletes your local copy. If you need active revocation
 (compromise scenario), also log into the Keycloak admin console as
-admin and revoke `luis`'s active sessions, or use the admin-API
+admin and revoke `demo-user`'s active sessions, or use the admin-API
 logout endpoint.
 
 ---
@@ -341,9 +341,9 @@ ADMIN_TOKEN=$(curl -sk -X POST \
   https://localhost/realms/master/protocol/openid-connect/token \
   | jq -r .access_token)
 
-# 2. Look up the user id for 'luis'
+# 2. Look up the user id for 'demo-user'
 USER_ID=$(curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" \
-  "https://localhost/admin/realms/sovereign-ai/users?username=luis&exact=true" \
+  "https://localhost/admin/realms/sovereign-ai/users?username=demo-user&exact=true" \
   | jq -r '.[0].id')
 echo "user_id = $USER_ID"
 
@@ -359,7 +359,7 @@ Then run Scenario 1 with the new password — Keycloak will force you
 to change it again (because `temporary: true`).
 
 Precedent: on 2026-04-15 this exact flow was used to reset the password
-of `luis` (the realm JSON default of that time) to a new temporary one.
+of `demo-user` (the realm JSON default of that time) to a new temporary one.
 
 ---
 

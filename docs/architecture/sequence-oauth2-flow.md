@@ -18,7 +18,7 @@ document is the protocol they implement.
 |---|---|
 | `scripts/audittrace-login` | User-facing login: interactive Device Flow (default), `--show` (print a **redacted** `token_fingerprint=<8 hex> exp=<epoch>` by default since TOKEN-GUARD 2026-08-11, silent refresh), `--show-unsafe` (explicit escape hatch — prints the raw access_token; for humans/scripts that genuinely need it, never taught to an agent def), `--ensure` (refresh-if-needed, exit 0 on valid, no token value at all), `--logout` (delete tokens). Tokens land in `~/.config/audittrace/tokens.json` mode 0600. |
 | `scripts/opencode-wrapper.sh` | Canonical OpenCode launcher. Runs `--ensure`, merges `Authorization: Bearer <token>` into every provider in `~/.config/opencode/config.json`, execs `opencode`. One-command session start. |
-| `scripts/setup-human-user.sh` | Realm provisioner for already-running Keycloak instances that pre-date ADR-032. Uses the master-realm admin API to create the `audittrace-opencode` public client + `luis` realm user. Idempotent. |
+| `scripts/setup-human-user.sh` | Realm provisioner for already-running Keycloak instances that pre-date ADR-032. Uses the master-realm admin API to create the `audittrace-opencode` public client + `demo-user` realm user. Idempotent. |
 
 ## Token acquisition (OAuth2 Device Flow — for human users)
 
@@ -44,7 +44,7 @@ sequenceDiagram
     User->>Browser: visit URL
     Browser->>KC: GET /realms/audittrace/device?user_code=XXXX-YYYY
     KC->>Browser: login form
-    User->>Browser: username=luis + password
+    User->>Browser: username=demo-user + password
     Browser->>KC: POST credentials
     KC-->>Browser: consent screen (if first time)
     User->>Browser: approve

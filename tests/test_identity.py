@@ -48,13 +48,13 @@ def cache(fake_redis):
 
 def _user_ctx(**overrides) -> UserContext:
     base = {
-        "user_id": "kc-sub-luis",
-        "username": "luis",
+        "user_id": "kc-sub-demo-user",
+        "username": "demo-user",
         "agent_type": "opencode",
         "scopes": ("memory:read", "memory:admin"),
         "token_id": "jti-1",
         "is_admin": True,
-        "extra": {"email": "luis@test"},
+        "extra": {"email": "demo-user@test"},
     }
     base.update(overrides)
     return UserContext(**base)
@@ -67,12 +67,12 @@ class TestUserContext:
     def test_construction_minimal(self):
         ctx = UserContext(
             user_id="uuid-1",
-            username="luis",
+            username="demo-user",
             agent_type="opencode",
             scopes=("memory:read",),
         )
         assert ctx.user_id == "uuid-1"
-        assert ctx.username == "luis"
+        assert ctx.username == "demo-user"
         assert ctx.agent_type == "opencode"
         assert ctx.scopes == ("memory:read",)
         assert ctx.token_id is None
@@ -94,7 +94,7 @@ class TestUserContext:
     def test_immutable(self):
         """Frozen dataclass — assigning fields must raise."""
         ctx = UserContext(
-            user_id="u", username="luis", agent_type="opencode", scopes=()
+            user_id="u", username="demo-user", agent_type="opencode", scopes=()
         )
         with pytest.raises(Exception):  # FrozenInstanceError
             ctx.user_id = "other"  # type: ignore[misc]
@@ -411,6 +411,6 @@ class TestTokenCacheMalformed:
         fake_redis.setex(
             "audittrace:token:missing-fields",
             60,
-            json.dumps({"username": "luis"}),
+            json.dumps({"username": "demo-user"}),
         )
         assert cache.get("missing-fields") is None

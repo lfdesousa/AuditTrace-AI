@@ -644,11 +644,11 @@ def auth_required_env(monkeypatch):
 
 def _make_user_token(
     *,
-    sub: str = "kc-luis-001",
-    preferred_username: str = "luis",
+    sub: str = "kc-demo-user-001",
+    preferred_username: str = "demo-user",
     scope: str = "memory:read memory:admin session:read-own",
-    email: str = "luis@test",
-    name: str = "Luis Filipe",
+    email: str = "demo-user@test",
+    name: str = "Demo User",
     jti: str = "jti-test-1",
     exp_offset: int = 3600,
 ) -> str:
@@ -701,7 +701,7 @@ class TestRequireUserJWTSuccess:
     def test_valid_jwt_returns_user_context(
         self, auth_client, auth_required_env, mock_jwks
     ):
-        token = _make_user_token(sub="kc-luis-001", preferred_username="luis")
+        token = _make_user_token(sub="kc-demo-user-001", preferred_username="demo-user")
         response = auth_client.get(
             "/whoami",
             headers={
@@ -711,13 +711,13 @@ class TestRequireUserJWTSuccess:
         )
         assert response.status_code == 200
         body = response.json()
-        assert body["user_id"] == "kc-luis-001"
-        assert body["username"] == "luis"
+        assert body["user_id"] == "kc-demo-user-001"
+        assert body["username"] == "demo-user"
         assert body["agent_type"] == "opencode"
         assert body["is_admin"] is True
         assert "memory:admin" in body["scopes"]
         assert body["token_id"] == "jti-test-1"
-        assert body["extra"]["email"] == "luis@test"
+        assert body["extra"]["email"] == "demo-user@test"
 
     def test_member_scopes_yield_non_admin(
         self, auth_client, auth_required_env, mock_jwks
