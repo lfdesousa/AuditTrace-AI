@@ -477,6 +477,13 @@ istio:
     # `kubectl get pod -n audittrace -l istio=audittrace-gateway`). Used by
     # the EnvoyFilter below to target the gateway's HTTP connection manager.
     workloadSelectorLabel: audittrace-gateway
+    # Namespace the stream-idle EnvoyFilter is created in. A workloadSelector only
+    # matches pods in the filter's own namespace (or the mesh root namespace), so a
+    # gateway that runs outside the release namespace (for example istio-system)
+    # never receives the filter unless it is created there. "" -> the release
+    # namespace (the in-release gateway). Separate from `istio.gateway.namespace`,
+    # which only the TLS-secret and CA-trust lookups read and keeps its meaning.
+    envoyFilterNamespace: ""
     # Envoy's stream_idle_timeout on the gateway HTTP connection manager.
     # Envoy defaults this to 300s and a VirtualService `timeout:` does NOT
     # override it. The memory tool-loop's non-streaming reasoning turns can
