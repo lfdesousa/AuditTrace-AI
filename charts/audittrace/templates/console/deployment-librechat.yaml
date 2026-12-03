@@ -267,6 +267,16 @@ spec:
               value: "http://{{ .Release.Name }}-librechat-bff:{{ .Values.console.bff.port }}"
             - name: AUDITTRACE_BFF_TIMEOUT_MS
               value: {{ .Values.console.librechat.bffTimeoutMs | quote }}
+            {{- if .Values.images.enabled }}
+            # IMAGES-AUDITED: the fork's audittrace_image tool defaults; rendered only
+            # when images.enabled (the tool itself talks to the BFF base URL above).
+            - name: AUDITTRACE_IMAGE_MODEL
+              value: {{ .Values.images.model | quote }}
+            - name: AUDITTRACE_IMAGE_SIZE
+              value: {{ .Values.images.size | quote }}
+            - name: AUDITTRACE_IMAGE_TIMEOUT_MS
+              value: {{ .Values.images.toolTimeoutMs | int64 | quote }}
+            {{- end }}
           volumeMounts:
             - name: librechat-yaml
               mountPath: /app/librechat.yaml
