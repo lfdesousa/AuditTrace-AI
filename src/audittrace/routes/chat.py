@@ -1592,23 +1592,27 @@ async def _handle_tools_mode(
                             result.model or requested_model,
                             trailer,
                         )
-                # Trailing frames: finish + synthetic usage + DONE.
-                yield _sse_finish_frame(
-                    result.resp_id,
-                    result.created,
-                    result.model or requested_model,
-                    result.finish_reason,
-                )
+                # Trailing frames: finish + synthetic usage + DONE. Held until the
+                # audit row is written (ADR-029): a client that leaves after the
+                # last content frame must not take the success row with it.
                 usage_state = _StreamState()
                 usage_state.id = result.resp_id
                 usage_state.created = result.created
                 usage_state.model = result.model
                 usage_state.prompt_tokens = result.prompt_tokens
                 usage_state.completion_tokens = result.completion_tokens
-                yield _build_synthetic_usage_chunk(usage_state, requested_model)
-                yield b"data: [DONE]\n\n"
+                trailing_frames = [
+                    _sse_finish_frame(
+                        result.resp_id,
+                        result.created,
+                        result.model or requested_model,
+                        result.finish_reason,
+                    ),
+                    _build_synthetic_usage_chunk(usage_state, requested_model),
+                    b"data: [DONE]\n\n",
+                ]
             except httpx.TimeoutException as exc:
-                yield _emit_sse_error_frame(
+                frame = _emit_sse_error_frame(
                     FAILURE_PROXY_TIMEOUT,
                     f"llama-server idle timeout after {settings.llama_chunk_timeout}s",
                     504,
@@ -1629,9 +1633,10 @@ async def _handle_tools_mode(
                     duration_ms=int((time.perf_counter() - stream_perf_start) * 1000),
                     input_media=input_media,
                 )
+                yield frame
                 return
             except httpx.ConnectError as exc:
-                yield _emit_sse_error_frame(
+                frame = _emit_sse_error_frame(
                     FAILURE_UPSTREAM_UNREACHABLE,
                     "llama-server unreachable",
                     502,
@@ -1652,10 +1657,11 @@ async def _handle_tools_mode(
                     duration_ms=int((time.perf_counter() - stream_perf_start) * 1000),
                     input_media=input_media,
                 )
+                yield frame
                 return
             except httpx.HTTPStatusError as exc:
                 hit = upstream_errors.classify_status_error(exc, loop_payload)
-                yield upstream_errors.frame_or(
+                frame = upstream_errors.frame_or(
                     hit,
                     _emit_sse_error_frame(
                         FAILURE_UPSTREAM_ERROR,
@@ -1680,10 +1686,11 @@ async def _handle_tools_mode(
                     input_media=input_media,
                 )
                 await _flush_pending_tool_calls(result.pending, interaction_id)
+                yield frame
                 return
             except Exception as exc:
                 logger.exception("tools-mode streaming generator failed unexpectedly")
-                yield _emit_sse_error_frame(
+                frame = _emit_sse_error_frame(
                     FAILURE_INTERNAL_ERROR,
                     "Internal error during streaming.",
                     500,
@@ -1704,6 +1711,7 @@ async def _handle_tools_mode(
                     duration_ms=int((time.perf_counter() - stream_perf_start) * 1000),
                     input_media=input_media,
                 )
+                yield frame
                 return
 
             # Success persistence — record exactly the streamed answer.
@@ -1740,6 +1748,8 @@ async def _handle_tools_mode(
                 user_id=user.user_id,
                 input_messages=safe_messages,
             )
+            for trailing_frame in trailing_frames:
+                yield trailing_frame
 
         return StreamingResponse(
             stream_with_bound_session(
@@ -2179,10 +2189,13 @@ async def _chat_completions_impl(
                                 continue
                             _accumulate_chunk(state, chunk)
                         check.raise_unless_complete()
-                # Inject synthetic usage chunk for OpenAI clients that need it.
-                yield _build_synthetic_usage_chunk(state, requested_model)
+                # Synthetic usage chunk for OpenAI clients that need it, then
+                # DONE: held until the audit row is written (ADR-029), so a
+                # client that leaves after the last content frame cannot take
+                # the success row with it.
+                trailing_frames = [_build_synthetic_usage_chunk(state, requested_model)]
                 if state.done_seen:
-                    yield b"data: [DONE]\n\n"
+                    trailing_frames.append(b"data: [DONE]\n\n")
             except httpx.TimeoutException as exc:
                 # Proxy timeout — the Qwen <think> loop took longer than
                 # AUDITTRACE_LLAMA_PROXY_TIMEOUT. Emit a structured SSE
@@ -2191,7 +2204,7 @@ async def _chat_completions_impl(
                 # row, and let the stream close cleanly. See migration
                 # 007 and the 2026-04-16 plan in
                 # ~/.claude/plans/reflective-discovering-platypus.md.
-                yield _emit_sse_error_frame(
+                frame = _emit_sse_error_frame(
                     FAILURE_PROXY_TIMEOUT,
                     f"llama-server idle timeout after {settings.llama_chunk_timeout}s",
                     504,
@@ -2212,9 +2225,10 @@ async def _chat_completions_impl(
                     duration_ms=int((time.perf_counter() - perf_start) * 1000),
                     input_media=input_media,
                 )
+                yield frame
                 return
             except httpx.ConnectError as exc:
-                yield _emit_sse_error_frame(
+                frame = _emit_sse_error_frame(
                     FAILURE_UPSTREAM_UNREACHABLE,
                     "llama-server unreachable",
                     502,
@@ -2235,10 +2249,11 @@ async def _chat_completions_impl(
                     duration_ms=int((time.perf_counter() - perf_start) * 1000),
                     input_media=input_media,
                 )
+                yield frame
                 return
             except httpx.HTTPStatusError as exc:
                 hit = upstream_errors.classify_status_error(exc, proxy_payload)
-                yield upstream_errors.frame_or(
+                frame = upstream_errors.frame_or(
                     hit,
                     _emit_sse_error_frame(
                         FAILURE_UPSTREAM_ERROR,
@@ -2262,10 +2277,11 @@ async def _chat_completions_impl(
                     duration_ms=int((time.perf_counter() - perf_start) * 1000),
                     input_media=input_media,
                 )
+                yield frame
                 return
             except Exception as exc:
                 logger.exception("streaming chat generator failed unexpectedly")
-                yield _emit_sse_error_frame(
+                frame = _emit_sse_error_frame(
                     FAILURE_INTERNAL_ERROR,
                     "Internal error during streaming.",
                     500,
@@ -2286,6 +2302,7 @@ async def _chat_completions_impl(
                     duration_ms=int((time.perf_counter() - perf_start) * 1000),
                     input_media=input_media,
                 )
+                yield frame
                 return
 
             # Post-stream: build answer including tool_calls if present
@@ -2335,6 +2352,8 @@ async def _chat_completions_impl(
                 user_id=user.user_id,
                 input_messages=safe_messages,
             )
+            for trailing_frame in trailing_frames:
+                yield trailing_frame
 
         return StreamingResponse(
             stream_with_bound_session(

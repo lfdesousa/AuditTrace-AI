@@ -1,0 +1,279 @@
+# ruff: noqa: F811
+"""A streamed chat attempt leaves exactly one audit row even when the client leaves.
+
+ADR-029 completeness. Every stream error arm used to YIELD the error frame and
+persist the failed row AFTER the yield. A client that reads the error frame and
+closes the connection cancels the response task at that yield, so the persist
+after it never ran: the client saw an error, the ``interactions`` table kept no
+row. The same exposure sat on the success path (persist after ``[DONE]``).
+
+These tests drive the real ASGI app with the scope uvicorn sends
+(``spec_version`` 2.3, so Starlette's disconnect listener is armed) and a
+``receive`` that answers ``http.disconnect`` as soon as the first body chunk
+has been sent. A stream that is fully consumed was already covered by
+``test_chat_tools_nonstream_upstream_audit.py`` and
+``test_chat_unsupported_content_error.py`` (pinned again here as R4/R5).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from dataclasses import dataclass, field
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from audittrace.db.models import InteractionRecord
+from audittrace.dependencies import get_postgres_factory
+from audittrace.identity import SENTINEL_SUBJECT
+from audittrace.routes.chat import FAILURE_UPSTREAM_ERROR, _emit_sse_error_frame
+from tests.test_chat_proxy import (
+    _patch_async_client,
+    _patch_tool_loop_client,
+    _RaisingStreamClient,
+    _SequencedStreamClient,
+    _sse_content_lines,
+)
+from tests.test_chat_tools_nonstream_upstream_audit import (  # noqa: F401 (fixtures)
+    LLAMA_CONTEXT_EXCEEDED_BODY,
+    _json_client,
+    inject_mode,
+    tools_mode,
+)
+
+MODEL = "hosted-model-a"
+PROMPT = "Summarise the quarterly numbers."
+TICKS_AFTER_DISCONNECT = 50  # event-loop turns, not wall-clock
+
+
+@dataclass
+class _Reply:
+    start_headers: dict[str, str] = field(default_factory=dict)
+    chunks: list[bytes] = field(default_factory=list)
+
+
+def _chat_body(*, stream: bool) -> bytes:
+    return json.dumps(
+        {
+            "model": MODEL,
+            "messages": [{"role": "user", "content": PROMPT}],
+            "project": "AuditTrace",
+            "stream": stream,
+        }
+    ).encode()
+
+
+async def _drive_and_disconnect(
+    app, session_id: str, *, after_chunk_containing: bytes | None = None
+) -> _Reply:
+    """POST a streamed chat through the ASGI app; disconnect after a chunk.
+
+    Disconnects right after the first body chunk, or (when given) right after
+    the first chunk that contains ``after_chunk_containing``.
+    """
+    payload = _chat_body(stream=True)
+    reply = _Reply()
+    disconnect_now = asyncio.Event()
+    delivered = False
+
+    async def receive():
+        nonlocal delivered
+        if not delivered:
+            delivered = True
+            return {"type": "http.request", "body": payload, "more_body": False}
+        await disconnect_now.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            reply.start_headers = {
+                k.decode().lower(): v.decode() for k, v in message["headers"]
+            }
+        elif message["type"] == "http.response.body":
+            body = message.get("body", b"")
+            if body:
+                reply.chunks.append(body)
+                if after_chunk_containing is None or after_chunk_containing in body:
+                    disconnect_now.set()
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/chat/completions",
+        "raw_path": b"/v1/chat/completions",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"host", b"testserver"),
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(payload)).encode()),
+            (b"x-session-id", session_id.encode()),
+        ],
+        "client": ("127.0.0.1", 50000),
+        "server": ("testserver", 80),
+    }
+    await app(scope, receive, send)
+    # Let anything the disconnect left pending (generator finalisation, an
+    # in-flight persist) run: a bounded number of loop turns, not a sleep.
+    for _ in range(TICKS_AFTER_DISCONNECT):
+        await asyncio.sleep(0)
+    return reply
+
+
+async def _rows_for(session_id: str) -> list[InteractionRecord]:
+    pg = get_postgres_factory()
+    async with pg.get_session_factory()() as db:
+        result = await db.execute(
+            select(InteractionRecord)
+            .where(InteractionRecord.session_id == session_id)
+            .order_by(InteractionRecord.id)
+        )
+        return list(result.scalars().all())
+
+
+def _assert_failed_row(rows, reply: _Reply, failure_class: str) -> None:
+    assert len(rows) == 1, f"expected exactly one audit row, got {len(rows)}"
+    row = rows[0]
+    assert row.status == "failed"
+    assert row.failure_class == failure_class
+    assert row.model == MODEL
+    assert row.user_id == SENTINEL_SUBJECT
+    assert row.trace_id
+    assert row.trace_id == reply.start_headers["x-trace-id"]
+
+
+def _new_session() -> str:
+    return f"sess-disc-{uuid.uuid4().hex[:12]}"
+
+
+def _patched(fake):
+    return _patch_async_client(fake), _patch_tool_loop_client(fake)
+
+
+MODES = ["tools_mode", "inject_mode"]
+
+ERROR_ARMS = [
+    pytest.param(
+        lambda: _json_client(400, LLAMA_CONTEXT_EXCEEDED_BODY),
+        FAILURE_UPSTREAM_ERROR,
+        id="upstream-400",
+    ),
+    pytest.param(
+        lambda: _RaisingStreamClient(httpx.ReadTimeout("idle")),
+        "proxy_timeout",
+        id="timeout",
+    ),
+    pytest.param(
+        lambda: _RaisingStreamClient(httpx.ConnectError("refused")),
+        "upstream_unreachable",
+        id="connect-error",
+    ),
+    pytest.param(
+        lambda: _RaisingStreamClient(RuntimeError("boom")),
+        "internal_error",
+        id="internal-error",
+    ),
+]
+
+
+class TestStreamErrorArmsPersistBeforeTheFrame:
+    @pytest.mark.parametrize("mode", MODES)
+    @pytest.mark.parametrize("make_fake, failure_class", ERROR_ARMS)
+    async def test_client_leaves_after_first_error_frame_row_still_written(
+        self, request, client, app, mode, make_fake, failure_class
+    ):
+        request.getfixturevalue(mode)
+        session_id = _new_session()
+        fake = make_fake()
+        p_chat, p_loop = _patched(fake)
+        with p_chat, p_loop:
+            reply = await _drive_and_disconnect(app, session_id)
+        assert reply.chunks, (
+            "the error frame must have been sent before the client left"
+        )
+        assert b'"error"' in reply.chunks[0]
+        _assert_failed_row(await _rows_for(session_id), reply, failure_class)
+
+
+class TestSuccessPathDisconnect:
+    @pytest.mark.parametrize("mode", MODES)
+    async def test_client_leaves_after_done_success_row_still_written(
+        self, request, client, app, mode
+    ):
+        request.getfixturevalue(mode)
+        session_id = _new_session()
+        fake = _SequencedStreamClient([_sse_content_lines(["Hel", "lo"], model=MODEL)])
+        p_chat, p_loop = _patched(fake)
+        with p_chat, p_loop:
+            reply = await _drive_and_disconnect(
+                app, session_id, after_chunk_containing=b"[DONE]"
+            )
+        assert b"[DONE]" in reply.chunks[-1]
+        rows = await _rows_for(session_id)
+        assert len(rows) == 1
+        assert rows[0].status == "success"
+        assert rows[0].model == MODEL
+        assert rows[0].user_id == SENTINEL_SUBJECT
+        assert rows[0].trace_id == reply.start_headers["x-trace-id"]
+
+
+class TestFullyConsumedStreamsStayGreen:
+    # R4 / R5 pins: behaviour that did not change.
+    @pytest.mark.parametrize("mode", MODES)
+    async def test_non_stream_400_one_failed_row(self, request, client, mode):
+        request.getfixturevalue(mode)
+        session_id = _new_session()
+        fake = _json_client(400, LLAMA_CONTEXT_EXCEEDED_BODY)
+        p_chat, p_loop = _patched(fake)
+        with p_chat, p_loop:
+            response = client.post(
+                "/v1/chat/completions",
+                json=json.loads(_chat_body(stream=False)),
+                headers={"X-Session-Id": session_id},
+            )
+        assert response.status_code == 400
+        rows = await _rows_for(session_id)
+        assert len(rows) == 1
+        assert (rows[0].status, rows[0].failure_class) == (
+            "failed",
+            FAILURE_UPSTREAM_ERROR,
+        )
+
+    @pytest.mark.parametrize("mode", MODES)
+    async def test_consumed_200_stream_one_success_row(self, request, client, mode):
+        request.getfixturevalue(mode)
+        session_id = _new_session()
+        fake = _SequencedStreamClient([_sse_content_lines(["ok"], model=MODEL)])
+        p_chat, p_loop = _patched(fake)
+        with p_chat, p_loop:
+            response = client.post(
+                "/v1/chat/completions",
+                json=json.loads(_chat_body(stream=True)),
+                headers={"X-Session-Id": session_id},
+            )
+        assert response.status_code == 200
+        rows = await _rows_for(session_id)
+        assert len(rows) == 1 and rows[0].status == "success"
+
+    @pytest.mark.parametrize("mode", MODES)
+    async def test_error_frame_bytes_unchanged_for_upstream_400(
+        self, request, client, mode
+    ):
+        request.getfixturevalue(mode)
+        fake = _json_client(400, LLAMA_CONTEXT_EXCEEDED_BODY)
+        p_chat, p_loop = _patched(fake)
+        with p_chat, p_loop:
+            response = client.post(
+                "/v1/chat/completions",
+                json=json.loads(_chat_body(stream=True)),
+                headers={"X-Session-Id": _new_session()},
+            )
+        assert response.content == _emit_sse_error_frame(
+            FAILURE_UPSTREAM_ERROR, "llama-server returned status 400", 502
+        )
