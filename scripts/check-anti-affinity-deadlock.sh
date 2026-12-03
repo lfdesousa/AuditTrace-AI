@@ -33,6 +33,17 @@ CHART_DIR="${CHART_DIR:-charts/audittrace}"
 RELEASE="${RELEASE:-audittrace}"
 NAMESPACE="${NAMESPACE:-audittrace}"
 VALUES_FILE="${VALUES_FILE:-charts/audittrace/values-local.yaml}"
+# VALUES_FILES (space-separated, optional) takes precedence over VALUES_FILE: the
+# deploy's own values files, in order (deploy-preflight.sh passes them).
+VALUES_ARGS=()
+if [ -n "${VALUES_FILES:-}" ]; then
+    read -r -a _values_files <<<"$VALUES_FILES"
+    for _vf in "${_values_files[@]}"; do
+        VALUES_ARGS+=(-f "$_vf")
+    done
+else
+    VALUES_ARGS=(-f "$VALUES_FILE")
+fi
 
 for tool in helm kubectl python3; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -55,7 +66,7 @@ fi
 
 rendered_file=$(mktemp)
 trap 'rm -f "$rendered_file"' EXIT
-helm template "$RELEASE" "$CHART_DIR" -f "$VALUES_FILE" >"$rendered_file" 2>/dev/null || {
+helm template "$RELEASE" "$CHART_DIR" "${VALUES_ARGS[@]}" >"$rendered_file" 2>/dev/null || {
     echo "check-anti-affinity-deadlock: helm template failed; skipping" >&2
     exit 1
 }

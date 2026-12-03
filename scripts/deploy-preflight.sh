@@ -33,6 +33,18 @@
 #     them, but they're managed upstream — failures there are not actionable
 #     by this PR. We still lint them (helm-lint check) but don't dry-run.
 #
+# Values files (the deploy's own configuration):
+#   By default the checks render with the placeholder --set list below, which is a
+#   DIFFERENT configuration from any real deploy. Pass the deploy's values files
+#   to validate the configuration that will actually be installed:
+#     scripts/deploy-preflight.sh -f base.yaml -f overlay.yaml
+#     PREFLIGHT_VALUES="base.yaml overlay.yaml" scripts/deploy-preflight.sh
+#   (both forms accepted; env files first, then -f files, in order; the env form is
+#   whitespace-separated, so a path with a space needs -f). Every file must exist
+#   (exit 2, naming it). When any file is given the placeholder --set list is NOT
+#   applied; the same files go to helm lint, helm template and the anti-affinity
+#   probe. With no file the behaviour is unchanged.
+#
 # Exit codes:
 #   0 — all checks passed
 #   1 — environment problem (no helm, no kubectl, cluster unreachable)
@@ -50,9 +62,65 @@ NAMESPACE="${NAMESPACE:-audittrace}"
 RELEASE="${RELEASE:-audittrace}"
 TAG="${TAG:-latest}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Scratch files (rendered chart, lint/dry-run output). /tmp unless overridden.
+PREFLIGHT_TMPDIR="${PREFLIGHT_TMPDIR:-/tmp}"
+
+# ── values files: PREFLIGHT_VALUES (space-separated) then repeated -f <file> ──
+VALUES_FILES=()
+if [ -n "${PREFLIGHT_VALUES:-}" ]; then
+    read -r -a _env_values <<<"$PREFLIGHT_VALUES"
+    VALUES_FILES+=("${_env_values[@]}")
+fi
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -f)
+            if [ $# -lt 2 ]; then
+                echo "[preflight] ERROR: -f needs a values file argument (exit 2)" >&2
+                exit 2
+            fi
+            VALUES_FILES+=("$2")
+            shift 2
+            ;;
+        *)
+            echo "[preflight] ERROR: unknown argument '$1' (exit 2); usage: deploy-preflight.sh [-f values.yaml]..." >&2
+            exit 2
+            ;;
+    esac
+done
+VALUES_ARGS=()
+for _vf in ${VALUES_FILES[@]+"${VALUES_FILES[@]}"}; do
+    if [ ! -f "$_vf" ]; then
+        echo "[preflight] ERROR: values file not found: $_vf (exit 2)" >&2
+        exit 2
+    fi
+    VALUES_ARGS+=(-f "$_vf")
+done
+
+if [ "${#VALUES_ARGS[@]}" -gt 0 ]; then
+    # The deploy's own configuration: no placeholders.
+    LINT_SETS=()
+    TEMPLATE_SETS=()
+else
+    PLACEHOLDER_SETS=(
+        --set vault.enabled=true --set secrets.minio.secretKey=preflight
+        --set secrets.minio.kmsKey=preflight
+        --set secrets.chromadb.token=preflight --set secrets.keycloak.adminPassword=preflight
+        --set secrets.postgres.appPassword=preflight --set secrets.postgres.password=preflight
+        --set secrets.redis.password=preflight --set secrets.summariser.password=preflight
+        --set externalLLM.host=preflight.invalid
+        --set observability.external.langfuseHost=preflight.invalid
+        --set observability.external.tempoHost=preflight.invalid
+        --set observability.external.lokiHost=preflight.invalid
+    )
+    LINT_SETS=("${PLACEHOLDER_SETS[@]}")
+    TEMPLATE_SETS=("${PLACEHOLDER_SETS[@]}" --set memoryServer.image.tag="$TAG")
+fi
 
 echo "[preflight] === audittrace deploy pre-flight ==="
 echo "[preflight] chart=$CHART_DIR namespace=$NAMESPACE release=$RELEASE tag=$TAG"
+if [ "${#VALUES_ARGS[@]}" -gt 0 ]; then
+    echo "[preflight] values files: ${VALUES_FILES[*]} (placeholder --set list not applied)"
+fi
 
 # ── 0. environment ──────────────────────────────────────────────────────────
 for tool in helm kubectl; do
@@ -64,18 +132,10 @@ done
 
 # ── 1. helm lint ────────────────────────────────────────────────────────────
 echo "[preflight] (1/6) helm lint ..."
-if ! helm lint "$CHART_DIR" --set vault.enabled=true --set secrets.minio.secretKey=preflight \
-        --set secrets.minio.kmsKey=preflight \
-        --set secrets.chromadb.token=preflight --set secrets.keycloak.adminPassword=preflight \
-        --set secrets.postgres.appPassword=preflight --set secrets.postgres.password=preflight \
-        --set secrets.redis.password=preflight --set secrets.summariser.password=preflight \
-        --set externalLLM.host=preflight.invalid \
-        --set observability.external.langfuseHost=preflight.invalid \
-        --set observability.external.tempoHost=preflight.invalid \
-        --set observability.external.lokiHost=preflight.invalid \
-        > /tmp/audittrace-helm-lint.out 2>&1; then
+if ! helm lint "$CHART_DIR" ${VALUES_ARGS[@]+"${VALUES_ARGS[@]}"} ${LINT_SETS[@]+"${LINT_SETS[@]}"} \
+        > "$PREFLIGHT_TMPDIR/audittrace-helm-lint.out" 2>&1; then
     echo "[preflight] ERROR: helm lint failed (exit 2)" >&2
-    cat /tmp/audittrace-helm-lint.out >&2
+    cat "$PREFLIGHT_TMPDIR/audittrace-helm-lint.out" >&2
     exit 2
 fi
 echo "[preflight] (1/6) helm lint OK"
@@ -83,22 +143,13 @@ echo "[preflight] (1/6) helm lint OK"
 # ── 2. helm template ────────────────────────────────────────────────────────
 echo "[preflight] (2/6) helm template ..."
 if ! helm template "$RELEASE" "$CHART_DIR" -n "$NAMESPACE" \
-        --set vault.enabled=true --set secrets.minio.secretKey=preflight \
-        --set secrets.minio.kmsKey=preflight \
-        --set secrets.chromadb.token=preflight --set secrets.keycloak.adminPassword=preflight \
-        --set secrets.postgres.appPassword=preflight --set secrets.postgres.password=preflight \
-        --set secrets.redis.password=preflight --set secrets.summariser.password=preflight \
-        --set externalLLM.host=preflight.invalid \
-        --set observability.external.langfuseHost=preflight.invalid \
-        --set observability.external.tempoHost=preflight.invalid \
-        --set observability.external.lokiHost=preflight.invalid \
-        --set memoryServer.image.tag="$TAG" \
-        > /tmp/audittrace-helm-rendered.yaml 2>/tmp/audittrace-helm-template.err; then
+        ${VALUES_ARGS[@]+"${VALUES_ARGS[@]}"} ${TEMPLATE_SETS[@]+"${TEMPLATE_SETS[@]}"} \
+        > "$PREFLIGHT_TMPDIR/audittrace-helm-rendered.yaml" 2>"$PREFLIGHT_TMPDIR/audittrace-helm-template.err"; then
     echo "[preflight] ERROR: helm template failed (exit 2)" >&2
-    cat /tmp/audittrace-helm-template.err >&2
+    cat "$PREFLIGHT_TMPDIR/audittrace-helm-template.err" >&2
     exit 2
 fi
-echo "[preflight] (2/6) helm template OK ($(wc -l < /tmp/audittrace-helm-rendered.yaml) lines rendered)"
+echo "[preflight] (2/6) helm template OK ($(wc -l < "$PREFLIGHT_TMPDIR/audittrace-helm-rendered.yaml") lines rendered)"
 
 # ── 3. kubectl apply --dry-run=server ───────────────────────────────────────
 KUBECONFIG_FLAG=""
@@ -119,22 +170,21 @@ else
     # own `metadata.namespace` is honoured when no flag is set.
     set +e
     kubectl $KUBECONFIG_FLAG apply --dry-run=server \
-            -f /tmp/audittrace-helm-rendered.yaml \
-            > /tmp/audittrace-dryrun.out 2>&1
+            -f "$PREFLIGHT_TMPDIR/audittrace-helm-rendered.yaml" \
+            > "$PREFLIGHT_TMPDIR/audittrace-dryrun.out" 2>&1
     rc=$?
     set -e
 
     # Filter known-benign noise:
     #   - "Endpoints is deprecated" — k8s 1.33 deprecation warning
-    #   - "provided port is already allocated" — re-applies of the same
-    #     NodePort service hit this even though it's idempotent (the
-    #     port IS the same). We're not changing the port; the apiserver
-    #     just doesn't know that yet during dry-run.
+    # "provided port is already allocated" is NOT filtered: it is a real
+    # error (a NodePort Service rendered without its namespace collides with
+    # the one in the current context namespace), and hiding it let a chart
+    # defect through. Each pattern kept below is covered by a test.
     # `|| true` — empty grep result is the SUCCESS case; without this,
     # `set -e` kills the script on the no-match exit.
-    real_errors=$(grep -E "^(error|Error|invalid|Invalid)" /tmp/audittrace-dryrun.out \
+    real_errors=$(grep -E "^(error|Error|invalid|Invalid)" "$PREFLIGHT_TMPDIR/audittrace-dryrun.out" \
                   | grep -v "Endpoints is deprecated" \
-                  | grep -v "provided port is already allocated" \
                   | grep -v "missing the kubectl.kubernetes.io/last-applied-configuration" \
                   || true)
     if [ -n "$real_errors" ]; then
@@ -209,8 +259,11 @@ fi
 echo "[preflight] (6/6) anti-affinity deadlock probe ..."
 if [ -x "$SCRIPT_DIR/check-anti-affinity-deadlock.sh" ]; then
     set +e
+    # With the deploy's own values files the probe renders those; with none it
+    # keeps rendering the laptop values file as before.
     CHART_DIR="$CHART_DIR" RELEASE="$RELEASE" NAMESPACE="$NAMESPACE" \
         VALUES_FILE="$CHART_DIR/values-local.yaml" \
+        VALUES_FILES="${VALUES_FILES[*]-}" \
         "$SCRIPT_DIR/check-anti-affinity-deadlock.sh"
     rc=$?
     set -e
