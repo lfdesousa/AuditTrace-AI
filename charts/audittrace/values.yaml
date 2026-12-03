@@ -448,7 +448,6 @@ llmStub:
       cpu: 250m
       memory: 256Mi
 
-# -- Istio --------------------------------------------------------------------
 # -- Hostname egress under a REGISTRY_ONLY mesh -------------------------------
 # An upstream reached by DNS name (hosted OpenAI-compatible API, S3 endpoint,
 # observability hosts) is black-holed unless registered. Each entry renders one
@@ -464,6 +463,7 @@ llmStub:
 egress:
   serviceEntries: []
 
+# -- Istio --------------------------------------------------------------------
 istio:
   enabled: true
   gateway:
