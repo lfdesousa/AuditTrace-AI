@@ -60,6 +60,7 @@ set -euo pipefail
 CHART_DIR="${CHART_DIR:-charts/audittrace}"
 NAMESPACE="${NAMESPACE:-audittrace}"
 RELEASE="${RELEASE:-audittrace}"
+EXPLICIT_TAG="${TAG:-}"
 TAG="${TAG:-latest}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Scratch files (rendered chart, lint/dry-run output). /tmp unless overridden.
@@ -96,6 +97,12 @@ for _vf in ${VALUES_FILES[@]+"${VALUES_FILES[@]}"}; do
     VALUES_ARGS+=(-f "$_vf")
 done
 
+if [ "${#VALUES_ARGS[@]}" -gt 0 ] && [ -n "$EXPLICIT_TAG" ]; then
+    # The values files own the configuration, the image tag included; a tag set
+    # beside them would be silently ignored, so refuse rather than ignore it.
+    echo "[preflight] ERROR: TAG=$EXPLICIT_TAG is set together with values file(s) ${VALUES_FILES[*]}; the values files own the image tag. Unset TAG or drop the files (exit 2)" >&2
+    exit 2
+fi
 if [ "${#VALUES_ARGS[@]}" -gt 0 ]; then
     # The deploy's own configuration: no placeholders.
     LINT_SETS=()

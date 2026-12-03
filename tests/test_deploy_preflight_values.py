@@ -194,10 +194,21 @@ class TestValuesFileArguments:
         assert rig("-f").proc.returncode == 2
         assert rig("--bogus").proc.returncode == 2
 
-    def test_the_tag_set_is_not_applied_over_the_operators_values(self, rig) -> None:
+    def test_a_tag_with_values_files_fails_closed_naming_both(self, rig) -> None:
+        # A tag set beside the operator's values files would be silently ignored
+        # (the files own the configuration); refuse instead of ignoring it.
         a = _values(rig, "a.yaml")
         res = rig("-f", a, env={"TAG": "tag-x"})
-        assert "memoryServer.image.tag=tag-x" not in res.helm("template")
+        assert res.proc.returncode == 2, res.out
+        assert "TAG" in res.proc.stderr and "values file" in res.proc.stderr
+        assert res.calls == [], "nothing may run once the conflict is found"
+
+    def test_an_empty_tag_with_values_files_is_not_a_conflict(self, rig) -> None:
+        # `make deploy-preflight` always passes TAG="$(TAG)": empty when unset.
+        a = _values(rig, "a.yaml")
+        res = rig("-f", a, env={"TAG": ""})
+        assert res.proc.returncode == 0, res.out
+        assert "memoryServer.image.tag" not in res.helm("template")
 
     def test_the_anti_affinity_probe_receives_the_same_files(self, rig) -> None:
         a, b = _values(rig, "a.yaml"), _values(rig, "b.yaml")
