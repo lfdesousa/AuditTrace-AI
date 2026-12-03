@@ -202,6 +202,12 @@ operator with an unrenderable Deployment template downstream.
   {{- if not .Values.objectStorage.aws.region -}}
     {{- fail "objectStorage.backend=aws but objectStorage.aws.region is empty. Set it to the AWS region the bucket lives in (e.g. eu-central-2). ADR-006." -}}
   {{- end -}}
+  {{- if not .Values.objectStorage.aws.privateBucket -}}
+    {{- fail "objectStorage.backend=aws but objectStorage.aws.privateBucket is empty. The private tier needs its own bucket (the memory server refuses to start without AUDITTRACE_AWS_PRIVATE_BUCKET). ADR-062." -}}
+  {{- end -}}
+  {{- if eq .Values.objectStorage.aws.privateBucket .Values.objectStorage.aws.bucket -}}
+    {{- fail "objectStorage.aws.privateBucket must differ from objectStorage.aws.bucket: the private tier never shares a bucket with the shared tier. ADR-062." -}}
+  {{- end -}}
   {{- if not .Values.objectStorage.aws.bucket -}}
     {{- fail "objectStorage.backend=aws but objectStorage.aws.bucket is empty. Set it to the Terraform-provisioned bucket name. ADR-006." -}}
   {{- end -}}

@@ -347,6 +347,11 @@ objectStorage:
     # §Deployment-side. Empty string + backend=aws fails the
     # NOTES.txt assertion to keep the error loud.
     bucket: ""
+    # Private-tier bucket (ADR-062: the private tier never shares a bucket
+    # with the shared tier). Required when backend=aws and it must differ from
+    # `bucket`; the memory server refuses to start with it empty. Rendered as
+    # AUDITTRACE_AWS_PRIVATE_BUCKET.
+    privateBucket: ""
     # AWS region the bucket lives in (e.g. "eu-central-2"). Required
     # when backend=aws.
     region: ""

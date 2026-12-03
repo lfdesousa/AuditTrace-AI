@@ -68,10 +68,10 @@ PREFLIGHT_SET: tuple[str, ...] = (
 ALL_CELLS: tuple[str, ...] = (*CELLS, "preflight-placeholder")
 
 
-def helm_template(
+def helm_run(
     sets: tuple[str, ...], *, files: tuple[Path, ...] = (), namespace: str = NAMESPACE
-) -> tuple[dict[str, Any], ...]:
-    """Render the chart with ``--set`` values (and values files); fail closed."""
+) -> subprocess.CompletedProcess[str]:
+    """Run ``helm template`` and return the process (no exception on a refusal)."""
     helm = shutil.which("helm")
     if helm is None:
         raise AssertionError("helm is required on PATH for the chart tests")
@@ -80,8 +80,17 @@ def helm_template(
         argv += ["-f", str(f)]
     for item in sets:
         argv += ["--set", item]
-    out = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
-    return tuple(d for d in yaml.safe_load_all(out) if d)
+    return subprocess.run(argv, capture_output=True, text=True, check=False)
+
+
+def helm_template(
+    sets: tuple[str, ...], *, files: tuple[Path, ...] = (), namespace: str = NAMESPACE
+) -> tuple[dict[str, Any], ...]:
+    """Render the chart with ``--set`` values (and values files); fail closed."""
+    proc = helm_run(sets, files=files, namespace=namespace)
+    if proc.returncode != 0:
+        raise AssertionError(f"helm template failed: {proc.stderr[-600:]}")
+    return tuple(d for d in yaml.safe_load_all(proc.stdout) if d)
 
 
 @cache

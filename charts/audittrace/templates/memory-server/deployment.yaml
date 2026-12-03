@@ -141,6 +141,8 @@ spec:
               value: {{ .Values.objectStorage.aws.region | quote }}
             - name: AUDITTRACE_AWS_BUCKET
               value: {{ .Values.objectStorage.aws.bucket | quote }}
+            - name: AUDITTRACE_AWS_PRIVATE_BUCKET
+              value: {{ .Values.objectStorage.aws.privateBucket | quote }}
             {{- if .Values.objectStorage.aws.endpointUrl }}
             - name: AUDITTRACE_AWS_ENDPOINT_URL
               value: {{ .Values.objectStorage.aws.endpointUrl | quote }}
