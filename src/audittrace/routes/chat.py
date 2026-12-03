@@ -17,12 +17,13 @@ ingestion API with the captured ``trace_id`` once the stream ends.
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import json
 import logging
 import re
 import time
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -516,6 +517,26 @@ async def _stream_upstream_with_keepalive_from_t0(
         raise
 
 
+def _shielded[**P, R](
+    fn: Callable[P, Coroutine[Any, Any, R]],
+) -> Callable[P, Coroutine[Any, Any, R]]:
+    """Run ``fn`` inside a shielded anyio cancel scope.
+
+    A client that leaves cancels the response task (anyio cancellation is level-
+    triggered), and a cancelled commit would lose the audit row (ADR-029). The
+    row is the evidence: the cancel is delivered after the write, never into it.
+    """
+
+    @functools.wraps(fn)
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        with anyio.CancelScope(shield=True):
+            result = await fn(*args, **kwargs)
+        return result
+
+    return wrapper
+
+
+@_shielded
 async def _persist_interaction(
     project: str,
     source: str,
@@ -574,57 +595,52 @@ async def _persist_interaction(
             trace_id = _current_trace_id_hex()
         pg_factory = get_postgres_factory()
         session_factory = pg_factory.get_session_factory()
-        # Shielded: a client that leaves cancels the response task (anyio, level-
-        # triggered), and a cancelled commit would lose the audit row (ADR-029).
-        # The row is the evidence; the cancel is delivered after the write.
-        with anyio.CancelScope(shield=True):
-            async with session_factory() as db:
-                from audittrace.integrity import content_hash as _content_hash
+        async with session_factory() as db:
+            from audittrace.integrity import content_hash as _content_hash
 
-                # ADR-058 WS-A3: hash the exact persisted fields for tamper-
-                # evidence. Hot-path-safe: pure function of this row's content,
-                # no predecessor read and no lock (would serialise 500u writes).
-                _fields = {
-                    "project": project,
-                    "source": source,
-                    "question": question,
-                    "answer": answer,
-                    "prompt_tokens": prompt_tokens,
-                    "completion_tokens": completion_tokens,
-                    "timestamp": datetime.now().isoformat(),
-                    "session_id": session_id,
-                    "model": model,
-                    "user_id": user_id,
-                    "status": status,
-                    "failure_class": failure_class,
-                    "error_detail": error_detail,
-                    "duration_ms": duration_ms,
-                    "trace_id": trace_id,
-                    # Migration 040: part of the hashed content only when set.
-                    "input_media": input_media,
-                }
-                record = InteractionRecord(
-                    **_fields,
-                    client_message_id=client_message_id,
-                    content_hash=_content_hash(_fields),
-                )
-                db.add(record)
-                await db.commit()
-                await db.refresh(record)
-                logger.info(
-                    "interaction persisted id=%s user=%s status=%s project=%s model=%s duration_ms=%s",
-                    record.id,
-                    user_id,
-                    status,
-                    project,
-                    model,
-                    duration_ms,
-                )
-                return record.id
+            # ADR-058 WS-A3: hash the exact persisted fields for tamper-
+            # evidence. Hot-path-safe: pure function of this row's content,
+            # no predecessor read and no lock (would serialise 500u writes).
+            _fields = {
+                "project": project,
+                "source": source,
+                "question": question,
+                "answer": answer,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "timestamp": datetime.now().isoformat(),
+                "session_id": session_id,
+                "model": model,
+                "user_id": user_id,
+                "status": status,
+                "failure_class": failure_class,
+                "error_detail": error_detail,
+                "duration_ms": duration_ms,
+                "trace_id": trace_id,
+                # Migration 040: part of the hashed content only when set.
+                "input_media": input_media,
+            }
+            record = InteractionRecord(
+                **_fields,
+                client_message_id=client_message_id,
+                content_hash=_content_hash(_fields),
+            )
+            db.add(record)
+            await db.commit()
+            await db.refresh(record)
+            logger.info(
+                "interaction persisted id=%s user=%s status=%s project=%s model=%s duration_ms=%s",
+                record.id,
+                user_id,
+                status,
+                project,
+                model,
+                duration_ms,
+            )
+            return record.id
     except Exception as exc:  # pragma: no cover - defensive logging only
         logger.warning("Failed to persist interaction: %s", exc)
         return None
-    return None  # pragma: no cover - the shield scope never swallows; typing only
 
 
 def _answer_from_state(state: _StreamState) -> str:
