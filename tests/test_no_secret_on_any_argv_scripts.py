@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._argv_recorder import Run, absolute_path_commands, leaks, run_script
+from tests._argv_recorder import Run, bypass_shapes, leaks, run_script
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 SCOPES = SCRIPTS / "setup-memory-scopes.sh"
@@ -90,7 +90,7 @@ class TestSetupMemoryScopes:
     def test_every_external_command_is_declared_and_none_is_an_absolute_path(
         self, scopes_run: Run
     ) -> None:
-        assert absolute_path_commands(SCOPES.read_text()) == []
+        assert bypass_shapes(SCOPES.read_text()) == []
         used = {c.name for c in scopes_run.calls}
         assert {"kubectl", "timeout", "mktemp"} <= used
 
@@ -168,7 +168,7 @@ class TestSetupMemoryScopes:
             "require_cmd kubectl\n/usr/bin/printf '%s' \"${VAULT_TOKEN}\"\n",
             1,
         )
-        assert absolute_path_commands(text) == ["/usr/bin/printf"]
+        assert bypass_shapes(text) == ["/usr/bin/printf"]
 
     def test_neuter_an_extra_in_pod_command_is_refused_by_the_pin(self) -> None:
         """V7-shaped: an extra in-pod command carrying the token."""
@@ -286,7 +286,7 @@ class TestPostDeployVerify:
     def test_every_external_command_is_declared_and_none_is_an_absolute_path(
         self, verify_run: Run
     ) -> None:
-        assert absolute_path_commands(VERIFY.read_text()) == []
+        assert bypass_shapes(VERIFY.read_text()) == []
         assert {"kubectl", "jq", "grep"} <= {c.name for c in verify_run.calls}
 
     def test_no_secret_is_on_any_argv_or_in_any_output(self, verify_run: Run) -> None:
@@ -464,7 +464,13 @@ class TestKcadmAdminScripts:
         assert "--password" not in auth[0].argv
         assert auth[0].stdin == KC_PW + "\n"
         assert leaks(run, [KC_PW, IDP_SECRET]) == []
-        assert absolute_path_commands((SCRIPTS / name).read_text()) == []
+        # export-idp-federation.sh runs ``"${PYTHON}" -m ...`` where PYTHON defaults
+        # to a repo .venv path and falls back to ``python3``: under this run it is
+        # the recorded ``python3`` shim (``unknown == []`` above proves it).
+        assert (
+            bypass_shapes((SCRIPTS / name).read_text(), allow_variables=("PYTHON",))
+            == []
+        )
 
     def test_neuter_the_password_back_on_the_kcadm_argv_is_detected(
         self, tmp_path: Path, name: str

@@ -9,9 +9,15 @@ shell's ``command_not_found_handle``, which records the name and fails: an unkno
 command is therefore a test failure (``Run.unknown``), so the declared command
 list cannot silently be incomplete.
 
-A command named by an ABSOLUTE path would bypass ``PATH``; :func:`absolute_path_commands`
-scans a script's text for that shape so a test can refuse it (the static half of
-the same guarantee).
+Positive controls live in ``tests/test_argv_recorder_controls.py``: an undeclared
+command lands in ``Run.unknown``, and the harness ``PATH`` is exactly the shim
+directory (``run_script`` refuses to return otherwise).
+
+A command that reaches a real binary WITHOUT going through ``PATH`` would bypass
+every shim; :func:`bypass_shapes` scans a script's text for each such spelling
+(absolute path, quoted or not; ``command -p``; ``hash -p``; any ``PATH``
+assignment; a variable invoked as a command; ``eval``) so a test can refuse it
+(the static half of the same guarantee).
 
 The shim files, the harness and the script live in a temp directory; the Python
 test spawns ``bash <harness>`` through the suite's hermetic env, and the harness
@@ -64,6 +70,8 @@ class Run:
     stderr: str
     calls: list[Call]
     unknown: list[str] = field(default_factory=list)
+    #: the ``PATH`` the script ran under, as the harness saw it
+    path: str = ""
 
     def called(self, name: str) -> list[Call]:
         return [c for c in self.calls if c.name == name]
@@ -119,6 +127,7 @@ def run_script(
     harness = root / "harness.sh"
     harness.write_text(
         f'export PATH="{shim_dir}"\n'
+        'printf \'%s\' "${PATH}" > "${REC}/path"\n'
         "command_not_found_handle() {\n"
         '  printf \'%s\\n\' "$1" >> "${REC}/unknown"\n'
         "  return 127\n"
@@ -144,28 +153,70 @@ def run_script(
         calls.append(Call(words[0], words[1:], stdin))
     unknown_file = rec / "unknown"
     unknown = unknown_file.read_text().split() if unknown_file.exists() else []
-    return Run(proc.returncode, proc.stdout, proc.stderr, calls, unknown)
+    path_file = rec / "path"
+    seen_path = path_file.read_text() if path_file.exists() else ""
+    # the guarantee "every command is a shim" holds only if PATH is the shim dir alone
+    assert seen_path == str(shim_dir), (
+        f"harness PATH is {seen_path!r}, not the shim dir"
+    )
+    return Run(proc.returncode, proc.stdout, proc.stderr, calls, unknown, seen_path)
 
 
-_CMD_POSITION = re.compile(
-    r"""(?:^|[;&|(`]|\$\(|\bthen\b|\bdo\b|\belse\b|\b(?:exec|command|env|sudo)\b)
-        \s*(/[A-Za-z0-9_./-]+)""",
-    re.X,
+_SEP = r"(?:^|[;&|(`]|\$\(|\bthen\b|\bdo\b|\belse\b|\b(?:exec|command|env|sudo)\b)"
+
+#: ``/abs/path`` or ``"/abs/path"`` or ``'/abs/path'`` in command position
+_ABS_CMD = re.compile(_SEP + r"""\s*["']?(/[A-Za-z0-9_./-]+)""")
+#: a variable expansion (``$E``, ``"$E"``, ``"${E}"``) in command position, bare
+#: or right after a command-position ``exec`` / ``command`` / ``env`` / ``sudo``
+#: (``kubectl exec "$pod"`` is an argument, not a command, and is not matched)
+_VAR_CMD = re.compile(
+    r"(?:^|[;&|(`]|\$\(|\bthen\b|\bdo\b|\belse\b)\s*"
+    r"""(?:(?:exec|command|env|sudo)\s+)?["']?"""
+    r"""\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)["']?(?=\s|$)"""
+)
+_BARE_VAR_STRING = re.compile(r'"\$\{?\w+\}?"')
+#: a double-quoted string: ``&`` / ``|`` / ``;`` inside it are text, not separators
+_DQ_STRING = re.compile(r'"[^"]*"')
+#: ``[[ ... ]]`` tests hold ``&&`` / ``||`` that are not command separators
+_TEST_EXPR = re.compile(r"\[\[.*?\]\]")
+_SHAPES = (
+    ("command -p", re.compile(r"\bcommand\s+-[A-Za-z]*p")),
+    ("hash -p", re.compile(r"\bhash\s+-[A-Za-z]*p")),
+    ("PATH assignment", re.compile(r"(?<![A-Za-z0-9_])PATH\s*\+?=")),
+    ("eval", re.compile(r"(?<![\w-])eval(?![\w-])")),
 )
 
 
-def absolute_path_commands(text: str) -> list[str]:
-    """Absolute-path words in COMMAND position of the script's non-comment lines
-    (such a command bypasses the ``PATH`` shims). In-pod strings (an argument
-    after ``--``) are not command position and are not reported."""
+def _mask_text(match: re.Match[str]) -> str:
+    """Blank a quoted string unless it is a lone variable or runs a command."""
+    word = match.group(0)
+    if _BARE_VAR_STRING.fullmatch(word) or "$(" in word or "`" in word:
+        return word
+    return '""'
+
+
+def bypass_shapes(text: str, *, allow_variables: Sequence[str] = ()) -> list[str]:
+    """Spellings in the script's non-comment lines that reach a real binary
+    without going through the shim ``PATH``: an absolute-path command (quoted or
+    not; returned as the path), ``command -p``, ``hash -p``, any ``PATH``
+    assignment, a variable invoked as a command, and ``eval``. In-pod strings (an
+    argument after ``--``) are not command position and are not reported.
+    ``allow_variables`` names variables the caller has shown to resolve to a shim
+    (each use is a decision made in the calling test, not a default)."""
     found: list[str] = []
     # a backslash-continued line is ONE command: its tail is arguments, not a command
     for raw in re.sub(r"\\\n\s*", " ", text).splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        for match in _CMD_POSITION.finditer(line):
-            found.append(match.group(1))
+        found += [m.group(1) for m in _ABS_CMD.finditer(line)]
+        for label, pattern in _SHAPES:
+            found += [label for _ in pattern.finditer(line)]
+        scan = _DQ_STRING.sub(_mask_text, _TEST_EXPR.sub(" ", line))
+        for match in _VAR_CMD.finditer(scan):
+            name = re.search(r"\w+", match.group(0).split("$", 1)[1])
+            if not (name and name.group(0) in allow_variables):
+                found.append("variable as command")
     return found
 
 

@@ -31,7 +31,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._argv_recorder import absolute_path_commands, leaks, run_script
+from tests._argv_recorder import bypass_shapes, leaks, run_script
 from tests._hermetic_env import hermetic_env
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "setup-vault.sh"
@@ -225,7 +225,7 @@ class TestNoSecretOnAnyArgv:
         assert good_run.unknown == []
         used = {c.name for c in good_run.calls}
         assert set(PASSTHROUGH) | {"kubectl"} == used, used ^ set(PASSTHROUGH)
-        assert absolute_path_commands(SCRIPT.read_text()) == []
+        assert bypass_shapes(SCRIPT.read_text()) == []
 
     def test_the_pod_template_is_pinned_to_its_exact_text(self) -> None:
         """The ONLY command the in-pod shell may run before vault is `read`: any
@@ -441,7 +441,7 @@ class TestNeuter:
             anchor,
             anchor + "\n/usr/bin/printf '%s\\n' \"${VAULT_TOKEN}\" >/dev/null",
         )
-        assert absolute_path_commands(absolute) == ["/usr/bin/printf"]
+        assert bypass_shapes(absolute) == ["/usr/bin/printf"]
         shimmed = text.replace(anchor, anchor + '\ntr -d "${VAULT_TOKEN}" <<<x')
         leaks_ = _leaks(_run(tmp_path, shimmed))
         assert any("tr argv" in leak for leak in leaks_), leaks_
