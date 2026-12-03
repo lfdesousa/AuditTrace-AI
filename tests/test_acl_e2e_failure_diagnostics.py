@@ -4339,20 +4339,21 @@ class TestRunFullWholeScriptCoverage:
             # chat resolver +16 (pure-bash row scan replaces awk).
             # (1193,1195)/(1430,1431): the LC-10a session E2E clone's strip
             # delete and sunset delete (reasons as (834,836)/(1094,1095)).
+            # WU-P r7: +12 lines (the admin password rides a command group's stdin).
             expected_unreached = {
-                (834, 836),
-                1039,
-                (1094, 1095),
-                (1201, 1203),
+                (846, 848),
+                1051,
+                (1106, 1107),
+                (1213, 1215),
                 # LC-10a r6 step 2: the narrow mapper reconcile's update.
-                (1363, 1366),
-                (1438, 1439),
+                (1375, 1378),
+                (1450, 1451),
                 # LC10A-CHAT-EXCHANGE-SCOPE: the chat audience client's strip
                 # delete (reason as (1584,1586) of the ConfigMap site).
-                (1531, 1533),
+                (1543, 1545),
                 # CONSOLE-AUDIT-EVIDENCE WU-C: the evidence audience client's strip
                 # delete (same reason; exercised by tests/test_evidence_audience_hook.py).
-                (1717, 1719),
+                (1729, 1731),
             }
         # Named per range (line numbers re-measured after every edit
         # that shifts them — e.g. this round's R4/B3 production fixes;
