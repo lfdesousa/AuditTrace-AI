@@ -84,6 +84,17 @@ PINNED_MAPPER = {
         "access.token.claim": "true",
     },
 }
+# The ACL e2e client pins all FIVE audience-mapper config keys (the session
+# client's "pin all 5" ruling; run7 defect D2). The audience-only clients
+# (chat, evidence) keep PINNED_MAPPER's three.
+ACL_PINNED_MAPPER = {
+    **PINNED_MAPPER,
+    "config": {
+        **PINNED_MAPPER["config"],
+        "introspection.token.claim": "true",
+        "userinfo.token.claim": "false",
+    },
+}
 COMPARED_KEYS = ("clientId", *PINNED_FLAGS, "attributes")
 
 # ── shared extraction helpers for the F/F1/F2/F3 diagnostics (reused by
@@ -385,7 +396,7 @@ class TestAclE2eClient:
         mappers = c["protocolMappers"]
         assert {m["name"] for m in mappers} == {"aud-audittrace-server"}, label
         assert len(mappers) == 1, f"{label}: duplicate mapper names"
-        assert mappers[0] == PINNED_MAPPER, label
+        assert mappers[0] == ACL_PINNED_MAPPER, label
 
     def test_realm_files_agree_on_the_compared_keys(self) -> None:
         dev, chart = (_client(r, E2E) for _l, r in _both_realms_enabled())
@@ -729,7 +740,7 @@ class TestAclE2eProvisionerParity:
         assert {m["name"] for m in pinned["protocolMappers"]} == {
             m["name"] for m in c["protocolMappers"]
         }
-        assert pinned["protocolMappers"] == c["protocolMappers"] == [PINNED_MAPPER]
+        assert pinned["protocolMappers"] == c["protocolMappers"] == [ACL_PINNED_MAPPER]
 
     def test_pinned_json_description_fits_keycloaks_255_limit(self) -> None:
         _raw, pinned = _pinned_json(SCRIPT)

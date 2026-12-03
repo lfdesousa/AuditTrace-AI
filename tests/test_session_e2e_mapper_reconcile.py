@@ -14,7 +14,8 @@ its own defaults; a client created earlier carries them.
   drifted and the only differences are the two defaulted keys (wrong value or
   absent): ONE ``kcadm update`` of that mapper, a ``code=reconciled`` line
   naming KEYS only, then a full re-read + re-verify that fails closed;
-* the ACL e2e client has NO reconcile path.
+* the ACL e2e client mirrors this since run7 D2 (see
+  ``test_acl_e2e_mapper_reconcile.py``; it no longer lacks a reconcile path).
 
 Every guard's neuter (RED then GREEN on restore) is recorded in the build
 record. The harness runs the REAL step text of both sites (script and chart
@@ -492,14 +493,9 @@ class TestParity:
         for a, b in zip(script, cm, strict=True):
             assert (a.strip() == b.strip()) and (b == a or b == "    " + a or not a)
 
-    def test_the_acl_client_has_no_reconcile_path(self) -> None:
-        for path in (SCRIPT, CONFIGMAP):
-            text = path.read_text(encoding="utf-8")
-            acl = text[
-                text.index("acl_e2e_verify() {") : text.index("SESSION_E2E_CLIENT_ID=")
-            ]
-            assert "reconcile" not in acl, path.name
-            assert "acl_e2e_kc update" not in acl, path.name
+    # ``test_the_acl_client_has_no_reconcile_path`` was superseded by
+    # tests/test_acl_e2e_mapper_reconcile.py (the ACL client now carries the same
+    # narrow reconcile; run7 D2).
 
 
 _TWO_KEY_SHAPE = {**PINNED_FIVE, "introspection.token.claim": "false"}
