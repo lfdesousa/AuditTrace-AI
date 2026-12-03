@@ -4313,7 +4313,7 @@ class TestRunFullWholeScriptCoverage:
                 (562, 563),
                 (609, 611),
                 (904, 906),
-                # run7 D2: the ACL client's narrow mapper reconcile update (only for the
+                # ACL e2e mapper pin: the ACL client's narrow mapper reconcile update (only for the
                 # Keycloak-defaults shape; exercised by tests/test_acl_e2e_mapper_reconcile.py).
                 (1062, 1065),
                 1154,
@@ -4348,7 +4348,7 @@ class TestRunFullWholeScriptCoverage:
             # delete and sunset delete (reasons as (834,836)/(1094,1095)).
             expected_unreached = {
                 (835, 837),
-                # run7 D2: the ACL client's narrow mapper reconcile update (exercised by
+                # ACL e2e mapper pin: the ACL client's narrow mapper reconcile update (exercised by
                 # tests/test_acl_e2e_mapper_reconcile.py).
                 (993, 996),
                 1085,

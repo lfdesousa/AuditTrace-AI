@@ -60,7 +60,7 @@ ADMITTED_SESSION_WRITE_CLIENTS = (LIBRECHAT, E2E)
 DEFAULT_SCOPES = {"audittrace:query", "audittrace:audit"}
 OPTIONAL_SCOPES = [WRITE, READ]
 # LC-10a r6 ("pin all 5"): the session client's audience mapper pins all five
-# config keys (the ACL e2e client pins the same five since run7 D2).
+# config keys (the ACL e2e client pins the same five since the ACL e2e mapper pin).
 SESSION_PINNED_MAPPER = {
     **PINNED_MAPPER,
     "config": {

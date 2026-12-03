@@ -14,7 +14,7 @@ its own defaults; a client created earlier carries them.
   drifted and the only differences are the two defaulted keys (wrong value or
   absent): ONE ``kcadm update`` of that mapper, a ``code=reconciled`` line
   naming KEYS only, then a full re-read + re-verify that fails closed;
-* the ACL e2e client mirrors this since run7 D2 (see
+* the ACL e2e client mirrors this since the ACL e2e mapper pin (see
   ``test_acl_e2e_mapper_reconcile.py``; it no longer lacks a reconcile path).
 
 Every guard's neuter (RED then GREEN on restore) is recorded in the build
@@ -495,7 +495,7 @@ class TestParity:
 
     # ``test_the_acl_client_has_no_reconcile_path`` was superseded by
     # tests/test_acl_e2e_mapper_reconcile.py (the ACL client now carries the same
-    # narrow reconcile; run7 D2).
+    # narrow reconcile; ACL e2e mapper pin).
 
 
 _TWO_KEY_SHAPE = {**PINNED_FIVE, "introspection.token.claim": "false"}

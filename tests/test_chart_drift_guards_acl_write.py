@@ -85,7 +85,7 @@ PINNED_MAPPER = {
     },
 }
 # The ACL e2e client pins all FIVE audience-mapper config keys (the session
-# client's "pin all 5" ruling; run7 defect D2). The audience-only clients
+# client's "pin all 5" ruling; the ACL e2e mapper pin). The audience-only clients
 # (chat, evidence) keep PINNED_MAPPER's three.
 ACL_PINNED_MAPPER = {
     **PINNED_MAPPER,
