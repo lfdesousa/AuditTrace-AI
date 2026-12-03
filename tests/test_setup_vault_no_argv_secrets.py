@@ -288,6 +288,16 @@ class TestNoSecretOnAnyArgv:
         assert not any("chromadb/main" in w for w in written)
 
 
+def _template_env(fake_bin: Path, out: Path) -> dict[str, str]:
+    """Hermetic child env whose first non-sentinel PATH entry is the fake ``vault``
+    dir (the suite's guard keeps its own shim dir first on PATH)."""
+    env = hermetic_env(OUT=str(out))
+    sentinel = hermetic_env(base={"PATH": "/probe"})["PATH"].split(os.pathsep)[:-1]
+    rest = [p for p in env["PATH"].split(os.pathsep) if p not in sentinel]
+    env["PATH"] = os.pathsep.join([*sentinel, str(fake_bin), *rest])
+    return env
+
+
 class TestThePodTemplate:
     def test_the_template_puts_the_token_in_the_environment_and_the_payload_on_stdin(
         self, good_run: Run, tmp_path: Path
@@ -314,7 +324,7 @@ class TestThePodTemplate:
             capture_output=True,
             text=True,
             timeout=30,
-            env={"PATH": f"{fake}{os.pathsep}/usr/bin:/bin", "OUT": str(out)},
+            env=_template_env(fake, out),
         )
         assert proc.returncode == 0, proc.stderr
         assert (out / "env").read_text() == TOKEN

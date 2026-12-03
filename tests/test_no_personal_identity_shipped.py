@@ -50,7 +50,8 @@ OLD_FIRST = "Luis" + " Filipe"
 OLD_LAST = "de" + " Sousa"
 
 #: Lowercase token (not part of a longer word, so a hostname such as
-#: ``pcluislinux`` is not a hit; ``kc-luis-001`` and ``user-luis`` are).
+#: a host name with the name inside a longer word is not a hit; ``kc-<name>-001`` and
+#: ``user-<name>`` are).
 _USERNAME_TOKEN = re.compile(rf"(?<![A-Za-z0-9]){OLD_USERNAME}(?![A-Za-z0-9])".encode())
 
 #: Tracked files allowed to quote the old seeded user. Keep this list minimal:
