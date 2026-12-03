@@ -11,8 +11,11 @@ the route on. Guards, each with a neuter that must redden it:
   ``AUDITTRACE_IMAGES_ROUTES`` entry);
 * keys come ONLY from ``secretKeyRef`` and never inline, in the default key and in every
   route key (neuter: render ``value:`` from a literal);
-* the tool timeout outlasts the BFF's 120 s and the server's 90 s sits below it
-  (neuter: change a default in ``values.yaml``);
+* the tool timeout outlasts the BFF's budget (read from ``bff.config.Settings``) and the
+  server's 90 s sits below it (neuter: change a default in ``values.yaml`` or the BFF's
+  ``orchestrator_timeout_seconds``);
+* ``ENDPOINTS`` is ``custom,agents`` only when images are enabled, ``custom`` otherwise
+  (neuter: hard-code either value in ``deployment-librechat.yaml``);
 * enabling without any upstream, or route keys without a Secret, fails the render
   (neuter: delete either ``fail``).
 """
@@ -27,6 +30,7 @@ from typing import Any
 import pytest
 import yaml
 
+import bff.config
 from tests.test_console_k3s_guards import _LINT_SECRETS, CHART_DIR, NAMESPACE, RELEASE
 
 _HOSTS = [
@@ -233,8 +237,17 @@ class TestConsoleSide:
         server, console = _both(_render(*_ENABLE))
         server_s = float(server["AUDITTRACE_IMAGES_UPSTREAM_TIMEOUT_S"]["value"])
         tool_s = int(console["AUDITTRACE_IMAGE_TIMEOUT_MS"]["value"]) / 1000
-        bff_s = 120  # BFF orchestrator budget (config.py comment on images_upstream_timeout_s)
+        # The BFF budget is read from the BFF's own Settings default, never a literal:
+        # a literal kept this leg green with the subject broken (r1 B2).
+        bff_s = bff.config.Settings.model_fields["orchestrator_timeout_seconds"].default
         assert server_s < bff_s < tool_s
+
+    def test_endpoints_include_agents_only_when_images_enabled(self) -> None:
+        """B1: the agentsOnly tool needs the `agents` endpoint in the console."""
+        _, on = _both(_render(*_ENABLE))
+        _, off = _both(_render())
+        assert on["ENDPOINTS"]["value"] == "custom,agents"
+        assert off["ENDPOINTS"]["value"] == "custom"
 
 
 class TestFailClosed:

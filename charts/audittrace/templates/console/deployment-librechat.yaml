@@ -148,8 +148,11 @@ spec:
             - name: DOMAIN_SERVER
               value: "https://{{ .Values.console.librechat.host }}"
             # B4 — only the AuditTrace custom endpoint is exposed.
+            {{- /* With images.enabled the `agents` endpoint is added too: the fork's
+                 audittrace_image tool is `agentsOnly` (manifest.json) and can only be attached
+                 to an agent built on that endpoint (W-IMG-3 r2 B1). */}}
             - name: ENDPOINTS
-              value: "custom"
+              value: {{ ternary "custom,agents" "custom" (.Values.images.enabled | default false) | quote }}
             # ── auth / registration (D2) ────────────────────────────────
             - name: ALLOW_REGISTRATION
               value: "false"
