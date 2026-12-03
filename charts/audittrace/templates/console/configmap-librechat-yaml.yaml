@@ -40,7 +40,7 @@ data:
             # X-AuditTrace-Message-Id so the evidence dialog finds its audit row.
             X-AuditTrace-Message-Id: '{{ "{{LIBRECHAT_BODY_MESSAGEID}}" }}'
           models:
-            default: ["audittrace-chat"]
+            default: {{ include "audittrace.consoleModels" . }}
             fetch: false
           titleConvo: false
           # BFF-CHAT-ROUTE-ERRORS R9: bound the client's retries of a 5xx (the

@@ -1181,6 +1181,12 @@ console:
     # (measured on the fork's built getOpenAIConfig). 1 = one quick retry that
     # rides out a pod restart; 0 = none. Applies to every failure of the endpoint.
     endpointMaxRetries: 1
+    # Model names offered by the AuditTrace custom endpoint (librechat.yaml
+    # `models.default`). The proxy forwards the name unchanged (ADR-024): when the
+    # chat upstream is a hosted API, list that API's model name here. A non-empty
+    # list of non-empty strings; anything else fails the render.
+    models:
+      - "audittrace-chat"
     # M3-WU-D2-4 — timeout for the panel's memory CRUD calls to the BFF
     # (milliseconds). Panel memory CRUD via the BFF is fast; the observed
     # ~150-180s latency belongs to the CHAT recall-tool-loop over `/v1`,

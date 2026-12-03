@@ -593,3 +593,23 @@ install / upgrade.
   {{- fail "llmStub.enabled=true requires externalLLM.enabled=false — the stub Services shadow the same names as the ExternalName Services. Set externalLLM.enabled=false for stub/wiring tests." -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+console.librechat.models -> the JSON list rendered as the custom endpoint's
+`models.default`. The proxy forwards the model name unchanged (ADR-024), so a
+deployment fronting a hosted API names that API's model here. Fail closed on
+anything but a non-empty list of non-empty strings (a scalar, an empty list or a
+blank name would render a config the console cannot use).
+*/}}
+{{- define "audittrace.consoleModels" -}}
+{{- $models := .Values.console.librechat.models -}}
+{{- if or (not (kindIs "slice" $models)) (empty $models) -}}
+  {{- fail "console.librechat.models must be a non-empty list of model names" -}}
+{{- end -}}
+{{- range $models -}}
+  {{- if or (not (kindIs "string" .)) (eq (trim .) "") -}}
+    {{- fail (printf "console.librechat.models entries must be non-empty strings, got %q" (toString .)) -}}
+  {{- end -}}
+{{- end -}}
+{{- $models | toJson -}}
+{{- end -}}
