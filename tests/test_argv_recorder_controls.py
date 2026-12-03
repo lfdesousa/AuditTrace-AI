@@ -1,9 +1,11 @@
 """Positive controls for the argv recorder (``tests/_argv_recorder.py``).
 
-The recorder's guarantee is "EVERY external command a script runs is recorded".
-That holds only if (a) an undeclared command is noticed, (b) the script really ran
-under a ``PATH`` that holds the shim directory alone, and (c) every spelling that
-reaches a real binary without ``PATH`` is refused statically. Each property below
+The recorder's guarantee is "every external command a script runs through ``PATH``
+is recorded, and six known spellings that skip ``PATH`` are refused". That holds
+only if (a) an undeclared command is noticed, (b) the script really ran under a
+``PATH`` that holds the shim directory alone, and (c) each of the six spellings is
+refused statically. Other spellings that skip ``PATH`` are a declared limit, listed
+in ``tests/_argv_recorder.py``. Each property below
 is checked on a tiny script, so removing the property turns a test RED:
 
 * (a) neuter: ``command_not_found_handle`` records nothing -> the unknown-command
@@ -92,7 +94,7 @@ BYPASSES = {
 
 
 @pytest.mark.parametrize("shape", sorted(BYPASSES))
-def test_every_bypass_spelling_is_refused(shape: str) -> None:
+def test_each_of_the_six_bypass_spellings_is_refused(shape: str) -> None:
     assert bypass_shapes(BYPASSES[shape] + "\n") != [], shape
 
 

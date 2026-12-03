@@ -426,14 +426,42 @@ KCADM_PASSTHROUGH = (
 )
 
 
+#: export-idp-federation.sh runs ``"${PYTHON}" -m scripts.deploy.idp_export`` twice
+#: (payload, then --patch-into). Under the run PYTHON falls back to ``python3``, which
+#: is a recording FAKE here: it answers an empty payload, so the run reaches both calls.
+_IDP_EXPORT_PYTHON = r"""
+echo '{"identityProviders":[],"identityProviderMappers":[]}'
+"""
+#: the two committed realm files the export script requires under REPO_ROOT
+_REALM_FILES = (
+    "keycloak/realm-audittrace.json",
+    "charts/audittrace/files/realm-audittrace.json",
+)
+
+
 def _run_kcadm_script(tmp_path: Path, name: str, text: str | None = None) -> Run:
     path = SCRIPTS / name
+    fakes = {"kubectl": _KCADM_KUBECTL, "curl": _DISCOVERY_CURL}
+    passthrough: tuple[str, ...] = KCADM_PASSTHROUGH
+    script_name = name
+    files: dict[str, str] = {}
+    if name == "export-idp-federation.sh":
+        # REPO_ROOT is the script's parent dir: place the script under scripts/ and
+        # the realm files under the run root, so the run gets past the realm check.
+        (tmp_path / "scripts").mkdir()
+        for rel in _REALM_FILES:
+            (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+            files[rel] = "{}\n"
+        script_name = f"scripts/{name}"
+        fakes["python3"] = _IDP_EXPORT_PYTHON
+        passthrough = tuple(c for c in KCADM_PASSTHROUGH if c != "python3")
     return run_script(
         tmp_path,
         text if text is not None else path.read_text(),
-        script_name=name,
-        passthrough=KCADM_PASSTHROUGH,
-        fakes={"kubectl": _KCADM_KUBECTL, "curl": _DISCOVERY_CURL},
+        script_name=script_name,
+        files=files,
+        passthrough=passthrough,
+        fakes=fakes,
         capture_stdin=("kubectl",),
         env={
             "KEYCLOAK_ADMIN_PASSWORD": KC_PW,
@@ -464,9 +492,15 @@ class TestKcadmAdminScripts:
         assert "--password" not in auth[0].argv
         assert auth[0].stdin == KC_PW + "\n"
         assert leaks(run, [KC_PW, IDP_SECRET]) == []
-        # export-idp-federation.sh runs ``"${PYTHON}" -m ...`` where PYTHON defaults
-        # to a repo .venv path and falls back to ``python3``: under this run it is
-        # the recorded ``python3`` shim (``unknown == []`` above proves it).
+        if name == "export-idp-federation.sh":
+            # ``"${PYTHON}"`` is the one allow-listed variable command: the run reaches
+            # both calls and each is the recorded python3 shim, with no secret on it.
+            assert run.returncode == 0, run.stderr
+            py = [c for c in run.calls if c.name == "python3"]
+            assert len(py) == 2 and all(
+                c.argv[:2] == ["-m", "scripts.deploy.idp_export"] for c in py
+            ), py
+            assert py[1].argv[-2:] == ["--output", "/dev/null"]
         assert (
             bypass_shapes((SCRIPTS / name).read_text(), allow_variables=("PYTHON",))
             == []
@@ -483,6 +517,25 @@ class TestKcadmAdminScripts:
         )
         found = leaks(_run_kcadm_script(tmp_path, name, neutered), [KC_PW])
         assert any("kubectl argv" in f for f in found), found
+
+
+def test_neuter_the_password_on_the_allow_listed_python_call_is_detected(
+    tmp_path: Path,
+) -> None:
+    """r8 B1: the PYTHON allow-list is only safe if a secret on that argv goes red."""
+    name = "export-idp-federation.sh"
+    text = (SCRIPTS / name).read_text()
+    old = '"${PYTHON}" -m "${IDP_EXPORT_MODULE}" \\\n    --identity-providers'
+    assert text.count(old) == 2
+    neutered = text.replace(
+        old,
+        '"${PYTHON}" -m "${IDP_EXPORT_MODULE}" --pw "${IDP_CLIENT_SECRET}" \\\n    --identity-providers',
+        1,
+    )
+    # the admin password is unset before this point (so it cannot be planted here);
+    # a secret still in the environment stands in for any secret on this argv
+    found = leaks(_run_kcadm_script(tmp_path, name, neutered), [IDP_SECRET])
+    assert any(f.startswith("python3 argv") for f in found), found
 
 
 def test_both_scripts_use_the_same_pod_template_as_setup_vault() -> None:

@@ -1,4 +1,4 @@
-"""A recorder for EVERY external command a shell script runs.
+"""A recorder for every external command a shell script runs THROUGH ``PATH``.
 
 Used by the "no secret on any argv" tests. The script runs under a ``PATH`` that
 holds ONLY a shim directory: one shim per external command the script is allowed
@@ -18,6 +18,18 @@ every shim; :func:`bypass_shapes` scans a script's text for each such spelling
 (absolute path, quoted or not; ``command -p``; ``hash -p``; any ``PATH``
 assignment; a variable invoked as a command; ``eval``) so a test can refuse it
 (the static half of the same guarantee).
+
+DECLARED LIMIT (review r8, 2026-12-03). The static half refuses the six spellings
+above and nothing else. Measured: these spellings reach a real binary with no
+record and are NOT refused: ``( exec -a x /abs )``, ``${!x}``, an alias or a
+function wrapping an absolute path (``{ /abs; }``), ``if /abs``, a brace group,
+``read -r PATH``, ``printf -v PATH``, ``BASH_CMDS[name]=``, ``$'/abs'``,
+``${E:-}``, ``(cd /dir && ./cmd)``, ``! /abs``, ``time /abs``, and ``declare -n``
+naming PATH. So the guarantee is: every command the script reaches THROUGH ``PATH``
+is recorded, and the six spellings are refused. A script written to evade the
+recorder can; the suite guards against accidental bypass in the scanned scripts,
+not against an adversarial script. A runtime execve trace would close this; it
+was not chosen (operator, 2026-12-03).
 
 The shim files, the harness and the script live in a temp directory; the Python
 test spawns ``bash <harness>`` through the suite's hermetic env, and the harness
