@@ -1736,6 +1736,8 @@ async def _handle_tools_mode(
                 duration_ms=int((time.perf_counter() - stream_perf_start) * 1000),
                 input_media=input_media,
             )
+            for trailing_frame in trailing_frames:
+                yield trailing_frame
             await _record_langfuse_output(
                 trace_id=trace_id,
                 answer=result.answer_text,
@@ -1748,8 +1750,6 @@ async def _handle_tools_mode(
                 user_id=user.user_id,
                 input_messages=safe_messages,
             )
-            for trailing_frame in trailing_frames:
-                yield trailing_frame
 
         return StreamingResponse(
             stream_with_bound_session(
@@ -2336,6 +2336,8 @@ async def _chat_completions_impl(
                 duration_ms=int((time.perf_counter() - perf_start) * 1000),
                 input_media=input_media,
             )
+            for trailing_frame in trailing_frames:
+                yield trailing_frame
             await _record_langfuse_output(
                 trace_id=trace_id,
                 answer=answer,
@@ -2352,8 +2354,6 @@ async def _chat_completions_impl(
                 user_id=user.user_id,
                 input_messages=safe_messages,
             )
-            for trailing_frame in trailing_frames:
-                yield trailing_frame
 
         return StreamingResponse(
             stream_with_bound_session(

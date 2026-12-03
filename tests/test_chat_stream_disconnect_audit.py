@@ -67,12 +67,20 @@ def _chat_body(*, stream: bool) -> bytes:
 
 
 async def _drive_and_disconnect(
-    app, session_id: str, *, after_chunk_containing: bytes | None = None
+    app,
+    session_id: str,
+    *,
+    after_chunk_containing: bytes | None = None,
+    disconnect: bool = True,
+    on_send=None,
 ) -> _Reply:
     """POST a streamed chat through the ASGI app; disconnect after a chunk.
 
     Disconnects right after the first body chunk, or (when given) right after
-    the first chunk that contains ``after_chunk_containing``.
+    the first chunk that contains ``after_chunk_containing``. ``disconnect=False``
+    never disconnects (a client that reads to the end). ``on_send`` is called with
+    every non-empty body chunk, in order, so a test can interleave the stream with
+    other events.
     """
     payload = _chat_body(stream=True)
     reply = _Reply()
@@ -96,7 +104,11 @@ async def _drive_and_disconnect(
             body = message.get("body", b"")
             if body:
                 reply.chunks.append(body)
-                if after_chunk_containing is None or after_chunk_containing in body:
+                if on_send is not None:
+                    on_send(body)
+                if disconnect and (
+                    after_chunk_containing is None or after_chunk_containing in body
+                ):
                     disconnect_now.set()
 
     scope = {
@@ -277,3 +289,33 @@ class TestFullyConsumedStreamsStayGreen:
         assert response.content == _emit_sse_error_frame(
             FAILURE_UPSTREAM_ERROR, "llama-server returned status 400", 502
         )
+
+
+class TestEndOfStreamFramesDoNotWaitForLangfuse:
+    """The Postgres row gates the trailing frames (ADR-029); the Langfuse call does not."""
+
+    @pytest.mark.parametrize("mode", MODES)
+    async def test_done_is_sent_before_the_langfuse_call_starts(
+        self, request, client, app, monkeypatch, mode
+    ):
+        from audittrace.routes import chat
+
+        request.getfixturevalue(mode)
+        events: list[str] = []
+
+        async def slow_langfuse(**_kwargs):
+            events.append("langfuse-start")
+            await asyncio.sleep(0)  # an await point: the real call does network I/O
+
+        monkeypatch.setattr(chat, "_record_langfuse_output", slow_langfuse)
+        fake = _SequencedStreamClient([_sse_content_lines(["Hel", "lo"], model=MODEL)])
+        p_chat, p_loop = _patched(fake)
+        with p_chat, p_loop:
+            await _drive_and_disconnect(
+                app,
+                _new_session(),
+                disconnect=False,
+                on_send=lambda b: events.append("DONE" if b"[DONE]" in b else "frame"),
+            )
+        assert "DONE" in events and "langfuse-start" in events
+        assert events.index("DONE") < events.index("langfuse-start"), events
