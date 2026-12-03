@@ -80,18 +80,19 @@ fi
 
 echo "[init-audittrace-app-role] Creating non-superuser app role (as ${SUPERUSER})..."
 
-# We pass the password to psql as a ``--set`` variable, then promote
-# it into a session GUC (``audittrace.app_password``) with
-# ``set_config`` so the PL/pgSQL DO blocks can read it safely via
-# ``current_setting``. This avoids string-interpolation into the
-# literal SQL body, which is both ugly and SQL-injection-prone.
-psql \
+# The password reaches psql through its ENVIRONMENT (``\getenv``, psql >= 15),
+# never through an argv (a ``--set app_password=...`` argument is readable by
+# every process in the container). It is then promoted into a session GUC
+# (``audittrace.app_password``) with ``set_config`` so the PL/pgSQL DO blocks
+# can read it safely via ``current_setting``. This avoids string-interpolation
+# into the literal SQL body, which is both ugly and SQL-injection-prone.
+AUDITTRACE_INIT_APP_PASSWORD="${APP_PASSWORD}" psql \
     --username="${SUPERUSER}" \
     --dbname="${POSTGRES_DB}" \
     --set ON_ERROR_STOP=on \
-    --set "app_password=${APP_PASSWORD}" \
     <<'EOSQL'
--- Hoist the psql variable into a session GUC the DO block can read.
+-- Hoist the password (from the environment) into a session GUC the DO block can read.
+\getenv app_password AUDITTRACE_INIT_APP_PASSWORD
 SELECT set_config('audittrace.app_password', :'app_password', false);
 
 -- ───────────── Grant BYPASSRLS to the `audittrace` role ─────────────

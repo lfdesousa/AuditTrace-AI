@@ -5,23 +5,22 @@ Uploads files to ``POST /memory/upload`` and triggers reindexing via
 ``POST /memory/index``.  The memory server is the single gateway — this
 script never talks to MinIO or ChromaDB directly.
 
-Usage:
+Usage (export the token first: ``export AUDITTRACE_TOKEN=...``; the ``--token``
+flag exists but puts the token on your process's argv, where any local user can
+read it, so the examples below use the environment):
     # Upload ADRs as episodic memory
     python scripts/index-chromadb.py \\
       --server https://localhost:30952 -k \\
-      --token "$TOKEN" \\
       --upload-dir docs/ --layer episodic
 
     # Upload skills as procedural memory
     python scripts/index-chromadb.py \\
       --server https://localhost:30952 -k \\
-      --token "$TOKEN" \\
       --upload-dir ~/work/claude-config/skills/ --layer procedural
 
     # Trigger reindex only (no upload)
     python scripts/index-chromadb.py \\
       --server https://localhost:30952 -k \\
-      --token "$TOKEN" \\
       --index-only
 
     # Legacy mode — direct ChromaDB indexing (backward compat)
@@ -121,8 +120,8 @@ def _resolve_token(args: argparse.Namespace) -> str:
     if env_token:
         return env_token
     logger.error(
-        "No auth token. Pass --token, set AUDITTRACE_TOKEN, "
-        "or run: TOKEN=$(scripts/audittrace-login --show-unsafe)"
+        "No auth token. Set AUDITTRACE_TOKEN (preferred: --token puts it on "
+        "your argv), e.g. export AUDITTRACE_TOKEN=$(scripts/audittrace-login --show-unsafe)"
     )
     sys.exit(1)
 
@@ -527,7 +526,7 @@ def main() -> None:
     parser.add_argument(
         "--token",
         default=None,
-        help="Bearer token for auth (or set AUDITTRACE_TOKEN env).",
+        help="Bearer token for auth. Prefer the AUDITTRACE_TOKEN env var: this flag puts the token on the process argv.",
     )
     parser.add_argument(
         "-k",

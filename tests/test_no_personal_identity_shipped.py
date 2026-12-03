@@ -26,6 +26,7 @@ import re
 import subprocess
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote_to_bytes
 
 import pytest
 
@@ -88,8 +89,43 @@ def _tracked_files() -> dict[str, bytes]:
     return files
 
 
+_JSON_U_ESCAPE = re.compile(rb"\\u([0-9a-fA-F]{4})")
+_HTML_ENTITY = re.compile(rb"&#(?:x([0-9a-fA-F]{1,6})|([0-9]{1,7}));")
+
+
+def _decode_escapes(raw: bytes) -> bytes:
+    """``raw`` with URL escapes (``%40``), JSON ``\\uXXXX`` escapes and numeric
+    HTML entities (``&#64;``, ``&#x40;``) decoded, to a fixed point (bounded), so
+    an encoded copy of a forbidden value matches like the plain one. Escapes that
+    decode to a non-ASCII character are left as is (neither forbidden value has one)."""
+
+    def _chr(code: int) -> bytes:
+        return bytes([code]) if code < 128 else b"?"
+
+    for _ in range(4):
+        before = raw
+        raw = unquote_to_bytes(raw)
+        raw = _JSON_U_ESCAPE.sub(lambda m: _chr(int(m.group(1), 16)), raw)
+        raw = _HTML_ENTITY.sub(
+            lambda m: _chr(int(m.group(1), 16) if m.group(1) else int(m.group(2))), raw
+        )
+        raw = raw.replace(b"&commat;", b"@")
+        if raw == before:
+            break
+    return raw
+
+
 def _has_hit(raw: bytes) -> bool:
-    return OLD_ADDRESS.encode() in raw or _USERNAME_TOKEN.search(raw) is not None
+    """The address matches case-insensitively (it names one mailbox however it is
+    cased) and after decoding URL / JSON / HTML escapes; the username matches as a
+    lowercase token (a capitalised word is prose, not the seeded login) after the
+    same decoding."""
+    for view in (raw, _decode_escapes(raw)):
+        if OLD_ADDRESS.encode().lower() in view.lower():
+            return True
+        if _USERNAME_TOKEN.search(view) is not None:
+            return True
+    return False
 
 
 def _hits(files: dict[str, bytes]) -> list[str]:
@@ -173,12 +209,36 @@ class TestRepoWide:
         "content",
         [
             f"contact {OLD_ADDRESS}\n".encode(),
+            f"contact {OLD_ADDRESS.upper()}\n".encode(),
+            f"contact {OLD_ADDRESS.capitalize()}\n".encode(),
+            f"contact {OLD_ADDRESS.replace('@', '%40')}\n".encode(),
+            f"contact {OLD_ADDRESS.replace('@', '%40').upper()}\n".encode(),
+            f'  "mail": "{OLD_ADDRESS.replace("@", chr(92) + "u0040")}"\n'.encode(),
+            f"contact {OLD_ADDRESS.replace('@', '&#64;')}\n".encode(),
+            f"contact {OLD_ADDRESS.replace('@', '&#x40;')}\n".encode(),
+            f"contact {OLD_ADDRESS.replace('@', '%2540')}\n".encode(),
+            f'  "username": "{OLD_USERNAME[0] + chr(92) + "u0075" + OLD_USERNAME[2:]}"\n'.encode(),
             f'  "username": "{OLD_USERNAME}",\n'.encode(),
             f"user_id=kc-{OLD_USERNAME}-001\n".encode(),
             f"log in as `{OLD_USERNAME}`\n".encode(),
             f"user={OLD_USERNAME}\n\xff\n".encode("latin-1"),
         ],
-        ids=["address", "json-username", "hyphenated-id", "backticked", "non-utf8"],
+        ids=[
+            "address",
+            "address-upper",
+            "address-capitalised",
+            "address-url-encoded",
+            "address-url-encoded-upper",
+            "address-json-u-escape",
+            "address-html-decimal",
+            "address-html-hex",
+            "address-double-url-encoded",
+            "username-json-u-escape",
+            "json-username",
+            "hyphenated-id",
+            "backticked",
+            "non-utf8",
+        ],
     )
     def test_neuter_each_old_value_is_detected(self, content: bytes) -> None:
         assert _hits({"docs/x.md": content}) == ["docs/x.md"]

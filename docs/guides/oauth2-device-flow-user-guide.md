@@ -359,7 +359,9 @@ Then run Scenario 1 with the new password — Keycloak will force you
 to change it again (because `temporary: true`).
 
 Precedent: on 2026-04-15 this exact flow was used to reset the password
-of `demo-user` (the realm JSON default of that time) to a new temporary one.
+of the seeded realm user (the realm JSON default of that time, an earlier
+seeded user that has since been replaced by the neutral placeholder
+`demo-user`) to a new temporary one.
 
 ---
 

@@ -31,6 +31,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._argv_recorder import absolute_path_commands, leaks, run_script
 from tests._hermetic_env import hermetic_env
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "setup-vault.sh"
@@ -86,43 +87,51 @@ def _value(file: str) -> str:
 ALL_FILES = sorted({f for keys in SEEDS.values() for f in keys.values()} | {LLM_FILE})
 SEED_VALUES = sorted({_value(f) for f in ALL_FILES} | {REDIS_FROM_K8S})
 
-# The stub: records every call's argv (NUL-separated) and, for ``exec``, stdin.
-_STUB = r"""
-kubectl() {
-  local d
-  d="$(mktemp -d "${REC}/call.$(date +%s%N).XXXXXX")"
-  printf '%s\0' "$@" > "${d}/argv"
-  case "$*" in
-    *" exec "*) cat > "${d}/stdin" ;;
-  esac
-  case "$*" in
-    *"get configmap"*kv-mount*) echo "mount=kv" ;;
-    *"get configmap"*go-template*) printf 'p1.hcl\nrole-r1.env\n' ;;
-    *"get configmap"*'p1\.hcl'*) echo 'path "x" { capabilities = ["read"] }' ;;
-    *"get configmap"*'role-r1\.env'*) printf 'bound_service_account_names=sa1\n\npolicies=p1\n' ;;
-    *"get secret"*) printf '%s' "${REDIS_B64}" ;;
-    *" exec "*)
-      case "$*" in
-        *" status "*) echo '{"sealed": false}' ;;
-        *"secrets list"*) echo '{"kv/": {}}' ;;
-        *"auth list"*) echo '{"kubernetes/": {}}' ;;
-      esac ;;
-  esac
-  return 0
-}
-export -f kubectl
+#: The fake ``kubectl`` (a PATH shim): answers the few read calls the script makes.
+#: Every OTHER external command the script runs is a recording pass-through shim.
+_KUBECTL = r"""
+case "$*" in
+  *"get configmap"*kv-mount*) echo "mount=kv" ;;
+  *"get configmap"*go-template*) printf 'p1.hcl\nrole-r1.env\n' ;;
+  *"get configmap"*'p1\.hcl'*) echo 'path "x" { capabilities = ["read"] }' ;;
+  *"get configmap"*'role-r1\.env'*) printf 'bound_service_account_names=sa1\n\npolicies=p1\n' ;;
+  *"get secret"*) printf '%s' "${REDIS_B64}" ;;
+  *" exec "*)
+    case "$*" in
+      *" status "*) echo '{"sealed": false}' ;;
+      *"secrets list"*) echo '{"kv/": {}}' ;;
+      *"auth list"*) echo '{"kubernetes/": {}}' ;;
+    esac ;;
+esac
 """
+
+#: EVERY external command setup-vault.sh runs, besides the fake ``kubectl``. An
+#: external command not listed here fails the test (``Run.unknown``).
+PASSTHROUGH = (
+    "base64",
+    "cat",
+    "cut",
+    "dirname",
+    "grep",
+    "python3",
+    "sed",
+    "sort",
+    "tr",
+)
 
 
 @dataclass(frozen=True)
 class Call:
+    """One recorded external command (any command, not only ``kubectl``)."""
+
+    name: str
     argv: list[str]
     stdin: str | None
 
     @property
     def vault_args(self) -> list[str]:
-        """The arguments after the ``vault`` word of an exec (any shape)."""
-        if "vault" not in self.argv:
+        """The arguments after the ``vault`` word of a kubectl exec (any shape)."""
+        if self.name != "kubectl" or "vault" not in self.argv:
             return []
         return self.argv[self.argv.index("vault") + 1 :]
 
@@ -133,6 +142,7 @@ class Run:
     stdout: str
     stderr: str
     calls: list[Call]
+    unknown: list[str]
 
 
 def _make_secrets(tmp_path: Path, skip: frozenset[str] = frozenset()) -> Path:
@@ -144,46 +154,41 @@ def _make_secrets(tmp_path: Path, skip: frozenset[str] = frozenset()) -> Path:
     return secrets
 
 
-def _execute(tmp_path: Path, script_text: str, secrets: Path, rec: Path):
-    """Run ``script_text`` under the recording stub. The stub lives in a harness
-    FILE (never in an argv): the suite's hermetic guard refuses any subprocess
-    argv that names the cluster tool, and none here does."""
-    script = tmp_path / "setup-vault.sh"
-    script.write_text(script_text)
-    harness = tmp_path / "harness.sh"
-    harness.write_text(_STUB + f'bash "{script}"\n')
-    env = hermetic_env(
-        VAULT_TOKEN=TOKEN,
-        SECRETS_DIR=str(secrets),
-        REC=str(rec),
-        REDIS_B64=base64.b64encode(REDIS_FROM_K8S.encode()).decode(),
-    )
-    return subprocess.run(
-        ["bash", str(harness)],
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-
-
-def _run(tmp_path: Path, script_text: str | None = None) -> Run:
-    rec = tmp_path / "rec"
-    rec.mkdir()
-    secrets = _make_secrets(tmp_path)
-    result = _execute(
+def _run(
+    tmp_path: Path, script_text: str | None = None, skip: frozenset[str] = frozenset()
+) -> Run:
+    secrets = _make_secrets(tmp_path, skip)
+    result = run_script(
         tmp_path,
         script_text if script_text is not None else SCRIPT.read_text(),
-        secrets,
-        rec,
+        script_name="setup-vault.sh",
+        passthrough=PASSTHROUGH,
+        fakes={"kubectl": _KUBECTL},
+        capture_stdin=("kubectl",),
+        env={
+            "VAULT_TOKEN": TOKEN,
+            "SECRETS_DIR": str(secrets),
+            "REDIS_B64": base64.b64encode(REDIS_FROM_K8S.encode()).decode(),
+        },
     )
-    calls = []
-    for d in sorted(rec.iterdir()):
-        argv = (d / "argv").read_bytes().split(b"\0")[:-1]
-        stdin = (d / "stdin").read_text() if (d / "stdin").exists() else None
-        calls.append(Call([a.decode() for a in argv], stdin))
-    return Run(result.returncode, result.stdout, result.stderr, calls)
+    return Run(
+        result.returncode,
+        result.stdout,
+        result.stderr,
+        [Call(c.name, c.argv, c.stdin) for c in result.calls],
+        result.unknown,
+    )
+
+
+#: The exact in-pod ``sh -c`` template line (secret-free; the token is read from stdin).
+POD_TEMPLATE_LINE = (
+    "VAULT_POD_SH='IFS= read -r VAULT_TOKEN && export VAULT_TOKEN && "
+    'exec vault "$@"\'\n'
+)
+
+
+def _template_pinned(text: str) -> bool:
+    return POD_TEMPLATE_LINE in text
 
 
 def _kv_puts(run: Run, path: str) -> list[Call]:
@@ -195,17 +200,9 @@ def _kv_puts(run: Run, path: str) -> list[Call]:
 
 
 def _leaks(run: Run) -> list[str]:
-    """Where a secret shows outside stdin: any argv, stdout or stderr."""
-    found: list[str] = []
-    secrets = [TOKEN, *SEED_VALUES]
-    for i, call in enumerate(run.calls):
-        for secret in secrets:
-            if any(secret in arg for arg in call.argv):
-                found.append(f"argv[{i}] carries {secret[:14]}...")
-    for secret in secrets:
-        if secret in run.stdout + run.stderr:
-            found.append(f"output carries {secret[:14]}...")
-    return found
+    """Where a secret shows outside a recorded stdin: the argv of ANY recorded
+    external command, stdout or stderr."""
+    return leaks(run, [TOKEN, *SEED_VALUES])  # type: ignore[arg-type]
 
 
 @pytest.fixture(scope="module")
@@ -218,8 +215,25 @@ class TestNoSecretOnAnyArgv:
         assert good_run.returncode == 0, good_run.stderr
         assert "Vault configuration complete" in good_run.stdout
 
+    def test_every_external_command_is_declared_and_recorded(
+        self, good_run: Run
+    ) -> None:
+        """An unknown command (not in the shim directory) fails here, so the
+        declared list is complete; each declared pass-through was really used,
+        so the list is not padded; and the script names no command by an
+        absolute path (that would bypass the PATH shims)."""
+        assert good_run.unknown == []
+        used = {c.name for c in good_run.calls}
+        assert set(PASSTHROUGH) | {"kubectl"} == used, used ^ set(PASSTHROUGH)
+        assert absolute_path_commands(SCRIPT.read_text()) == []
+
+    def test_the_pod_template_is_pinned_to_its_exact_text(self) -> None:
+        """The ONLY command the in-pod shell may run before vault is `read`: any
+        extra command (one carrying $VAULT_TOKEN, say) changes this line."""
+        assert _template_pinned(SCRIPT.read_text())
+
     def test_positive_control_every_call_was_recorded(self, good_run: Run) -> None:
-        execs = [c for c in good_run.calls if "exec" in c.argv]
+        execs = [c for c in good_run.calls if c.name == "kubectl" and "exec" in c.argv]
         # status, 2 lists (the enables are skipped), auth config, 1 policy, 1 role,
         # every seed path, the llama key and the Redis sync
         assert len(execs) == 6 + len(SEEDS) + 1 + 1, len(execs)
@@ -233,7 +247,7 @@ class TestNoSecretOnAnyArgv:
     def test_every_exec_carries_the_token_as_the_first_stdin_line(
         self, good_run: Run
     ) -> None:
-        execs = [c for c in good_run.calls if "exec" in c.argv]
+        execs = [c for c in good_run.calls if c.name == "kubectl" and "exec" in c.argv]
         for call in execs:
             assert call.stdin is not None
             assert call.stdin.split("\n", 1)[0] == TOKEN, call.vault_args[:2]
@@ -274,18 +288,10 @@ class TestNoSecretOnAnyArgv:
     def test_a_missing_seed_file_skips_the_path_and_sends_nothing_for_it(
         self, tmp_path: Path
     ) -> None:
-        rec = tmp_path / "rec"
-        rec.mkdir()
-        secrets = _make_secrets(tmp_path, skip=frozenset({"chroma_token.txt"}))
-        result = _execute(tmp_path, SCRIPT.read_text(), secrets, rec)
-        assert result.returncode == 0, result.stderr
-        assert "skipped chromadb/main" in result.stdout
-        written = [
-            (d / "argv").read_bytes().decode()
-            for d in rec.iterdir()
-            if (d / "argv").exists()
-        ]
-        assert not any("chromadb/main" in w for w in written)
+        run = _run(tmp_path, skip=frozenset({"chroma_token.txt"}))
+        assert run.returncode == 0, run.stderr
+        assert "skipped chromadb/main" in run.stdout
+        assert not any("chromadb/main" in " ".join(c.argv) for c in run.calls)
 
 
 def _template_env(fake_bin: Path, out: Path) -> dict[str, str]:
@@ -410,3 +416,46 @@ class TestNeuter:
             _run(tmp_path, text.replace(anchor, anchor + '\necho "t=${VAULT_TOKEN}"'))
         )
         assert any(leak.startswith("output") for leak in leaks), leaks
+
+    def test_neuter_every_seed_value_on_a_host_python3_argv_is_detected(
+        self, tmp_path: Path
+    ) -> None:
+        """V5b: a value on a HOST process's argv (python3), kubectl untouched."""
+        text = SCRIPT.read_text()
+        anchor = 'echo "🔐 setup-vault.sh — configuring Vault for AuditTrace-AI"'
+        assert anchor in text
+        extra = "\n".join(f"python3 -c 'pass' {_value(f)}" for f in ALL_FILES)
+        leaks_ = _leaks(_run(tmp_path, text.replace(anchor, anchor + "\n" + extra)))
+        assert any("python3 argv" in leak for leak in leaks_), leaks_
+
+    def test_neuter_the_token_via_an_external_printf_is_detected(
+        self, tmp_path: Path
+    ) -> None:
+        """V6: the token through /usr/bin/printf. An absolute-path command bypasses
+        the PATH shims, so the static scan refuses it; the same token on a
+        DECLARED external's argv (``tr``) is caught by the recorder."""
+        text = SCRIPT.read_text()
+        anchor = 'echo "  ✓ Vault unsealed"'
+        assert anchor in text
+        absolute = text.replace(
+            anchor,
+            anchor + "\n/usr/bin/printf '%s\\n' \"${VAULT_TOKEN}\" >/dev/null",
+        )
+        assert absolute_path_commands(absolute) == ["/usr/bin/printf"]
+        shimmed = text.replace(anchor, anchor + '\ntr -d "${VAULT_TOKEN}" <<<x')
+        leaks_ = _leaks(_run(tmp_path, shimmed))
+        assert any("tr argv" in leak for leak in leaks_), leaks_
+
+    def test_neuter_an_extra_in_pod_command_carrying_the_token_is_detected(
+        self,
+    ) -> None:
+        """V7: the template runs an extra command with $VAULT_TOKEN before vault
+        (invisible on any host argv): only the exact-text pin can see it."""
+        text = SCRIPT.read_text()
+        assert _template_pinned(text)
+        neutered = text.replace(
+            "export VAULT_TOKEN && exec vault",
+            'export VAULT_TOKEN && echo "$VAULT_TOKEN" >&2 && exec vault',
+        )
+        assert neutered != text
+        assert not _template_pinned(neutered)

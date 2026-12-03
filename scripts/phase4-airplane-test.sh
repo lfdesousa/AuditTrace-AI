@@ -89,8 +89,10 @@ BEARER=$(KEYCLOAK_BASE=https://audittrace.local scripts/audittrace-login --show-
 [[ -n "$BEARER" ]] || fail "no bearer token — audittrace-login --show-unsafe returned empty"
 SESSION_ID="phase4-airplane-$(date +%s)"
 echo "session_id: $SESSION_ID"
+# The bearer token reaches curl through a config on a file descriptor (-K <(...)),
+# never on an argv: the argv carries /dev/fd/N only.
 body=$(/usr/bin/curl -sk -X POST "https://audittrace.local/v1/chat/completions" \
-  -H "Authorization: Bearer $BEARER" \
+  -K <(printf 'header = "Authorization: Bearer %s"\n' "$BEARER") \
   -H "Content-Type: application/json" \
   -H "X-Session-Id: $SESSION_ID" \
   -d '{"model":"qwen","messages":[{"role":"user","content":"say ok"}],"max_tokens":5,"temperature":0.0}')
@@ -118,7 +120,7 @@ if [[ -z "$LF_SK" && -f "$LF_SECRETS_DIR/langfuse-secret-key.txt" ]]; then
 fi
 [[ -n "$LF_PK" && -n "$LF_SK" ]] || fail "Langfuse keys not available: set LANGFUSE_PUBLIC_KEY/LANGFUSE_SECRET_KEY or place langfuse-{public,secret}-key.txt under $LF_SECRETS_DIR"
 # find traces within last 2 minutes with our user
-hits=$(/usr/bin/curl -sf -u "$LF_PK:$LF_SK" "http://localhost:3000/api/public/traces?userId=0b0cdd4d-04c3-428f-ab9d-37b47429c381&limit=5" \
+hits=$(/usr/bin/curl -sf -K <(printf 'user = "%s:%s"\n' "$LF_PK" "$LF_SK") "http://localhost:3000/api/public/traces?userId=0b0cdd4d-04c3-428f-ab9d-37b47429c381&limit=5" \
   | python3 -c "
 import json, sys, datetime
 d = json.load(sys.stdin)

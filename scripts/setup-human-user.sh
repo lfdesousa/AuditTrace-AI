@@ -97,11 +97,24 @@ fi
 
 # ───────────────────────── master-realm admin token ─────────────────
 
+# curl_cfg_quote VALUE — VALUE escaped for a double-quoted curl config string.
+# Secrets go to curl through a config file descriptor (`-K <(...)`), so the argv
+# carries only /dev/fd/N, never the secret.
+curl_cfg_quote() {
+  local v="$1"
+  v="${v//\\/\\\\}"
+  v="${v//\"/\\\"}"
+  v="${v//$'\t'/\\t}"
+  v="${v//$'\n'/\\n}"
+  v="${v//$'\r'/\\r}"
+  printf '%s' "$v"
+}
+
 log "requesting admin token from master realm"
 ADMIN_TOKEN="$(curl "${CURL_OPTS[@]}" -s -S --fail \
   -d "client_id=admin-cli" \
   -d "username=$ADMIN_USER" \
-  -d "password=$ADMIN_PASSWORD" \
+  -K <(printf 'data-urlencode = "password=%s"\n' "$(curl_cfg_quote "$ADMIN_PASSWORD")") \
   -d "grant_type=password" \
   "$KEYCLOAK_BASE/realms/master/protocol/openid-connect/token" \
   | jq -r '.access_token')"
@@ -111,13 +124,17 @@ if [[ -z "$ADMIN_TOKEN" || "$ADMIN_TOKEN" == "null" ]]; then
   exit 4
 fi
 
-AUTH_H=(-H "Authorization: Bearer $ADMIN_TOKEN")
+# curl with the admin bearer token supplied as a config on a file descriptor
+# (-K <(...)): the argv carries /dev/fd/N, never the token.
+curl_admin() {
+  curl "${CURL_OPTS[@]}" -K <(printf 'header = "Authorization: Bearer %s"\n' "$(curl_cfg_quote "$ADMIN_TOKEN")") "$@"
+}
 JSON_H=(-H "Content-Type: application/json")
 
 # ──────────────────────────── client ────────────────────────────────
 
 log "checking whether client '$CLIENT_ID' exists"
-CLIENT_JSON="$(curl "${CURL_OPTS[@]}" -s -S "${AUTH_H[@]}" \
+CLIENT_JSON="$(curl_admin -s -S \
   "$KEYCLOAK_BASE/admin/realms/$REALM/clients?clientId=$CLIENT_ID")"
 CLIENT_UUID="$(echo "$CLIENT_JSON" | jq -r '.[0].id // empty')"
 
@@ -147,11 +164,11 @@ if [[ -z "$CLIENT_UUID" ]]; then
       "memory:semantic:read"
     ]
   }')"
-  curl "${CURL_OPTS[@]}" -s -S --fail -X POST \
-    "${AUTH_H[@]}" "${JSON_H[@]}" \
+  curl_admin -s -S --fail -X POST \
+    "${JSON_H[@]}" \
     -d "$CLIENT_PAYLOAD" \
     "$KEYCLOAK_BASE/admin/realms/$REALM/clients" > /dev/null
-  CLIENT_UUID="$(curl "${CURL_OPTS[@]}" -s -S "${AUTH_H[@]}" \
+  CLIENT_UUID="$(curl_admin -s -S \
     "$KEYCLOAK_BASE/admin/realms/$REALM/clients?clientId=$CLIENT_ID" \
     | jq -r '.[0].id')"
   log "client uuid: $CLIENT_UUID"
@@ -169,8 +186,8 @@ if [[ -z "$CLIENT_UUID" ]]; then
       "access.token.claim": "true"
     }
   }'
-  curl "${CURL_OPTS[@]}" -s -S --fail -X POST \
-    "${AUTH_H[@]}" "${JSON_H[@]}" \
+  curl_admin -s -S --fail -X POST \
+    "${JSON_H[@]}" \
     -d "$MAPPER_PAYLOAD" \
     "$KEYCLOAK_BASE/admin/realms/$REALM/clients/$CLIENT_UUID/protocol-mappers/models" > /dev/null
 else
@@ -180,18 +197,17 @@ fi
 # ──────────────────────────── user ──────────────────────────────────
 
 log "checking whether user '$USERNAME' exists"
-USER_JSON="$(curl "${CURL_OPTS[@]}" -s -S "${AUTH_H[@]}" \
+USER_JSON="$(curl_admin -s -S \
   "$KEYCLOAK_BASE/admin/realms/$REALM/users?username=$USERNAME&exact=true")"
 USER_ID="$(echo "$USER_JSON" | jq -r '.[0].id // empty')"
 
 if [[ -z "$USER_ID" ]]; then
   log "creating user '$USERNAME'"
-  USER_PAYLOAD="$(jq -n \
+  USER_PAYLOAD="$(TEMP_PW="$TEMP_PASSWORD" jq -n \
     --arg username "$USERNAME" \
     --arg email "$USER_EMAIL" \
     --arg first "$USER_FIRST_NAME" \
     --arg last "$USER_LAST_NAME" \
-    --arg pw "$TEMP_PASSWORD" \
     '{
       username: $username,
       email: $email,
@@ -199,13 +215,14 @@ if [[ -z "$USER_ID" ]]; then
       lastName: $last,
       enabled: true,
       emailVerified: true,
-      credentials: [{type: "password", value: $pw, temporary: true}]
+      credentials: [{type: "password", value: $ENV.TEMP_PW, temporary: true}]
     }')"
-  curl "${CURL_OPTS[@]}" -s -S --fail -X POST \
-    "${AUTH_H[@]}" "${JSON_H[@]}" \
-    -d "$USER_PAYLOAD" \
+  # The payload carries the temporary password: it goes in on STDIN, never -d.
+  printf '%s' "$USER_PAYLOAD" | curl_admin -s -S --fail -X POST \
+    "${JSON_H[@]}" \
+    --data-binary @- \
     "$KEYCLOAK_BASE/admin/realms/$REALM/users" > /dev/null
-  USER_ID="$(curl "${CURL_OPTS[@]}" -s -S "${AUTH_H[@]}" \
+  USER_ID="$(curl_admin -s -S \
     "$KEYCLOAK_BASE/admin/realms/$REALM/users?username=$USERNAME&exact=true" \
     | jq -r '.[0].id')"
   log "user id: $USER_ID"
