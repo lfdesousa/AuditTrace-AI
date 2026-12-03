@@ -50,6 +50,7 @@ CHAT_FAILURE_CLASSES = {
     "upstream_unreachable",
     "internal_error",
     "request_refused",
+    "client_disconnected",
 }
 #: the modules that construct an ``interactions`` row today (CODE-INDEX at 6e532a8b,
 #: ``InteractionRecord`` and its ``InteractionRow`` alias); only the chat writer sets
@@ -139,7 +140,7 @@ class TestIntegrityNote:
 
 
 class TestClosedVocabularyAndWriters:
-    def test_the_chat_failure_classes_are_the_five(self) -> None:
+    def test_the_chat_failure_classes_are_the_six(self) -> None:
         from audittrace.routes import chat
 
         values = {v for k, v in vars(chat).items() if k.startswith("FAILURE_")}

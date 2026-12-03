@@ -24,7 +24,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
-from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, Iterator
 from typing import Any
 
 from audittrace.services.console_store._context import bound_session_id
@@ -88,7 +88,7 @@ def header_session_id(request: Any) -> str | None:
 
 async def stream_with_bound_session(
     session_id: str | None, body: AsyncGenerator[bytes, None]
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes, None]:
     """Yield ``body`` unchanged with ``session_id`` bound while it runs.
 
     ``aclosing`` closes ``body`` deterministically on early exit so the inner

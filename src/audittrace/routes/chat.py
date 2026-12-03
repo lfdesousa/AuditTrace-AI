@@ -27,10 +27,12 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
+import anyio
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Security
 from fastapi.responses import StreamingResponse
 from opentelemetry import trace
+from starlette.background import BackgroundTask
 
 # Side-effect import so the four @register_memory_tool decorators run at
 # module import time — memory tools have to be in the registry before any
@@ -99,6 +101,10 @@ FAILURE_UPSTREAM_ERROR = "upstream_error"
 FAILURE_UPSTREAM_UNREACHABLE = "upstream_unreachable"
 FAILURE_INTERNAL_ERROR = "internal_error"
 FAILURE_REQUEST_REFUSED = "request_refused"
+# The client left before the stream ended (operator ruling 2026-12-03): the row keeps
+# the partial answer it was sent. Additive value of the closed set; no migration
+# (``interactions.failure_class`` is String(32)).
+FAILURE_CLIENT_DISCONNECTED = "client_disconnected"
 
 
 def _openai_error_body(
@@ -568,52 +574,127 @@ async def _persist_interaction(
             trace_id = _current_trace_id_hex()
         pg_factory = get_postgres_factory()
         session_factory = pg_factory.get_session_factory()
-        async with session_factory() as db:
-            from audittrace.integrity import content_hash as _content_hash
+        # Shielded: a client that leaves cancels the response task (anyio, level-
+        # triggered), and a cancelled commit would lose the audit row (ADR-029).
+        # The row is the evidence; the cancel is delivered after the write.
+        with anyio.CancelScope(shield=True):
+            async with session_factory() as db:
+                from audittrace.integrity import content_hash as _content_hash
 
-            # ADR-058 WS-A3: hash the exact persisted fields for tamper-
-            # evidence. Hot-path-safe: pure function of this row's content,
-            # no predecessor read and no lock (would serialise 500u writes).
-            _fields = {
-                "project": project,
-                "source": source,
-                "question": question,
-                "answer": answer,
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens,
-                "timestamp": datetime.now().isoformat(),
-                "session_id": session_id,
-                "model": model,
-                "user_id": user_id,
-                "status": status,
-                "failure_class": failure_class,
-                "error_detail": error_detail,
-                "duration_ms": duration_ms,
-                "trace_id": trace_id,
-                # Migration 040: part of the hashed content only when set.
-                "input_media": input_media,
-            }
-            record = InteractionRecord(
-                **_fields,
-                client_message_id=client_message_id,
-                content_hash=_content_hash(_fields),
-            )
-            db.add(record)
-            await db.commit()
-            await db.refresh(record)
-            logger.info(
-                "interaction persisted id=%s user=%s status=%s project=%s model=%s duration_ms=%s",
-                record.id,
-                user_id,
-                status,
-                project,
-                model,
-                duration_ms,
-            )
-            return record.id
+                # ADR-058 WS-A3: hash the exact persisted fields for tamper-
+                # evidence. Hot-path-safe: pure function of this row's content,
+                # no predecessor read and no lock (would serialise 500u writes).
+                _fields = {
+                    "project": project,
+                    "source": source,
+                    "question": question,
+                    "answer": answer,
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "timestamp": datetime.now().isoformat(),
+                    "session_id": session_id,
+                    "model": model,
+                    "user_id": user_id,
+                    "status": status,
+                    "failure_class": failure_class,
+                    "error_detail": error_detail,
+                    "duration_ms": duration_ms,
+                    "trace_id": trace_id,
+                    # Migration 040: part of the hashed content only when set.
+                    "input_media": input_media,
+                }
+                record = InteractionRecord(
+                    **_fields,
+                    client_message_id=client_message_id,
+                    content_hash=_content_hash(_fields),
+                )
+                db.add(record)
+                await db.commit()
+                await db.refresh(record)
+                logger.info(
+                    "interaction persisted id=%s user=%s status=%s project=%s model=%s duration_ms=%s",
+                    record.id,
+                    user_id,
+                    status,
+                    project,
+                    model,
+                    duration_ms,
+                )
+                return record.id
     except Exception as exc:  # pragma: no cover - defensive logging only
         logger.warning("Failed to persist interaction: %s", exc)
         return None
+    return None  # pragma: no cover - the shield scope never swallows; typing only
+
+
+def _answer_from_state(state: _StreamState) -> str:
+    """The answer text a streamed (inject-mode) turn has produced so far, tool
+    calls rendered as text: what the success row stores at the end."""
+    text_answer = "".join(state.chunks)
+    if not state.tool_calls_acc:
+        return text_answer
+    tool_calls_text = _render_tool_calls_text(state.tool_calls_acc)
+    return text_answer + "\n" + tool_calls_text if text_answer else tool_calls_text
+
+
+async def _close_stream(stream_body: AsyncGenerator[bytes, None]) -> None:
+    """Close a streamed response's generator once the request has ended.
+
+    Run as the response's background task, so a client that left while the
+    generator was parked at a ``yield`` still gets its disconnect row written
+    now rather than whenever the garbage collector finds the generator. The
+    generator was started in the response's stream task, so the ContextVar tokens
+    its session / message-id bindings hold cannot be reset from this context
+    (``ValueError``); those bindings end with that task's context regardless, so
+    that one error is not a failure of the close. Anything else propagates.
+    """
+    with contextlib.suppress(ValueError):
+        await stream_body.aclose()
+
+
+async def _persist_client_disconnect(
+    *,
+    project: str,
+    source: str,
+    question: str,
+    answer: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    session_id: str | None,
+    model: str,
+    user_id: str,
+    perf_start: float,
+    trace_id: str | None,
+    client_message_id: str | None,
+    input_media: str | None,
+) -> None:
+    """Write the one row of a streamed turn whose client left before the end.
+
+    ``answer`` is the content the client was sent; the token counts are what the
+    upstream had reported by then (0 when it had reported none: the columns are
+    NOT NULL, as on every other failed row). ``trace_id`` and
+    ``client_message_id`` are passed in, captured when the stream began: the
+    request context is not reliably bound where a cancelled generator is closed.
+    The caller re-raises the cancellation; this never swallows it.
+    """
+    await _persist_interaction(
+        project=project,
+        source=source,
+        question=question,
+        answer=answer,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        session_id=session_id,
+        model=model,
+        user_id=user_id,
+        status="failed",
+        failure_class=FAILURE_CLIENT_DISCONNECTED,
+        error_detail="client disconnected before the end of the stream",
+        duration_ms=int((time.perf_counter() - perf_start) * 1000),
+        trace_id=trace_id,
+        input_media=input_media,
+        client_message_id=client_message_id,
+    )
 
 
 async def _flush_pending_tool_calls(
@@ -1096,6 +1177,9 @@ class _ToolsStreamResult:
     the streamed answer IS the persisted answer — no separate generation)."""
 
     answer_text: str = ""
+    # Content sent to the client during the turn in flight (it joins ``answer_text``
+    # when the turn completes): what a client that leaves mid-turn was already sent.
+    inflight_text: str = ""
     pending: list[PendingToolCall] = field(default_factory=list)
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -1298,6 +1382,7 @@ async def _stream_memory_tool_loop(
                     if choices:
                         piece = (choices[0].get("delta") or {}).get("content")
                         if piece:
+                            result.inflight_text += piece
                             yield _sse_content_frame(
                                 turn.id or result.resp_id,
                                 turn.created or result.created,
@@ -1314,6 +1399,7 @@ async def _stream_memory_tool_loop(
                 result.model = turn.model
             if turn.chunks:
                 result.answer_text += "".join(turn.chunks)
+            result.inflight_text = ""
 
             tool_calls = [turn.tool_calls_acc[i] for i in sorted(turn.tool_calls_acc)]
             if not tool_calls:
@@ -1561,6 +1647,8 @@ async def _handle_tools_mode(
         async def _iter_tools_stream_and_capture() -> AsyncGenerator[bytes, None]:
             result = _ToolsStreamResult()
             stream_perf_start = time.perf_counter()
+            started_trace_id = _current_trace_id_hex()
+            started_message_id = current_message_id()
             try:
                 async for frame in _stream_memory_tool_loop(
                     llama_url=llama_url,
@@ -1611,6 +1699,26 @@ async def _handle_tools_mode(
                     _build_synthetic_usage_chunk(usage_state, requested_model),
                     b"data: [DONE]\n\n",
                 ]
+            except (asyncio.CancelledError, GeneratorExit):
+                # The client left mid-stream (Starlette cancels the response task,
+                # then closes this generator): record the turn, then ALWAYS
+                # re-raise. No swallow: the task must still end cancelled.
+                await _persist_client_disconnect(
+                    project=project,
+                    source=source,
+                    question=query,
+                    answer=result.answer_text + result.inflight_text,
+                    prompt_tokens=result.prompt_tokens,
+                    completion_tokens=result.completion_tokens,
+                    session_id=session_id,
+                    model=requested_model,
+                    user_id=user.user_id,
+                    perf_start=stream_perf_start,
+                    trace_id=started_trace_id,
+                    client_message_id=started_message_id,
+                    input_media=input_media,
+                )
+                raise
             except httpx.TimeoutException as exc:
                 frame = _emit_sse_error_frame(
                     FAILURE_PROXY_TIMEOUT,
@@ -1751,15 +1859,20 @@ async def _handle_tools_mode(
                 input_messages=safe_messages,
             )
 
-        return StreamingResponse(
-            stream_with_bound_session(
-                session_id,
-                stream_with_bound_message_id(
-                    current_message_id(), _iter_tools_stream_and_capture()
-                ),
+        stream_body = stream_with_bound_session(
+            session_id,
+            stream_with_bound_message_id(
+                current_message_id(), _iter_tools_stream_and_capture()
             ),
+        )
+        return StreamingResponse(
+            stream_body,
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            # A client that leaves while the generator is parked at a ``yield``
+            # leaves it open until the garbage collector finds it; closing it here
+            # makes the disconnect row land when the request ends, not at some GC.
+            background=BackgroundTask(_close_stream, stream_body),
         )
 
     # 2 — Run the loop. On TimeoutException or unexpected Exception we
@@ -2132,6 +2245,7 @@ async def _chat_completions_impl(
         async def _iter_and_capture() -> AsyncGenerator[bytes, None]:
             state = _StreamState()
             perf_start = time.perf_counter()
+            started_trace_id = _current_trace_id_hex()
             try:
                 async with httpx.AsyncClient(
                     timeout=httpx.Timeout(
@@ -2182,12 +2296,15 @@ async def _chat_completions_impl(
                                 # Hold the marker — synthetic usage chunk goes first.
                                 state.done_seen = True
                                 continue
-                            yield (line + "\n").encode()
+                            # Accumulate BEFORE the frame leaves: what a client that
+                            # leaves right after it was sent is always in ``state``.
                             try:
                                 chunk = json.loads(payload_str)
                             except json.JSONDecodeError:
+                                yield (line + "\n").encode()
                                 continue
                             _accumulate_chunk(state, chunk)
+                            yield (line + "\n").encode()
                         check.raise_unless_complete()
                 # Synthetic usage chunk for OpenAI clients that need it, then
                 # DONE: held until the audit row is written (ADR-029), so a
@@ -2196,6 +2313,24 @@ async def _chat_completions_impl(
                 trailing_frames = [_build_synthetic_usage_chunk(state, requested_model)]
                 if state.done_seen:
                     trailing_frames.append(b"data: [DONE]\n\n")
+            except (asyncio.CancelledError, GeneratorExit):
+                # The client left mid-stream: record the turn, then ALWAYS re-raise.
+                await _persist_client_disconnect(
+                    project=project,
+                    source=source,
+                    question=query,
+                    answer=_answer_from_state(state),
+                    prompt_tokens=state.prompt_tokens,
+                    completion_tokens=state.completion_tokens,
+                    session_id=session_id,
+                    model=requested_model,
+                    user_id=user.user_id,
+                    perf_start=perf_start,
+                    trace_id=started_trace_id,
+                    client_message_id=client_message_id,
+                    input_media=input_media,
+                )
+                raise
             except httpx.TimeoutException as exc:
                 # Proxy timeout — the Qwen <think> loop took longer than
                 # AUDITTRACE_LLAMA_PROXY_TIMEOUT. Emit a structured SSE
@@ -2306,16 +2441,7 @@ async def _chat_completions_impl(
                 return
 
             # Post-stream: build answer including tool_calls if present
-            text_answer = "".join(state.chunks)
-            if state.tool_calls_acc:
-                tool_calls_text = _render_tool_calls_text(state.tool_calls_acc)
-                answer = (
-                    text_answer + "\n" + tool_calls_text
-                    if text_answer
-                    else tool_calls_text
-                )
-            else:
-                answer = text_answer
+            answer = _answer_from_state(state)
 
             # ADR-046: success-path persistence honours X-Persist-Mode.
             # Gate #5 (request-model fidelity): record the CLIENT-REQUESTED
@@ -2355,13 +2481,17 @@ async def _chat_completions_impl(
                 input_messages=safe_messages,
             )
 
+        stream_body = stream_with_bound_session(
+            session_id,
+            stream_with_bound_message_id(client_message_id, _iter_and_capture()),
+        )
         return StreamingResponse(
-            stream_with_bound_session(
-                session_id,
-                stream_with_bound_message_id(client_message_id, _iter_and_capture()),
-            ),
+            stream_body,
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            # See the tools-mode response: close the generator when the request
+            # ends, so a disconnect row never waits for the garbage collector.
+            background=BackgroundTask(_close_stream, stream_body),
         )
 
     # ──────────────────────── Non-streaming branch ──────────────────────────

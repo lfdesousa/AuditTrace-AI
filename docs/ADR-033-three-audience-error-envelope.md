@@ -93,8 +93,9 @@ Four failure classes, each mapped to an HTTP status and persisted in the
 | `FAILURE_UPSTREAM_UNREACHABLE` | `upstream_unreachable` | 502 | `httpx.ConnectError` — TCP connection to upstream refused or timed out |
 | `FAILURE_UPSTREAM_ERROR` | `upstream_error` | proxied | `httpx.HTTPStatusError` — upstream returned a 4xx or 5xx status |
 | `FAILURE_INTERNAL_ERROR` | `internal_error` | 500 | Any other exception on the memory-server side |
+| `FAILURE_CLIENT_DISCONNECTED` | `client_disconnected` | none | The client left mid-stream (no response can be sent); the row keeps the partial answer. Added after this ADR; see the audit record integrity note |
 
-Reserved for future use: `validation_error`, `client_abort`, `auth_denied`.
+Reserved for future use: `validation_error`, `auth_denied`.
 
 ### Audit persistence
 

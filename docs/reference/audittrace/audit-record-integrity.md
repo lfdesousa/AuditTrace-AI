@@ -118,8 +118,13 @@ Chat turns use a closed set of failure classes:
 
 <!-- chat-failure-classes -->
 ```text
-`proxy_timeout` `upstream_error` `upstream_unreachable` `internal_error` `request_refused`
+`proxy_timeout` `upstream_error` `upstream_unreachable` `internal_error` `request_refused` `client_disconnected`
 ```
+
+`client_disconnected` is new: a streamed turn whose client left before the end of the stream.
+The row has `status` `failed`; `answer` holds the partial text the client had been sent, and the
+token counts are those the upstream had reported by then (0 when it had reported none). There is
+exactly one row for the turn.
 
 `request_refused` is new: the request was refused before the model was called, with HTTP 400 and
 the reason as the error `code`. `error_detail` is `<reason>: message <i> part <j>`, the position

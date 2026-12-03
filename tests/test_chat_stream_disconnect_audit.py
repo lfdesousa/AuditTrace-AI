@@ -34,6 +34,8 @@ from tests.test_chat_proxy import (
     _patch_async_client,
     _patch_tool_loop_client,
     _RaisingStreamClient,
+    _SeqStreamCtx,
+    _SeqStreamResponse,
     _SequencedStreamClient,
     _sse_content_lines,
 )
@@ -73,6 +75,7 @@ async def _drive_and_disconnect(
     after_chunk_containing: bytes | None = None,
     disconnect: bool = True,
     on_send=None,
+    hang_send_after_disconnect: bool = False,
 ) -> _Reply:
     """POST a streamed chat through the ASGI app; disconnect after a chunk.
 
@@ -80,7 +83,9 @@ async def _drive_and_disconnect(
     the first chunk that contains ``after_chunk_containing``. ``disconnect=False``
     never disconnects (a client that reads to the end). ``on_send`` is called with
     every non-empty body chunk, in order, so a test can interleave the stream with
-    other events.
+    other events. ``hang_send_after_disconnect`` makes the ``send`` of the chunk that
+    triggers the disconnect never return: the response task is cancelled while the
+    generator is parked at its ``yield`` (the client left with that frame in flight).
     """
     payload = _chat_body(stream=True)
     reply = _Reply()
@@ -110,6 +115,8 @@ async def _drive_and_disconnect(
                     after_chunk_containing is None or after_chunk_containing in body
                 ):
                     disconnect_now.set()
+                    if hang_send_after_disconnect:
+                        await asyncio.Event().wait()
 
     scope = {
         "type": "http",
@@ -319,3 +326,166 @@ class TestEndOfStreamFramesDoNotWaitForLangfuse:
             )
         assert "DONE" in events and "langfuse-start" in events
         assert events.index("DONE") < events.index("langfuse-start"), events
+
+
+# ---------------------------------------------------------------------------
+# A client that leaves mid-stream (operator ruling): one failed row, class
+# ``client_disconnected``, the text the client received, the cancellation
+# always re-raised.
+# ---------------------------------------------------------------------------
+
+STALL = "__stall__"
+CLIENT_DISCONNECTED = "client_disconnected"
+
+
+class _StallingResponse(_SeqStreamResponse):
+    """Yields its lines, and waits forever at the ``STALL`` marker (an upstream
+    that went quiet mid-answer: the generator is parked on an await)."""
+
+    async def aiter_lines(self):
+        for line in self._lines:
+            if line == STALL:
+                await asyncio.Event().wait()
+            yield line
+
+
+class _StallingCtx(_SeqStreamCtx):
+    async def __aenter__(self):
+        return _StallingResponse(self._lines, self._status, self._body)
+
+
+class _StallingClient(_SequencedStreamClient):
+    def stream(self, method, url, json=None, **kwargs):
+        ctx = super().stream(method, url, json=json, **kwargs)
+        return _StallingCtx(ctx._lines, ctx._status, ctx._body)
+
+
+def _received_text(reply: _Reply) -> str:
+    """The content deltas the client actually received, concatenated."""
+    text = ""
+    for chunk in reply.chunks:
+        for line in chunk.decode().splitlines():
+            if not line.startswith("data: ") or line == "data: [DONE]":
+                continue
+            data = json.loads(line[6:])
+            for choice in data.get("choices") or []:
+                text += (choice.get("delta") or {}).get("content") or ""
+    return text
+
+
+class TestMidStreamClientDisconnect:
+    @pytest.mark.parametrize("mode", MODES)
+    async def test_upstream_quiet_after_first_chunk_one_disconnect_row(
+        self, request, client, app, mode
+    ):
+        request.getfixturevalue(mode)
+        session_id = _new_session()
+        lines = _sse_content_lines(["Hel", "lo"], model=MODEL)
+        fake = _StallingClient([[lines[0], STALL, *lines[1:]]])
+        p_chat, p_loop = _patched(fake)
+        with p_chat, p_loop:
+            reply = await _drive_and_disconnect(app, session_id)
+        rows = await _rows_for(session_id)
+        assert len(rows) == 1, f"expected exactly one audit row, got {len(rows)}"
+        row = rows[0]
+        assert (row.status, row.failure_class) == ("failed", CLIENT_DISCONNECTED)
+        assert row.answer == "Hel" == _received_text(reply)
+        assert row.model == MODEL
+        assert row.user_id == SENTINEL_SUBJECT
+        assert row.session_id == session_id
+        assert row.trace_id == reply.start_headers["x-trace-id"]
+        assert row.question == PROMPT
+        assert row.duration_ms is not None
+        assert b"client_disconnected" not in b"".join(reply.chunks)
+
+    @pytest.mark.parametrize("mode", MODES)
+    @pytest.mark.parametrize(
+        "marker",
+        [b'"Hel"', b'"lo"', b"finish_reason", b'"usage"'],
+        ids=["first-chunk", "last-chunk", "finish", "usage"],
+    )
+    async def test_every_disconnect_point_leaves_exactly_one_row(
+        self, request, client, app, mode, marker
+    ):
+        request.getfixturevalue(mode)
+        session_id = _new_session()
+        fake = _SequencedStreamClient([_sse_content_lines(["Hel", "lo"], model=MODEL)])
+        p_chat, p_loop = _patched(fake)
+        with p_chat, p_loop:
+            reply = await _drive_and_disconnect(
+                app, session_id, after_chunk_containing=marker
+            )
+        rows = await _rows_for(session_id)
+        assert len(rows) == 1, f"expected exactly one audit row, got {len(rows)}"
+        row = rows[0]
+        assert row.model == MODEL and row.user_id == SENTINEL_SUBJECT
+        assert row.trace_id == reply.start_headers["x-trace-id"]
+        if row.status == "failed":
+            # the client left before the success row was written
+            assert row.failure_class == CLIENT_DISCONNECTED
+            assert row.answer == _received_text(reply)
+        else:
+            # the success row was already written: the disconnect adds nothing
+            assert (row.status, row.failure_class) == ("success", None)
+            assert row.answer == "Hello"
+
+    @pytest.mark.parametrize("mode", MODES)
+    async def test_after_the_success_row_a_late_disconnect_adds_no_row(
+        self, request, client, app, mode
+    ):
+        request.getfixturevalue(mode)
+        session_id = _new_session()
+        fake = _SequencedStreamClient([_sse_content_lines(["Hel", "lo"], model=MODEL)])
+        p_chat, p_loop = _patched(fake)
+        with p_chat, p_loop:
+            # tools mode releases finish/usage/[DONE] only after the row; the
+            # client leaves on the first of them.
+            marker = b"finish_reason" if mode == "tools_mode" else b"[DONE]"
+            await _drive_and_disconnect(app, session_id, after_chunk_containing=marker)
+        rows = await _rows_for(session_id)
+        assert len(rows) == 1
+        assert (rows[0].status, rows[0].failure_class) == ("success", None)
+
+    @pytest.mark.parametrize("mode", MODES)
+    async def test_a_full_stream_is_unchanged_and_writes_one_success_row(
+        self, request, client, app, mode
+    ):
+        request.getfixturevalue(mode)
+        session_id = _new_session()
+        fake = _SequencedStreamClient([_sse_content_lines(["Hel", "lo"], model=MODEL)])
+        p_chat, p_loop = _patched(fake)
+        with p_chat, p_loop:
+            reply = await _drive_and_disconnect(app, session_id, disconnect=False)
+        body = b"".join(reply.chunks)
+        assert _received_text(reply) == "Hello"
+        assert body.rstrip().endswith(b"data: [DONE]")
+        assert b"client_disconnected" not in body and b'"error"' not in body
+        rows = await _rows_for(session_id)
+        assert len(rows) == 1 and rows[0].status == "success"
+        assert rows[0].answer == "Hello"
+
+    @pytest.mark.parametrize("mode", MODES)
+    async def test_client_leaves_with_a_frame_in_flight_that_frame_is_in_the_row(
+        self, request, client, app, mode, caplog
+    ):
+        # The generator is parked at the yield of the first content frame when the
+        # response task is cancelled, so it is closed there (GeneratorExit): the
+        # text of that very frame must already be in the answer.
+        request.getfixturevalue(mode)
+        session_id = _new_session()
+        lines = _sse_content_lines(["Hel", "lo"], model=MODEL)
+        fake = _StallingClient([[lines[0], STALL, *lines[1:]]])
+        p_chat, p_loop = _patched(fake)
+        with p_chat, p_loop:
+            reply = await _drive_and_disconnect(
+                app, session_id, hang_send_after_disconnect=True
+            )
+        rows = await _rows_for(session_id)
+        assert len(rows) == 1, f"expected exactly one audit row, got {len(rows)}"
+        assert (rows[0].status, rows[0].failure_class) == (
+            "failed",
+            CLIENT_DISCONNECTED,
+        )
+        assert rows[0].answer == "Hel" == _received_text(reply)
+        # closing the parked generator after the request is not an error of the request
+        assert "Unhandled exception" not in caplog.text
