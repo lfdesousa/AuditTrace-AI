@@ -69,7 +69,8 @@ class _KubeDispatcher:
     (Command args, NOT URLs — token substring matching is fine here.)
 
     Any unstubbed call naming ``librechat-bff`` (the D5 probe's Deployment
-    lookup / pod-list reads) defaults to ``returncode=1`` — "no BFF
+    lookup / pod-list reads) or ``librechat-mongodb`` (probe 1's StatefulSet
+    read of the console's database) defaults to ``returncode=1`` — "no BFF
     Deployment in this namespace" — rather than this class's normal
     default-success behaviour. Every pre-existing fixture in this module
     predates D5 and models no console workloads at all, so without this
@@ -93,7 +94,7 @@ class _KubeDispatcher:
         for needle, result in self.rules:
             if needle in joined:
                 return result
-        if "librechat-bff" in joined:
+        if "librechat-bff" in joined or "librechat-mongodb" in joined:
             return _proc(
                 returncode=1,
                 stderr='Error from server (NotFound): deployments.apps "...librechat-bff" not found',
@@ -169,6 +170,19 @@ def _without_component(comp):
 
 def _pods_json(pods):
     return _proc(0, json.dumps({"items": pods}))
+
+
+def _laptop_cluster(pods):
+    """A ``_run`` stand-in for a release with no console: the pod list is answered,
+    every Deployment / StatefulSet read is NotFound (so the console components and
+    the S3 backend are not expected, and MinIO is)."""
+
+    def run(cmd):
+        if "get" in cmd and ("deployment" in cmd or "statefulset" in cmd):
+            return _proc(returncode=1, stderr="Error from server (NotFound): not found")
+        return _pods_json(pods)
+
+    return run
 
 
 def _surge_safe_deployment():
@@ -366,14 +380,14 @@ def test_load_token_missing_file_and_bad_json(monkeypatch, tmp_path):
 
 
 def test_pods_ready_pass(tmp_path, monkeypatch):
-    monkeypatch.setattr(verify, "_run", lambda cmd: _pods_json(_all_components_ready()))
+    monkeypatch.setattr(verify, "_run", _laptop_cluster(_all_components_ready()))
     res = VerifyRunner(_cfg(tmp_path)).probe_pods_ready()
     assert res.status == PASS
 
 
 def test_pods_ready_fail_missing_component(tmp_path, monkeypatch):
     pods = _without_component("keycloak")
-    monkeypatch.setattr(verify, "_run", lambda cmd: _pods_json(pods))
+    monkeypatch.setattr(verify, "_run", _laptop_cluster(pods))
     res = VerifyRunner(_cfg(tmp_path)).probe_pods_ready()
     assert res.status == FAIL and "keycloak" in res.detail
 
@@ -382,7 +396,7 @@ def test_pods_ready_fail_not_ready(tmp_path, monkeypatch):
     pods = _without_component("memory-server")
     key, value = COMPONENT_SELECTORS["memory-server"]
     pods.append(_pod("audittrace-memory-server-0", labels={key: value}, ready=False))
-    monkeypatch.setattr(verify, "_run", lambda cmd: _pods_json(pods))
+    monkeypatch.setattr(verify, "_run", _laptop_cluster(pods))
     res = VerifyRunner(_cfg(tmp_path)).probe_pods_ready()
     assert res.status == FAIL and "memory-server" in res.detail
 
@@ -402,7 +416,7 @@ def test_pods_ready_rogue_same_name_pod_does_not_mask_down_component(
             ready=True,
         )
     )
-    monkeypatch.setattr(verify, "_run", lambda cmd: _pods_json(pods))
+    monkeypatch.setattr(verify, "_run", _laptop_cluster(pods))
     res = VerifyRunner(_cfg(tmp_path)).probe_pods_ready()
     assert res.status == FAIL and "redis" in res.detail
 
