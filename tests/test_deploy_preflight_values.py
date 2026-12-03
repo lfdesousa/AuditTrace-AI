@@ -24,6 +24,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._hermetic_env import hermetic_env
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PREFLIGHT = REPO_ROOT / "scripts" / "deploy-preflight.sh"
 ANTI_AFFINITY = REPO_ROOT / "scripts" / "check-anti-affinity-deadlock.sh"
@@ -96,6 +98,12 @@ def rig(tmp_path: Path):
     shutil.copy(PREFLIGHT, scripts / "deploy-preflight.sh")
     shutil.copy(ANTI_AFFINITY, scripts / "check-anti-affinity-deadlock.sh")
     (scripts / "check-anti-affinity-deadlock.sh").chmod(0o755)
+    # The stubs are put first on PATH by the child bash itself (BASH_ENV), so the
+    # spawn's own environment keeps the hermetic shim directory first (the suite's
+    # cluster-tool guard checks it); the script then resolves helm and kubectl to
+    # these recording stubs, never to a real cluster tool.
+    bash_env = tmp_path / "bash_env.sh"
+    bash_env.write_text(f'export PATH="{stubs}:$PATH"\n')
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     log = tmp_path / "calls.log"
@@ -107,7 +115,8 @@ def rig(tmp_path: Path):
         script: str = "deploy-preflight.sh",
     ) -> Result:
         base = {
-            "PATH": f"{stubs}:/usr/bin:/bin",
+            "PATH": "/usr/bin:/bin",
+            "BASH_ENV": str(bash_env),
             "HOME": str(tmp_path),
             "STUB_LOG": str(log),
             "PREFLIGHT_TMPDIR": str(scratch),
@@ -117,7 +126,7 @@ def rig(tmp_path: Path):
             ["bash", str(scripts / script), *args],
             capture_output=True,
             text=True,
-            env={**base, **(env or {})},
+            env=hermetic_env({**base, **(env or {})}),
             cwd=tmp_path,
             timeout=60,
         )
