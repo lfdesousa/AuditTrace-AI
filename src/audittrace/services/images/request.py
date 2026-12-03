@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from typing import Any
 
 from audittrace.config import Settings
@@ -70,11 +69,6 @@ def over_long_project(header: str | None, payload: Any) -> ImagesError | None:
     return None
 
 
-#: A NUL (U+0000) as ``json.dumps`` writes it: an odd run of backslashes before ``u0000``
-#: is the escape; an even run is a literal backslash followed by the text ``u0000``.
-_NUL_ESCAPE = re.compile(r"(?<!\\)(?:\\\\)*\\u0000")
-
-
 def has_nul(text: str) -> bool:
     """True when ``text`` holds a NUL character, which Postgres cannot store in text."""
     return "\x00" in text
@@ -86,11 +80,30 @@ def encodable(payload: Any) -> bool:
     (``"\\ud800"``) and a NUL (``"\\u0000"``) are valid JSON but Postgres or UTF-8 refuses
     them; any failure of the probe itself counts as not encodable."""
     try:
-        dumped = json.dumps(payload, ensure_ascii=False)
-        dumped.encode("utf-8")
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")
     except Exception:  # noqa: BLE001 - UnicodeEncodeError, RecursionError, ValueError
         return False
-    return _NUL_ESCAPE.search(dumped) is None
+    return not _holds_nul(payload)
+
+
+def _holds_nul(payload: Any) -> bool:
+    """True when any string value or dict key of ``payload`` holds a NUL. Iterative with an
+    explicit stack (no recursion); each node is visited once, so the walk is linear in the
+    already-parsed payload. Falsifiable: a walk that skips keys or nested lists passes
+    a NUL through."""
+    stack: list[Any] = [payload]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, str):
+            if has_nul(node):
+                return True
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                stack.append(key)
+                stack.append(value)
+        elif isinstance(node, (list, tuple)):
+            stack.extend(node)
+    return False
 
 
 def model_of(payload: Any) -> str:

@@ -168,6 +168,33 @@ class TestB4r2CallerText:
         assert not images_request.encodable({LONE: 1})
         assert not images_request.encodable(_deep(100_000))
 
+    def test_the_nul_walk_visits_each_string_once_on_adversarial_text(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Structural linearity (no wall clock): one NUL test per string value and key."""
+        seen: list[int] = []
+        real = images_request.has_nul
+
+        def spy(text: str) -> bool:
+            seen.append(len(text))
+            return real(text)
+
+        monkeypatch.setattr(images_request, "has_nul", spy)
+        assert images_request.encodable({"p": "\\" * 300_000})
+        assert sorted(seen) == [1, 300_000]  # the key and the value: each once
+        seen.clear()
+        nested: Any = ["leaf", {"k": "v"}]
+        for _ in range(400):
+            nested = [nested, "s"]
+        assert images_request.encodable({"deep": nested})
+        # 400 "s" + "leaf" + key "k" + value "v" + the top key "deep" = 404 tests.
+        assert len(seen) == 404
+
+    def test_the_nul_walk_reaches_keys_and_nested_lists(self) -> None:
+        assert not images_request.encodable({"\x00": 1})
+        assert not images_request.encodable({"a": [[["x\x00"]]]})
+        assert not images_request.encodable({"a": [{"b": {"\x00": 1}}]})
+
 
 def _deep(depth: int) -> Any:
     node: Any = []
