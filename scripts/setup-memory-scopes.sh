@@ -284,16 +284,8 @@ echo "   namespace=${NAMESPACE} release=${RELEASE} realm=${REALM} pod=${KC_POD}"
 # fails loudly instead of passing silently.
 acl_e2e_kc() {
   local rc
-  if [[ "${ACL_E2E_KC_STDIN:-0}" == "1" ]]; then
-    # The caller (the ONE `config credentials` call) supplies the admin password
-    # on this function's stdin, never on an argv. An async command otherwise gets
-    # /dev/null; the explicit `<&0` forwards the caller's stdin to the exec'd command.
-    ACL_E2E_VIA_KC=1 ACL_E2E_CALL_LINE="${BASH_LINENO[0]}" \
-      timeout -k 5 "${ACL_E2E_KCADM_TIMEOUT:-20}" kubectl -n "${NAMESPACE}" exec -i "${KC_POD}" -c keycloak -- /opt/keycloak/bin/kcadm.sh "$@" <&0 &
-  else
-    ACL_E2E_VIA_KC=1 ACL_E2E_CALL_LINE="${BASH_LINENO[0]}" \
-      timeout -k 5 "${ACL_E2E_KCADM_TIMEOUT:-20}" kubectl -n "${NAMESPACE}" exec -i "${KC_POD}" -c keycloak -- /opt/keycloak/bin/kcadm.sh "$@" &
-  fi
+  ACL_E2E_VIA_KC=1 ACL_E2E_CALL_LINE="${BASH_LINENO[0]}" \
+    timeout -k 5 "${ACL_E2E_KCADM_TIMEOUT:-20}" kubectl -n "${NAMESPACE}" exec -i "${KC_POD}" -c keycloak -- /opt/keycloak/bin/kcadm.sh "$@" &
   ACL_E2E_CHILD=$!
   wait "${ACL_E2E_CHILD}"
   rc=$?
@@ -308,11 +300,14 @@ echo "▶ authenticating to Keycloak admin..."
 # The admin password reaches kcadm on STDIN (kcadm prompts for it when no
 # --password is given and reads the prompt from stdin when there is no tty):
 # never on the host's, kubectl's or the pod's argv.
-ACL_E2E_KC_STDIN=1 acl_e2e_kc config credentials \
-  --server http://localhost:8080 \
-  --realm master \
-  --user admin \
-  <<<"${KEYCLOAK_ADMIN_PASSWORD}" >/dev/null
+# (The redirect sits on a command GROUP: a here-string on the bare function call
+# is not forwarded to the wrapper's background command, a group's is.)
+{
+  acl_e2e_kc config credentials \
+    --server http://localhost:8080 \
+    --realm master \
+    --user admin >/dev/null
+} <<<"${KEYCLOAK_ADMIN_PASSWORD}"
 echo "  ✓ authenticated"
 ACL_E2E_STAGE="pre-step:init"
 

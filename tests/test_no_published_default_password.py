@@ -149,7 +149,12 @@ case "$*" in
   *"-X POST"*"/users")
     prev=""
     for a in "$@"; do
-      if [ "$prev" = "-d" ]; then printf '%s' "$a" > "$SHIM_DIR/user-body"; fi
+      # the request body carries the password: the script sends it on STDIN
+      # (--data-binary @-), never as a -d argument
+      if [ "$prev" = "--data-binary" ] && [ "$a" = "@-" ]; then
+        cat > "$SHIM_DIR/user-body"
+      fi
+      if [ "$prev" = "-d" ]; then printf '%s' "$a" > "$SHIM_DIR/user-argv-body"; fi
       prev="$a"
     done
     echo user >> "$SHIM_DIR/calls"; touch "$SHIM_DIR/user-created" ;;
@@ -339,7 +344,7 @@ def _type_value_at_prompt(
 
 
 #: Names that carry the password: the shell variable, the env name it is read
-#: from, and the request body that embeds it (built with ``--arg pw``).
+#: from, and the request body that embeds it (built through jq's environment).
 _PASSWORD_CARRIERS = frozenset(
     {"TEMP_PASSWORD", "AUDITTRACE_HUMAN_TEMP_PASSWORD", "USER_PAYLOAD"}
 )
@@ -389,9 +394,10 @@ _ALLOWED_REFERENCES = (
     r'read -r -s -p ".*" TEMP_PASSWORD',  # silent prompt
     r'if \[\[ -z "\$\{TEMP_PASSWORD//\[\[:space:\]\]/\}" \]\]; then',  # re-gate
     r'echo "error: AUDITTRACE_HUMAN_TEMP_PASSWORD not set" >&2',  # message, no value
-    r'USER_PAYLOAD="\$\(jq -n \\',  # the body is built ...
-    r'--arg pw "\$TEMP_PASSWORD" \\',  # ... from the password, once
-    r'-d "\$USER_PAYLOAD" \\',  # ... and sent once
+    # the body is built from the password (through jq's environment), once ...
+    r'USER_PAYLOAD="\$\(TEMP_PW="\$TEMP_PASSWORD" jq -n \\',
+    # ... and sent once, on stdin (never as an argument)
+    r'printf \'%s\' "\$USER_PAYLOAD" \| curl_admin -s -S --fail -X POST \\',
 )
 
 
@@ -471,6 +477,8 @@ class TestSetupHumanUserScript:
         assert OPERATOR_VALUE not in result.stdout + result.stderr
         if not user_exists:
             _assert_created_user_is_the_supplied_one(marker)
+            # the password is on stdin only: no `-d <body>` argument was seen
+            assert not (marker.parent / "user-argv-body").exists()
         else:
             assert not (marker.parent / "user-body").exists()
 

@@ -141,10 +141,11 @@ class TestSetupMemoryScopes:
         self, tmp_path: Path
     ) -> None:
         text = SCOPES.read_text()
-        old = '  <<<"${KEYCLOAK_ADMIN_PASSWORD}" >/dev/null'
+        old = '    --user admin >/dev/null\n} <<<"${KEYCLOAK_ADMIN_PASSWORD}"'
         assert old in text
         neutered = text.replace(
-            old, '  --password "${KEYCLOAK_ADMIN_PASSWORD}" >/dev/null'
+            old,
+            '    --user admin --password "${KEYCLOAK_ADMIN_PASSWORD}" >/dev/null\n}',
         )
         found = leaks(_run_scopes(tmp_path, neutered), [KC_PW])
         assert any("argv" in f for f in found), found
@@ -256,7 +257,6 @@ def _run_verify(tmp_path: Path, text: str | None = None) -> Run:
             "BEARER": BEARER,
             "REDIS_PW": REDIS_PW,
             "REDIS_PW_B64": base64.b64encode(REDIS_PW.encode()).decode(),
-            "KUBECONFIG": "",
             "HOME": str(tmp_path),
         },
         files={"idp-drift-check.sh": (SCRIPTS / "idp-drift-check.sh").read_text()},
