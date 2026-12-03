@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -128,3 +129,35 @@ def test_invalid_entry_fails_closed_naming_the_entry(
     assert proc.returncode != 0
     assert needle in proc.stderr
     assert "egress.serviceEntries[" in proc.stderr
+
+
+# The protocol allow-list is a pinned, closed set: widening it must turn this red.
+ALLOWED_PROTOCOLS = ["HTTP", "HTTPS", "TLS", "TCP", "GRPC", "HTTP2"]
+REFUSED_PROTOCOLS = ["UDP", "MONGO", "MYSQL", "tls", "Tls", "tcp"]
+
+
+@pytest.mark.parametrize("protocol", ALLOWED_PROTOCOLS)
+def test_every_allowed_protocol_renders(tmp_path: Path, protocol: str) -> None:
+    ports = [{"number": 443, "name": "p", "protocol": protocol}]
+    proc = _render(tmp_path, [_mut(ports=ports)])
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.parametrize("protocol", REFUSED_PROTOCOLS)
+def test_a_protocol_outside_the_allow_list_is_refused(
+    tmp_path: Path, protocol: str
+) -> None:
+    ports = [{"number": 443, "name": "p", "protocol": protocol}]
+    proc = _render(tmp_path, [_mut(ports=ports)])
+    assert proc.returncode != 0
+    assert "port protocol" in proc.stderr
+
+
+def test_the_template_allow_list_is_exactly_the_pinned_set() -> None:
+    template = (
+        Path(__file__).resolve().parents[1]
+        / "charts/audittrace/templates/external/serviceentry-llm.yaml"
+    ).read_text(encoding="utf-8")
+    match = re.search(r"\$protocols := list ((?:\"\w+\"\s*)+)", template)
+    assert match, "the protocol allow-list is not where the pin test expects it"
+    assert re.findall(r"\"(\w+)\"", match.group(1)) == ALLOWED_PROTOCOLS
