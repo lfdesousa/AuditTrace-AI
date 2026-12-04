@@ -260,6 +260,7 @@ jobs:
             --set objectStorage.backend=aws \
             --set objectStorage.aws.region=eu-central-2 \
             --set objectStorage.aws.bucket=audittrace-loadtest-objects-ci \
+            --set objectStorage.aws.privateBucket=audittrace-loadtest-private-ci \
             --set secrets.chromadb.token=ci-test \
             --set secrets.keycloak.adminPassword=ci-test \
             --set secrets.postgres.appPassword=ci-test \
@@ -278,6 +279,7 @@ jobs:
             --set objectStorage.backend=aws \
             --set objectStorage.aws.region=eu-central-2 \
             --set objectStorage.aws.bucket=audittrace-loadtest-objects-ci \
+            --set objectStorage.aws.privateBucket=audittrace-loadtest-private-ci \
             --set secrets.chromadb.token=ci-test \
             --set secrets.keycloak.adminPassword=ci-test \
             --set secrets.postgres.appPassword=ci-test \
@@ -300,6 +302,7 @@ jobs:
             --set objectStorage.backend=aws \
             --set objectStorage.aws.region=eu-central-2 \
             --set objectStorage.aws.bucket=audittrace-loadtest-objects-ci \
+            --set objectStorage.aws.privateBucket=audittrace-loadtest-private-ci \
             --set secrets.chromadb.token=ci-test \
             --set secrets.keycloak.adminPassword=ci-test \
             --set secrets.postgres.appPassword=ci-test \
@@ -321,6 +324,10 @@ jobs:
             echo "::error::backend=aws but AUDITTRACE_AWS_BUCKET env not present on rendered Deployment"
             exit 1
           fi
+          if ! grep -q "name: AUDITTRACE_AWS_PRIVATE_BUCKET" /tmp/helm-rendered-aws.yaml; then
+            echo "::error::backend=aws but AUDITTRACE_AWS_PRIVATE_BUCKET env not present on rendered Deployment"
+            exit 1
+          fi
           # AUDITTRACE_MINIO_URL must NOT be present.
           if grep -q "name: AUDITTRACE_MINIO_URL" /tmp/helm-rendered-aws.yaml; then
             echo "::error::backend=aws but AUDITTRACE_MINIO_URL still rendered (cleanup gate missing)"
@@ -338,6 +345,7 @@ jobs:
               --set vault.enabled=false \
               --set objectStorage.backend=aws \
               --set objectStorage.aws.bucket=audittrace-loadtest-objects-ci \
+              --set objectStorage.aws.privateBucket=audittrace-loadtest-private-ci \
               --set secrets.chromadb.token=ci-test \
               --set secrets.keycloak.adminPassword=ci-test \
               --set secrets.postgres.appPassword=ci-test \

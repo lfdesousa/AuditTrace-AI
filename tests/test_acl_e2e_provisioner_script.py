@@ -38,11 +38,13 @@ import pytest
 
 from tests.test_chart_drift_guards import REPO_ROOT
 from tests.test_chart_drift_guards_acl_write import (
+    ACL_PINNED_MAPPER as PINNED_MAPPER,
+)
+from tests.test_chart_drift_guards_acl_write import (
     CONFIGMAP,
     E2E,
     PINNED_ATTRIBUTES,
     PINNED_FLAGS,
-    PINNED_MAPPER,
     SCRIPT,
     _pinned_json,
     _preamble_text,
@@ -440,7 +442,7 @@ class TestEnabledCreateServerAddedConfig:
         this, the live read-back fails and the spec is amended."""
         proc = run.go(
             clients=[],
-            extra_mapper_config_on_create={"introspection.token.claim": "true"},
+            extra_mapper_config_on_create={"lightweight.claim": "true"},
             **REALM_DEFAULTS,
         )
         assert proc.returncode != 0
@@ -589,19 +591,19 @@ class TestEnabledPresent:
                 "unexpected-mapper-config:",
             ),
             (
-                "SC-1 extra config key: userinfo claim",
+                "SC-1 extra config key: lightweight claim",
                 {
                     "mappers": [
                         {
                             **PINNED_MAPPER,
                             "config": {
                                 **PINNED_MAPPER["config"],
-                                "userinfo.token.claim": "true",
+                                "lightweight.claim": "true",
                             },
                         }
                     ]
                 },
-                "mapper-config-count:4",
+                "mapper-config-count:6",
             ),
             (
                 "N1 whitespace INSIDE a config value (audience)",

@@ -342,7 +342,7 @@ check-retention-drift: ## RETENTION spec (2026-08-22): prints each signal's EFFE
 
 deploy-preflight: ## Pre-deploy gate: helm lint + template + kubectl dry-run + Vault injector probe (REQUIRED before any cluster mutation)
 	@TAG="$(TAG)" CHART_DIR=$(CHART_DIR) RELEASE=$(RELEASE) NAMESPACE=$(NAMESPACE) \
-	  scripts/deploy-preflight.sh
+	  scripts/deploy-preflight.sh -f $(VALUES_FILE)
 
 verify-deploy: ## Post-deploy gate: pods Ready, helm status deployed, /health, /metrics, pg_isready, Tempo traces, Loki ERROR threshold (Phase C.12)
 	@RELEASE=$(RELEASE) NAMESPACE=$(NAMESPACE) scripts/post-deploy-verify.sh

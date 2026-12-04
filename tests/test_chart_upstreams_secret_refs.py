@@ -52,6 +52,7 @@ _AWS = (
     "--set", "objectStorage.backend=aws",
     "--set", "objectStorage.aws.bucket=b",
     "--set", "objectStorage.aws.region=r",
+    "--set", "objectStorage.aws.privateBucket=pb",
 )  # fmt: skip
 _AWS_STATIC = (*_AWS, "--set", "objectStorage.aws.useIRSA=false")
 SENTINEL_AK = "AKIA-SENTINEL-LITERAL"

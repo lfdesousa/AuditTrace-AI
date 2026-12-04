@@ -116,6 +116,10 @@ class DeployRunner(ConvergenceMixin, HelmMixin, FirstPartyImagesMixin):
             "bash",
             str(PREFLIGHT_SCRIPT),
         ]
+        # The overlays this deploy installs with (all of them: overlays are sticky),
+        # so the preflight validates the configuration that will actually be applied.
+        for values_file in self.cfg.values_files:
+            cmd += ["-f", str(values_file)]
         env = {
             "NAMESPACE": self.cfg.namespace,
             "RELEASE": self.cfg.release,

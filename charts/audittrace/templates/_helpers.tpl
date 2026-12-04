@@ -202,6 +202,12 @@ operator with an unrenderable Deployment template downstream.
   {{- if not .Values.objectStorage.aws.region -}}
     {{- fail "objectStorage.backend=aws but objectStorage.aws.region is empty. Set it to the AWS region the bucket lives in (e.g. eu-central-2). ADR-006." -}}
   {{- end -}}
+  {{- if not .Values.objectStorage.aws.privateBucket -}}
+    {{- fail "objectStorage.backend=aws but objectStorage.aws.privateBucket is empty. The private tier needs its own bucket (the memory server refuses to start without AUDITTRACE_AWS_PRIVATE_BUCKET). ADR-062." -}}
+  {{- end -}}
+  {{- if eq .Values.objectStorage.aws.privateBucket .Values.objectStorage.aws.bucket -}}
+    {{- fail "objectStorage.aws.privateBucket must differ from objectStorage.aws.bucket: the private tier never shares a bucket with the shared tier. ADR-062." -}}
+  {{- end -}}
   {{- if not .Values.objectStorage.aws.bucket -}}
     {{- fail "objectStorage.backend=aws but objectStorage.aws.bucket is empty. Set it to the Terraform-provisioned bucket name. ADR-006." -}}
   {{- end -}}
@@ -587,4 +593,24 @@ install / upgrade.
 {{- if and (.Values.llmStub | default dict).enabled (.Values.externalLLM | default dict).enabled -}}
   {{- fail "llmStub.enabled=true requires externalLLM.enabled=false — the stub Services shadow the same names as the ExternalName Services. Set externalLLM.enabled=false for stub/wiring tests." -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+console.librechat.models -> the JSON list rendered as the custom endpoint's
+`models.default`. The proxy forwards the model name unchanged (ADR-024), so a
+deployment fronting a hosted API names that API's model here. Fail closed on
+anything but a non-empty list of non-empty strings (a scalar, an empty list or a
+blank name would render a config the console cannot use).
+*/}}
+{{- define "audittrace.consoleModels" -}}
+{{- $models := .Values.console.librechat.models -}}
+{{- if or (not (kindIs "slice" $models)) (empty $models) -}}
+  {{- fail "console.librechat.models must be a non-empty list of model names" -}}
+{{- end -}}
+{{- range $models -}}
+  {{- if or (not (kindIs "string" .)) (eq (trim .) "") -}}
+    {{- fail (printf "console.librechat.models entries must be non-empty strings, got %q" (toString .)) -}}
+  {{- end -}}
+{{- end -}}
+{{- $models | toJson -}}
 {{- end -}}
