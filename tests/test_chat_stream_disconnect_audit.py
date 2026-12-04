@@ -489,3 +489,51 @@ class TestMidStreamClientDisconnect:
         assert rows[0].answer == "Hel" == _received_text(reply)
         # closing the parked generator after the request is not an error of the request
         assert "Unhandled exception" not in caplog.text
+
+    @pytest.mark.parametrize("exc_type", [GeneratorExit, asyncio.CancelledError])
+    @pytest.mark.parametrize("mode", MODES)
+    async def test_each_disconnect_arm_reraises_what_it_caught(
+        self, request, client, app, monkeypatch, mode, exc_type
+    ):
+        # Starlette's own cancel scope re-cancels the response task even when an arm
+        # swallows the exception, and ``aclose()`` cannot tell a ``return`` from a
+        # re-raise, so the route-level tests cannot pin "always re-raised". Here the
+        # generator is driven directly: an exception thrown into it at a yield must
+        # come back out (a swallowed one ends the generator: StopAsyncIteration).
+        # Neuter: ``raise`` -> ``return`` in either arm turns this RED.
+        from audittrace.routes import chat as chat_module
+
+        request.getfixturevalue(mode)
+        captured: list = []
+
+        async def _empty():
+            return
+            yield b""  # pragma: no cover - makes this an async generator
+
+        def _capture(_session_id, body):
+            captured.append(body)
+            return _empty()
+
+        monkeypatch.setattr(chat_module, "stream_with_bound_session", _capture)
+        monkeypatch.setattr(
+            chat_module, "stream_with_bound_message_id", lambda _mid, body: body
+        )
+        session_id = _new_session()
+        lines = _sse_content_lines(["Hel", "lo"], model=MODEL)
+        fake = _StallingClient([[lines[0], STALL, *lines[1:]]])
+        p_chat, p_loop = _patched(fake)
+        with p_chat, p_loop:
+            await _drive_and_disconnect(app, session_id, disconnect=False)
+            (stream,) = captured
+            async for frame in stream:
+                if b"Hel" in frame:
+                    break  # parked at the yield of the first content frame
+            with pytest.raises(exc_type):
+                await stream.athrow(exc_type)
+        rows = await _rows_for(session_id)
+        assert len(rows) == 1, f"expected exactly one audit row, got {len(rows)}"
+        assert (rows[0].status, rows[0].failure_class) == (
+            "failed",
+            CLIENT_DISCONNECTED,
+        )
+        assert rows[0].answer == "Hel"
