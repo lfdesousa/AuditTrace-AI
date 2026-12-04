@@ -1,0 +1,69 @@
+meta {
+  name: POST /v1/chat/completions (stream, client aborts mid-stream)
+  type: http
+  seq: 23
+}
+
+post {
+  url: {{baseUrl}}/v1/chat/completions
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "model": "audittrace-default",
+    "messages": [
+      { "role": "user", "content": "{{disconnectPrompt}}" }
+    ],
+    "stream": true,
+    "max_tokens": 1024
+  }
+}
+
+settings {
+  timeout: 1500
+}
+
+script:pre-request {
+  // Body rebuilt here so a prompt containing quotes cannot break the JSON.
+  req.setBody({
+    model: "audittrace-default",
+    messages: [{ role: "user", content: bru.getEnvVar("disconnectPrompt") }],
+    stream: true,
+    max_tokens: 1024
+  });
+  // X-Session-Id: the caller's `disconnectSessionId`, else a generated one,
+  // unique per run; stashed so chat/24 reads the audit row of THIS turn.
+  const given = bru.getEnvVar("disconnectSessionId");
+  const sid = given ? given : "bru-disconnect-" + Date.now();
+  req.setHeader("X-Session-Id", sid);
+  bru.setVar("disconnectSessionId", sid);
+}
+
+docs {
+  #492 live validation: a streamed chat turn whose CLIENT DISCONNECTS
+  mid-stream. The request-level `timeout: 1500` (ms) makes the Bruno CLI abort
+  the connection after 1.5 s of silence while the long answer is still being
+  streamed. THIS REQUEST IS EXPECTED TO END IN A CLIENT TIMEOUT: `bru run`
+  reports it as an error ("timeout of 1500ms exceeded") and has no response
+  to assert on. That error is the pass condition of this step, not a defect.
+  The assertions are in chat/24, which reads the audit row.
+
+  The service must write exactly ONE row for the turn: status `failed`,
+  failure_class `client_disconnected`, the partial answer streamed so far,
+  token counts 0 when the upstream reported none (operator decisions
+  2026-12-03 and 2026-12-04). If the model takes longer than 1.5 s to its
+  first token the abort lands before any content; the row is still expected.
+
+  Inputs (env vars, defaults in environments/*.bru): `disconnectPrompt` (a
+  prompt that asks for a long answer), `disconnectSessionId` (empty =
+  generated and stashed for chat/24). Needs scope audittrace:query.
+  Order: 23, then 24. A successful turn whose client leaves after the final
+  persist yields one success row (no second row); the specification defines no
+  separate Bruno shape for it, so there is no request for that case.
+}

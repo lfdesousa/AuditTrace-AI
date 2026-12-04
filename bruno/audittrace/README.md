@@ -89,6 +89,8 @@ vacuously as separate runs) and F5 (no shipped request sends a
 | `chat/16-chat-image-part-non-stream.bru` | `POST /v1/chat/completions` with an `image_url` content part (default: a small test diagram, env `imagePartData`); 200, OpenAI shape, the answer names what the image shows, `x-trace-id` stashed. |
 | `chat/17-chat-image-part-no-projector.bru` | The same image part with a model routed to a server without a vision projector (env `imageNoProjectorModel`, default `mistral`): HTTP 400, `code=image_input_unsupported`, the whole error object compared; `x-trace-id` stashed. Needs that route's server up. |
 | `chat/22-chat-unknown-part-non-stream.bru` | `POST /v1/chat/completions` with a text part and a part of an unknown type (`custom_blob`, env `unknownPartCanary`, a fixed short base64 canary). The status is recorded, not asserted; the body must not echo the canary; `x-trace-id` stashed as `unknownPartTraceId` for `audit/02-list-by-trace-id.bru`, Tempo and Langfuse, where the canary must be absent. |
+| `chat/23-chat-stream-client-disconnect.bru` | `POST /v1/chat/completions` streamed, long answer (env `disconnectPrompt`), request-level `timeout: 1500` ms so the client aborts mid-stream (#492). EXPECTED to end in a client timeout; the session id (`disconnectSessionId`, generated per run) is stashed for `chat/24`. |
+| `chat/24-audit-client-disconnect-row.bru` | `GET /interactions?session_id=` for the `chat/23` turn: exactly one row, `status` `failed`, `failure_class` `client_disconnected`, `trace_id` present; stashes `disconnectInteractionId` and `disconnectTraceId`. |
 
 **These must run in ONE `bru run`.** 05-09 read runtime vars (`bru.setVar`)
 set by 04/05 and each carries a precondition test that FAILS (it does not pass vacuously)
