@@ -19,7 +19,7 @@ tests {
   // failing that, an env var passed with --env-var (standalone run).
   const sessionId = bru.getVar("disconnectSessionId") || bru.getEnvVar("disconnectSessionId");
   test("precondition: chat/23 stashed a session id or it was passed as --env-var (not vacuous)", function() {
-    expect(String(sessionId)).to.have.length.above(0);
+    expect(sessionId).to.be.a("string").and.not.empty;
   });
   test("returns 200 with exactly one row for the session", function() {
     expect(res.getStatus()).to.equal(200);
