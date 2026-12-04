@@ -24,7 +24,7 @@ def test_set_current_span_attributes_mirrors_langfuse_keys(monkeypatch):
 
     import opentelemetry.trace as otel_trace
 
-    monkeypatch.setattr(otel_trace, "get_current_span", lambda: fake_span)
+    monkeypatch.setattr(otel_trace, "get_current_span", lambda *_a, **_k: fake_span)
     # _tracer must be truthy so set_current_span_attributes doesn't short-circuit
     monkeypatch.setattr(telemetry, "_tracer", MagicMock())
 
@@ -571,7 +571,7 @@ def test_log_call_emits_input_for_self_only_methods(monkeypatch):
     fake_span.is_recording.return_value = True
     import opentelemetry.trace as otel_trace
 
-    monkeypatch.setattr(otel_trace, "get_current_span", lambda: fake_span)
+    monkeypatch.setattr(otel_trace, "get_current_span", lambda *_a, **_k: fake_span)
     monkeypatch.setattr(telemetry, "_tracer", MagicMock())
 
     class _Thing:
@@ -602,7 +602,7 @@ def test_log_call_emits_output_for_none_returning_function(monkeypatch):
     fake_span.is_recording.return_value = True
     import opentelemetry.trace as otel_trace
 
-    monkeypatch.setattr(otel_trace, "get_current_span", lambda: fake_span)
+    monkeypatch.setattr(otel_trace, "get_current_span", lambda *_a, **_k: fake_span)
     monkeypatch.setattr(telemetry, "_tracer", MagicMock())
 
     @log_call(logger=logging.getLogger("audittrace.tests.none_return"))
@@ -632,7 +632,7 @@ def test_set_current_span_attributes_skips_none_values(monkeypatch):
     fake_span.is_recording.return_value = True
     import opentelemetry.trace as otel_trace
 
-    monkeypatch.setattr(otel_trace, "get_current_span", lambda: fake_span)
+    monkeypatch.setattr(otel_trace, "get_current_span", lambda *_a, **_k: fake_span)
     monkeypatch.setattr(telemetry, "_tracer", MagicMock())
 
     telemetry.set_current_span_attributes({"input.value": "the input"})
@@ -840,7 +840,7 @@ def test_log_call_payload_opt_out_keeps_span_but_drops_input_and_output(monkeypa
 
     import opentelemetry.trace as otel_trace
 
-    monkeypatch.setattr(otel_trace, "get_current_span", lambda: fake_span)
+    monkeypatch.setattr(otel_trace, "get_current_span", lambda *_a, **_k: fake_span)
     monkeypatch.setattr(telemetry, "_tracer", fake_tracer)
 
     @log_call(
