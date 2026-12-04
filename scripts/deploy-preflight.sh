@@ -97,16 +97,16 @@ for _vf in ${VALUES_FILES[@]+"${VALUES_FILES[@]}"}; do
     VALUES_ARGS+=(-f "$_vf")
 done
 
-if [ "${#VALUES_ARGS[@]}" -gt 0 ] && [ -n "$EXPLICIT_TAG" ]; then
-    # The values files own the configuration, the image tag included; a tag set
-    # beside them would be silently ignored, so refuse rather than ignore it.
-    echo "[preflight] ERROR: TAG=$EXPLICIT_TAG is set together with values file(s) ${VALUES_FILES[*]}; the values files own the image tag. Unset TAG or drop the files (exit 2)" >&2
-    exit 2
-fi
 if [ "${#VALUES_ARGS[@]}" -gt 0 ]; then
     # The deploy's own configuration: no placeholders.
     LINT_SETS=()
     TEMPLATE_SETS=()
+    # The deploy sets memoryServer.image.tag on top of the overlays (runner P2), so
+    # an explicit TAG (the runner always sets one; `make deploy-preflight TAG=x`)
+    # is applied after them: honoured, never ignored. Unset or empty: the files own it.
+    if [ -n "$EXPLICIT_TAG" ]; then
+        TEMPLATE_SETS=(--set memoryServer.image.tag="$EXPLICIT_TAG")
+    fi
 else
     PLACEHOLDER_SETS=(
         --set vault.enabled=true --set secrets.minio.secretKey=preflight

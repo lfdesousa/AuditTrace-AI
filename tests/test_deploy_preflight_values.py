@@ -70,6 +70,10 @@ sys.exit(1)
 """
 
 
+class _CapturedError(Exception):
+    """Raised by the capturing stand-in for the runner's subprocess seam."""
+
+
 @dataclass
 class Result:
     proc: subprocess.CompletedProcess[str]
@@ -133,6 +137,29 @@ def rig(tmp_path: Path):
         calls = [json.loads(ln) for ln in log.read_text().splitlines() if ln]
         return Result(proc, calls)
 
+    def make(*args: str) -> Result:
+        # `make deploy-preflight` from the repo root: the real Makefile target and the
+        # real script, with the recording stubs first on PATH (via BASH_ENV).
+        proc = subprocess.run(
+            ["make", "--no-print-directory", *args],
+            capture_output=True,
+            text=True,
+            env=hermetic_env(
+                {
+                    "PATH": "/usr/bin:/bin",
+                    "BASH_ENV": str(bash_env),
+                    "HOME": str(tmp_path),
+                    "STUB_LOG": str(log),
+                    "PREFLIGHT_TMPDIR": str(scratch),
+                }
+            ),
+            cwd=REPO_ROOT,
+            timeout=120,
+        )
+        calls = [json.loads(ln) for ln in log.read_text().splitlines() if ln]
+        return Result(proc, calls)
+
+    run.make = make  # type: ignore[attr-defined]
     run.dir = tmp_path  # type: ignore[attr-defined]
     return run
 
@@ -194,14 +221,54 @@ class TestValuesFileArguments:
         assert rig("-f").proc.returncode == 2
         assert rig("--bogus").proc.returncode == 2
 
-    def test_a_tag_with_values_files_fails_closed_naming_both(self, rig) -> None:
-        # A tag set beside the operator's values files would be silently ignored
-        # (the files own the configuration); refuse instead of ignoring it.
+    def test_a_tag_beside_values_files_is_applied_after_them(self, rig) -> None:
+        # The deploy sets memoryServer.image.tag on top of the overlays (P2), so the
+        # preflight renders the same: the tag is honoured, never ignored, never refused.
         a = _values(rig, "a.yaml")
         res = rig("-f", a, env={"TAG": "tag-x"})
-        assert res.proc.returncode == 2, res.out
-        assert "TAG" in res.proc.stderr and "values file" in res.proc.stderr
-        assert res.calls == [], "nothing may run once the conflict is found"
+        assert res.proc.returncode == 0, res.out
+        tmpl = res.helm("template")
+        assert tmpl[tmpl.index("-f") :][:2] == ["-f", a]
+        assert "memoryServer.image.tag=tag-x" in tmpl
+        assert tmpl.index("memoryServer.image.tag=tag-x") > tmpl.index(a)
+        for key in PLACEHOLDER_KEYS:
+            assert key not in tmpl, "the overlays own the configuration"
+
+    def test_the_runners_own_argv_and_env_pass_the_real_script(
+        self, rig, tmp_path, monkeypatch
+    ) -> None:
+        # Drive the REAL DeployRunner.phase_preflight to capture the exact argv and
+        # env it hands the script (TAG always set: image_tag is required), then run
+        # the real script with them. A refusal of TAG-with-overlays fails here.
+        from scripts.deploy import runner
+
+        a, b = _values(rig, "a.yaml"), _values(rig, "b.yaml")
+        seen: dict[str, object] = {}
+
+        def capture(cmd, env=None, **_kw):
+            seen["cmd"], seen["env"] = list(cmd), dict(env or {})
+            raise _CapturedError  # stop here: the phases after the script are not under test
+
+        monkeypatch.setattr(runner, "_run", capture)
+        cfg = runner.DeployConfig(
+            target_version="v1.36.0-rc1",
+            out_dir=tmp_path / "runs",
+            values_files=(Path(a), Path(b)),
+        )
+        with pytest.raises(_CapturedError):
+            runner.DeployRunner(cfg).phase_preflight()
+        cmd, env = seen["cmd"], seen["env"]
+        assert cmd[0] == "bash" and cmd[2:] == ["-f", a, "-f", b]
+        assert env["TAG"] == cfg.image_tag != ""
+        res = rig(*cmd[2:], env=env)
+        assert res.proc.returncode == 0, res.out
+        assert f"memoryServer.image.tag={cfg.image_tag}" in res.helm("template")
+
+    def test_make_deploy_preflight_with_a_tag_passes(self, rig) -> None:
+        vf = _values(rig, "overlay.yaml")
+        res = rig.make("deploy-preflight", "TAG=tag-x", f"VALUES_FILE={vf}")
+        assert res.proc.returncode == 0, res.out
+        assert "memoryServer.image.tag=tag-x" in res.helm("template")
 
     def test_an_empty_tag_with_values_files_is_not_a_conflict(self, rig) -> None:
         # `make deploy-preflight` always passes TAG="$(TAG)": empty when unset.
