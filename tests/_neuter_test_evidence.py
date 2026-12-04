@@ -37,5 +37,36 @@ def evidence_dir_for(tmp_path: Path, name: str = "ev", *, create: bool = True) -
     return d
 
 
+_OWNER = ROOT / ".owner-pid"
+
+
+def _owner_is_alive() -> bool:
+    """True when another LIVE process has claimed the root (its pid is in ``_OWNER``)."""
+    try:
+        pid = int(_OWNER.read_text().strip())
+    except (OSError, ValueError):
+        return False
+    if pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)  # signal 0: existence check only, nothing is delivered
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # exists, owned by another user
+    return True
+
+
 def cleanup_root() -> None:
+    """Wipe last run's evidence and claim the root, unless a live process owns it.
+
+    A pytest session a test starts from the repo root (a child) also runs the repo's
+    conftest without ``workerinput``; it must not delete the evidence the owning
+    session's xdist workers are using right now. The owner is the outermost session
+    (it finds no live owner, wipes, and writes its pid); a child finds that live pid
+    and leaves the root alone."""
+    if _owner_is_alive():
+        return
     shutil.rmtree(ROOT, ignore_errors=True)
+    ROOT.mkdir(parents=True, exist_ok=True)
+    _OWNER.write_text(str(os.getpid()))

@@ -85,3 +85,38 @@ def test_only_the_controller_or_serial_process_cleans_the_evidence_root(monkeypa
 
     conftest.pytest_configure(SimpleNamespace())  # type: ignore[arg-type]
     assert calls == [1]
+
+
+def test_a_child_pytest_session_does_not_wipe_the_controllers_evidence_root():
+    """A pytest session a test starts from the repo root (cwd = repo root, the repo's
+    conftest, no ``workerinput``) used to run ``cleanup_root`` and delete the
+    evidence the other xdist workers were using right now. Only the session that
+    owns the root may clean it.
+    Neuter: make ``cleanup_root`` unconditional -> the sentinel is gone and this
+    goes RED."""
+    from tests._hermetic_env import hermetic_env
+
+    sentinel = ROOT / "gw-sentinel" / "child-session-probe" / "ev" / "kept.jsonl"
+    sentinel.parent.mkdir(parents=True, exist_ok=True)
+    sentinel.write_text("{}\n")
+    try:
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "tests/test_neuter_test_evidence_helper.py",
+                "--collect-only",
+                "-q",
+                "-o",
+                "addopts=",
+            ],
+            cwd=ROOT.parent,
+            env=hermetic_env(),
+            check=True,
+            capture_output=True,
+            timeout=300,
+        )
+        assert sentinel.exists(), "a child session wiped the evidence root"
+    finally:
+        shutil.rmtree(sentinel.parents[2], ignore_errors=True)
