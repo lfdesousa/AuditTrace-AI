@@ -1040,6 +1040,50 @@ class TestPersistOrEnqueueBranch:
         }
 
     @pytest.mark.asyncio
+    async def test_a_client_disconnect_during_the_enqueue_does_not_cancel_it(
+        self, _async_persist_on
+    ):
+        """The success row of an async-mode turn exists only as the enqueue: a
+        disconnect cancels the response task (an anyio scope, level-triggered), and
+        an enqueue cancelled mid-await would leave the turn with no row at all. The
+        enqueue is shielded; the cancel is delivered after it.
+        Neuter: remove the shield around ``producer.enqueue`` -> ``done`` stays False."""
+        import anyio
+
+        from audittrace.routes.chat import _persist_or_enqueue
+        from audittrace.services import async_persist as ap
+
+        class _GatedProducer:
+            def __init__(self) -> None:
+                self.started = asyncio.Event()
+                self.release = asyncio.Event()
+                self.done = False
+
+            async def enqueue(self, *, kwargs, pending_tool_calls):
+                self.started.set()
+                await self.release.wait()
+                self.done = True
+                return "1-0"
+
+        producer = _GatedProducer()
+        ap.install_test_producer(producer)  # type: ignore[arg-type]
+        try:
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(
+                    lambda: _persist_or_enqueue(
+                        persist_mode="async",
+                        pending_tool_calls=None,
+                        **self._persist_kwargs(),
+                    )
+                )
+                await producer.started.wait()
+                tg.cancel_scope.cancel()  # the disconnect, mid-enqueue
+                producer.release.set()
+        finally:
+            ap.reset_for_tests()
+        assert producer.done, "the cancel reached the enqueue and lost the row"
+
+    @pytest.mark.asyncio
     async def test_async_mode_enqueues_and_skips_the_inline_db_write(
         self, client, _async_persist_on
     ):

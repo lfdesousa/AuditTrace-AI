@@ -814,10 +814,13 @@ async def _persist_or_enqueue(
 
         try:
             producer = get_async_persist_producer()
-            stream_id = await producer.enqueue(
-                kwargs=kwargs,
-                pending_tool_calls=pending_tool_calls,
-            )
+            # Shielded like the sync write (``_shielded``): in async mode the enqueue
+            # IS the audit row, and a client that leaves cancels this task.
+            with anyio.CancelScope(shield=True):
+                stream_id = await producer.enqueue(
+                    kwargs=kwargs,
+                    pending_tool_calls=pending_tool_calls,
+                )
         except Exception:  # pragma: no cover - defensive
             stream_id = None
         if stream_id is not None:
