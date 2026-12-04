@@ -162,11 +162,13 @@ echo "   namespace=${NAMESPACE} release=${RELEASE} keycloak-pod=${KC_POD}"
 
 # ----- Authenticate kcadm -----
 echo "▶ Authenticating to Keycloak admin..."
+# The admin password goes to kcadm on STDIN (it prompts for it when no
+# --password is given), never on an argv: not the host's, kubectl's or the pod's.
 kcadm config credentials \
   --server http://localhost:8080 \
   --realm master \
   --user admin \
-  --password "${KEYCLOAK_ADMIN_PASSWORD}" >/dev/null
+  <<<"${KEYCLOAK_ADMIN_PASSWORD}" >/dev/null
 echo "  ✓ authenticated"
 
 # ----- Render the identity provider JSON -----

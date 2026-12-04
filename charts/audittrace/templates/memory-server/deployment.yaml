@@ -154,10 +154,25 @@ spec:
             # default credential chain reads the EKS-injected
             # AWS_WEB_IDENTITY_TOKEN_FILE + AWS_ROLE_ARN env vars instead.
             {{- if not .Values.objectStorage.aws.useIRSA }}
+            {{- if .Values.objectStorage.aws.existingSecret }}
+            # existingSecret: the pair is read from an operator-created Secret
+            # (never a literal in the pod spec or the Helm release record).
+            - name: AUDITTRACE_AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.objectStorage.aws.existingSecret | quote }}
+                  key: {{ .Values.objectStorage.aws.existingSecretKeys.accessKeyId | quote }}
+            - name: AUDITTRACE_AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.objectStorage.aws.existingSecret | quote }}
+                  key: {{ .Values.objectStorage.aws.existingSecretKeys.secretAccessKey | quote }}
+            {{- else }}
             - name: AUDITTRACE_AWS_ACCESS_KEY_ID
               value: {{ .Values.objectStorage.aws.accessKeyId | quote }}
             - name: AUDITTRACE_AWS_SECRET_ACCESS_KEY
               value: {{ .Values.objectStorage.aws.secretAccessKey | quote }}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- if and .Values.istio.enabled .Values.console.enabled (eq .Values.istio.mtls.mode "STRICT") }}
@@ -183,13 +198,13 @@ spec:
             - name: AUDITTRACE_JWT_AUDIENCE
               value: "audittrace-server"
             - name: AUDITTRACE_LLAMA_URL
-              value: "http://{{ .Release.Name }}-llm-chat:{{ .Values.externalLLM.chat.port }}/v1"
+              value: {{ .Values.externalLLM.chat.baseUrl | default (printf "http://%s-llm-chat:%v/v1" .Release.Name .Values.externalLLM.chat.port) | quote }}
             # ADR-047 — embedding always runs on the dedicated nomic server
             # (the gateway hosts no in-process model). 768-dim.
             - name: AUDITTRACE_EMBED_URL
-              value: "http://{{ .Release.Name }}-llm-embed:{{ .Values.externalLLM.embed.port }}/v1"
+              value: {{ .Values.externalLLM.embed.baseUrl | default (printf "http://%s-llm-embed:%v/v1" .Release.Name .Values.externalLLM.embed.port) | quote }}
             - name: AUDITTRACE_SUMMARIZER_URL
-              value: "http://{{ .Release.Name }}-llm-summarizer:{{ .Values.externalLLM.summarizer.port }}/v1"
+              value: {{ .Values.externalLLM.summarizer.baseUrl | default (printf "http://%s-llm-summarizer:%v/v1" .Release.Name .Values.externalLLM.summarizer.port) | quote }}
             # FLEET-ROUTE (Phase 1) + FLEET-ROUTE-ENABLE (2026-08-06):
             # model-field routing for the chat path. JSON object,
             # prefix-matched against the request `model` by

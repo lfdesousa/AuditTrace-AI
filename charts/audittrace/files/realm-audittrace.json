@@ -1098,19 +1098,12 @@
   "identityProviderMappers": [],
   "users": [
     {
-      "username": "luis",
+      "username": "demo-user",
       "enabled": true,
       "emailVerified": true,
-      "firstName": "Luis Filipe",
-      "lastName": "de Sousa",
-      "email": "lde.sousa@gmail.com",
-      "credentials": [
-        {
-          "type": "password",
-          "value": "change-me-on-first-login",
-          "temporary": true
-        }
-      ],
+      "firstName": "Demo",
+      "lastName": "User",
+      "email": "demo-user@example.invalid",
       "realmRoles": [
         "default-roles-audittrace"
       ]

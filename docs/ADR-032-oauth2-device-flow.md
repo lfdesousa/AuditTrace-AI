@@ -229,3 +229,16 @@ password in the realm.
   successful / failed logins. Surfacing those in the
   observability-stack (now its own repo) would close the
   "who logged in when" gap.
+
+## Addendum (2026-12-02): no shipped file carries a default password
+
+This note is added; nothing above it is rewritten. The "Shipped temporary
+password in realm JSON" caveat above describes the original dev import and no
+longer holds anywhere: the Helm chart realm
+(`charts/audittrace/files/realm-audittrace.json`) and the Docker Compose realm
+(`keycloak/realm-audittrace.json`) seed the user with **no `credentials`**, and
+`scripts/setup-human-user.sh` has no default temporary password (it requires one
+in `AUDITTRACE_HUMAN_TEMP_PASSWORD` or at a prompt, and never prints it back).
+A fresh install reachable from the internet must not carry a published
+password. The first password is set in the Keycloak admin console. Existing
+installs do not change: the realm import runs on the first start only.

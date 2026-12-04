@@ -100,7 +100,7 @@ KEYCLOAK_ADMIN_PASSWORD=admin scripts/setup-human-user.sh
 
 This creates:
 - Public client `audittrace-opencode` with Device Flow enabled
-- Realm user `luis` with a temporary password
+- Realm user `demo-user` with a temporary password
 - Audience mapper for `audittrace-server`
 
 ## Step 8: Device Flow login
@@ -109,7 +109,7 @@ This creates:
 scripts/audittrace-login
 ```
 
-Follow the URL in your browser, log in as `luis`, change the temporary
+Follow the URL in your browser, log in as `demo-user`, change the temporary
 password, and approve the consent screen. Tokens are saved to
 `~/.config/audittrace/tokens.json`.
 

@@ -127,12 +127,25 @@ if [[ -z "${CLIENT_SECRET}" ]]; then
     exit 1
 fi
 
+# curl_cfg_quote VALUE — VALUE escaped for a double-quoted curl config string.
+# The client secret goes to curl through a config file descriptor (`-K <(...)`),
+# so the argv carries only /dev/fd/N, never the secret.
+curl_cfg_quote() {
+    local v="$1"
+    v="${v//\\/\\\\}"
+    v="${v//\"/\\\"}"
+    v="${v//$'\t'/\\t}"
+    v="${v//$'\n'/\\n}"
+    v="${v//$'\r'/\\r}"
+    printf '%s' "$v"
+}
+
 RESPONSE=$(curl -sS --fail-with-body \
     -X POST "${KEYCLOAK_URL}/realms/${REALM}/protocol/openid-connect/token" \
     -H "Content-Type: application/x-www-form-urlencoded" \
     -d "grant_type=client_credentials" \
     -d "client_id=${CLIENT_ID}" \
-    -d "client_secret=${CLIENT_SECRET}" \
+    -K <(printf 'data-urlencode = "client_secret=%s"\n' "$(curl_cfg_quote "${CLIENT_SECRET}")") \
     -d "scope=${SCOPE}")
 
 echo "${RESPONSE}" | python3 -c "import sys, json; print(json.load(sys.stdin)['access_token'])"

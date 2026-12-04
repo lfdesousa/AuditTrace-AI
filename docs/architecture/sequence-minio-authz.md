@@ -19,7 +19,7 @@ sequenceDiagram
     Agent->>Proxy: "what ADRs exist?" (Bearer JWT)
 
     Proxy->>KC: validate JWT (JWKS cached)
-    KC-->>Proxy: UserContext(user_id="kc-luis-001", is_admin=true)
+    KC-->>Proxy: UserContext(user_id="kc-demo-user-001", is_admin=true)
 
     Note over Proxy: Shared content path -<br/>no user_id prefix
 
@@ -47,12 +47,12 @@ sequenceDiagram
     Agent->>Proxy: "search my research papers" (Bearer JWT)
 
     Proxy->>KC: validate JWT (JWKS cached)
-    KC-->>Proxy: UserContext(user_id="kc-luis-001", is_admin=false)
+    KC-->>Proxy: UserContext(user_id="kc-demo-user-001", is_admin=false)
 
     Note over Proxy: Private content path -<br/>prefix = user_context.user_id
 
-    Proxy->>MinIO: list_objects("memory-private", prefix="kc-luis-001/ai-research/")
-    MinIO-->>Proxy: [kc-luis-001/ai-research/main.pdf, ...]
+    Proxy->>MinIO: list_objects("memory-private", prefix="kc-demo-user-001/ai-research/")
+    MinIO-->>Proxy: [kc-demo-user-001/ai-research/main.pdf, ...]
 
     Note over Proxy: User kc-maria-002 would get<br/>prefix="kc-maria-002/ai-research/"<br/>and see only her own files
 
@@ -79,7 +79,7 @@ sequenceDiagram
     Note over Proxy: Admin path -<br/>no prefix restriction
 
     Proxy->>MinIO: list_objects("memory-private", prefix="")
-    MinIO-->>Proxy: [kc-luis-001/..., kc-maria-002/..., ...]
+    MinIO-->>Proxy: [kc-demo-user-001/..., kc-maria-002/..., ...]
 
     Proxy-->>Admin: all users' content visible
 ```

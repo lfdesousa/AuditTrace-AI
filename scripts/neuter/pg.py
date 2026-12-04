@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import socket
 import subprocess
 import time
@@ -131,7 +132,7 @@ def start_container(
         "--name",
         name,
         "-e",
-        f"POSTGRES_PASSWORD={password}",
+        "POSTGRES_PASSWORD",  # no value: docker copies it from OUR environment
         "-e",
         f"POSTGRES_DB={db}",
         "-p",
@@ -144,7 +145,14 @@ def start_container(
         cmd += ["--tmpfs", "/var/lib/postgresql"]
     cmd += [tag, *NONDURABLE_FLAGS]
     try:
-        subprocess.run(cmd, check=True, capture_output=True, timeout=120)
+        # The password rides in the child's environment, never on its argv.
+        subprocess.run(
+            cmd,
+            check=True,
+            capture_output=True,
+            timeout=120,
+            env={**os.environ, "POSTGRES_PASSWORD": password},
+        )
     except FileNotFoundError as exc:
         raise DockerUnavailableError(
             "docker binary not found on PATH -- install docker or pass "

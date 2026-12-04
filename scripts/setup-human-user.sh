@@ -18,12 +18,14 @@
 #
 # Creates (if missing):
 #   • Public client ``audittrace-opencode`` with Device Flow enabled
-#   • Realm user ``luis`` with a temporary password
+#   • The realm user you name (AUDITTRACE_HUMAN_USER, _EMAIL, _FIRST_NAME and
+#     _LAST_NAME: all required, no personal default is shipped) with a temporary
+#     password YOU supply (AUDITTRACE_HUMAN_TEMP_PASSWORD, or a prompt; no
+#     default is shipped)
 #   • Audience mapper (aud=audittrace-server) on the client
 #
-# Prints the client-id, the user-id, and the temporary password to
-# stdout — capture them in your notes, then complete the password
-# reset via the Device Flow login screen.
+# Prints the client-id and the user-id to stdout (never the password);
+# the user completes the password reset via the Device Flow login screen.
 
 set -euo pipefail
 
@@ -33,9 +35,11 @@ REALM="${KEYCLOAK_REALM:-audittrace}"
 ADMIN_USER="${KEYCLOAK_ADMIN_USER:-admin}"
 ADMIN_PASSWORD="${KEYCLOAK_ADMIN_PASSWORD:-}"
 CLIENT_ID="${CLIENT_ID:-audittrace-opencode}"
-USERNAME="${AUDITTRACE_HUMAN_USER:-luis}"
-USER_EMAIL="${AUDITTRACE_HUMAN_EMAIL:-lde.sousa@gmail.com}"
-TEMP_PASSWORD="${AUDITTRACE_HUMAN_TEMP_PASSWORD:-change-me-on-first-login}"
+USERNAME="${AUDITTRACE_HUMAN_USER:-}"
+USER_EMAIL="${AUDITTRACE_HUMAN_EMAIL:-}"
+USER_FIRST_NAME="${AUDITTRACE_HUMAN_FIRST_NAME:-}"
+USER_LAST_NAME="${AUDITTRACE_HUMAN_LAST_NAME:-}"
+TEMP_PASSWORD="${AUDITTRACE_HUMAN_TEMP_PASSWORD:-}"
 
 require() {
   command -v "$1" >/dev/null 2>&1 || {
@@ -61,13 +65,56 @@ if [[ -z "$ADMIN_PASSWORD" ]]; then
   exit 3
 fi
 
+# The user's identity has NO default either: a public script must not carry
+# a real person's name or address. Checked before any network call.
+for _var in AUDITTRACE_HUMAN_USER AUDITTRACE_HUMAN_EMAIL \
+  AUDITTRACE_HUMAN_FIRST_NAME AUDITTRACE_HUMAN_LAST_NAME; do
+  _val="${!_var:-}"
+  if [[ -z "${_val//[[:space:]]/}" ]]; then
+    echo "error: $_var not set" >&2
+    echo "(no default is shipped: export the user's username, e-mail," >&2
+    echo " first name and last name before running)" >&2
+    exit 2
+  fi
+done
+
+# The temporary password has NO default: a published default is a known
+# credential. Supply it in AUDITTRACE_HUMAN_TEMP_PASSWORD, or type it at the
+# prompt (terminal only, not echoed). A blank or whitespace-only value counts
+# as unset. Checked before any network call.
+if [[ -z "${TEMP_PASSWORD//[[:space:]]/}" ]]; then
+  if [[ -t 0 ]]; then
+    read -r -s -p "Temporary password for '$USERNAME' (not echoed): " TEMP_PASSWORD
+    echo >&2
+  fi
+  if [[ -z "${TEMP_PASSWORD//[[:space:]]/}" ]]; then
+    echo "error: AUDITTRACE_HUMAN_TEMP_PASSWORD not set" >&2
+    echo "(no default is shipped: export a temporary password of your choice," >&2
+    echo " or run on a terminal to be prompted; the user must change it at first login)" >&2
+    exit 2
+  fi
+fi
+
 # ───────────────────────── master-realm admin token ─────────────────
+
+# curl_cfg_quote VALUE — VALUE escaped for a double-quoted curl config string.
+# Secrets go to curl through a config file descriptor (`-K <(...)`), so the argv
+# carries only /dev/fd/N, never the secret.
+curl_cfg_quote() {
+  local v="$1"
+  v="${v//\\/\\\\}"
+  v="${v//\"/\\\"}"
+  v="${v//$'\t'/\\t}"
+  v="${v//$'\n'/\\n}"
+  v="${v//$'\r'/\\r}"
+  printf '%s' "$v"
+}
 
 log "requesting admin token from master realm"
 ADMIN_TOKEN="$(curl "${CURL_OPTS[@]}" -s -S --fail \
   -d "client_id=admin-cli" \
   -d "username=$ADMIN_USER" \
-  -d "password=$ADMIN_PASSWORD" \
+  -K <(printf 'data-urlencode = "password=%s"\n' "$(curl_cfg_quote "$ADMIN_PASSWORD")") \
   -d "grant_type=password" \
   "$KEYCLOAK_BASE/realms/master/protocol/openid-connect/token" \
   | jq -r '.access_token')"
@@ -77,13 +124,17 @@ if [[ -z "$ADMIN_TOKEN" || "$ADMIN_TOKEN" == "null" ]]; then
   exit 4
 fi
 
-AUTH_H=(-H "Authorization: Bearer $ADMIN_TOKEN")
+# curl with the admin bearer token supplied as a config on a file descriptor
+# (-K <(...)): the argv carries /dev/fd/N, never the token.
+curl_admin() {
+  curl "${CURL_OPTS[@]}" -K <(printf 'header = "Authorization: Bearer %s"\n' "$(curl_cfg_quote "$ADMIN_TOKEN")") "$@"
+}
 JSON_H=(-H "Content-Type: application/json")
 
 # ──────────────────────────── client ────────────────────────────────
 
 log "checking whether client '$CLIENT_ID' exists"
-CLIENT_JSON="$(curl "${CURL_OPTS[@]}" -s -S "${AUTH_H[@]}" \
+CLIENT_JSON="$(curl_admin -s -S \
   "$KEYCLOAK_BASE/admin/realms/$REALM/clients?clientId=$CLIENT_ID")"
 CLIENT_UUID="$(echo "$CLIENT_JSON" | jq -r '.[0].id // empty')"
 
@@ -113,11 +164,11 @@ if [[ -z "$CLIENT_UUID" ]]; then
       "memory:semantic:read"
     ]
   }')"
-  curl "${CURL_OPTS[@]}" -s -S --fail -X POST \
-    "${AUTH_H[@]}" "${JSON_H[@]}" \
+  curl_admin -s -S --fail -X POST \
+    "${JSON_H[@]}" \
     -d "$CLIENT_PAYLOAD" \
     "$KEYCLOAK_BASE/admin/realms/$REALM/clients" > /dev/null
-  CLIENT_UUID="$(curl "${CURL_OPTS[@]}" -s -S "${AUTH_H[@]}" \
+  CLIENT_UUID="$(curl_admin -s -S \
     "$KEYCLOAK_BASE/admin/realms/$REALM/clients?clientId=$CLIENT_ID" \
     | jq -r '.[0].id')"
   log "client uuid: $CLIENT_UUID"
@@ -135,8 +186,8 @@ if [[ -z "$CLIENT_UUID" ]]; then
       "access.token.claim": "true"
     }
   }'
-  curl "${CURL_OPTS[@]}" -s -S --fail -X POST \
-    "${AUTH_H[@]}" "${JSON_H[@]}" \
+  curl_admin -s -S --fail -X POST \
+    "${JSON_H[@]}" \
     -d "$MAPPER_PAYLOAD" \
     "$KEYCLOAK_BASE/admin/realms/$REALM/clients/$CLIENT_UUID/protocol-mappers/models" > /dev/null
 else
@@ -146,30 +197,32 @@ fi
 # ──────────────────────────── user ──────────────────────────────────
 
 log "checking whether user '$USERNAME' exists"
-USER_JSON="$(curl "${CURL_OPTS[@]}" -s -S "${AUTH_H[@]}" \
+USER_JSON="$(curl_admin -s -S \
   "$KEYCLOAK_BASE/admin/realms/$REALM/users?username=$USERNAME&exact=true")"
 USER_ID="$(echo "$USER_JSON" | jq -r '.[0].id // empty')"
 
 if [[ -z "$USER_ID" ]]; then
   log "creating user '$USERNAME'"
-  USER_PAYLOAD="$(jq -n \
+  USER_PAYLOAD="$(TEMP_PW="$TEMP_PASSWORD" jq -n \
     --arg username "$USERNAME" \
     --arg email "$USER_EMAIL" \
-    --arg pw "$TEMP_PASSWORD" \
+    --arg first "$USER_FIRST_NAME" \
+    --arg last "$USER_LAST_NAME" \
     '{
       username: $username,
       email: $email,
-      firstName: "Luis Filipe",
-      lastName: "de Sousa",
+      firstName: $first,
+      lastName: $last,
       enabled: true,
       emailVerified: true,
-      credentials: [{type: "password", value: $pw, temporary: true}]
+      credentials: [{type: "password", value: $ENV.TEMP_PW, temporary: true}]
     }')"
-  curl "${CURL_OPTS[@]}" -s -S --fail -X POST \
-    "${AUTH_H[@]}" "${JSON_H[@]}" \
-    -d "$USER_PAYLOAD" \
+  # The payload carries the temporary password: it goes in on STDIN, never -d.
+  printf '%s' "$USER_PAYLOAD" | curl_admin -s -S --fail -X POST \
+    "${JSON_H[@]}" \
+    --data-binary @- \
     "$KEYCLOAK_BASE/admin/realms/$REALM/users" > /dev/null
-  USER_ID="$(curl "${CURL_OPTS[@]}" -s -S "${AUTH_H[@]}" \
+  USER_ID="$(curl_admin -s -S \
     "$KEYCLOAK_BASE/admin/realms/$REALM/users?username=$USERNAME&exact=true" \
     | jq -r '.[0].id')"
   log "user id: $USER_ID"
@@ -185,7 +238,7 @@ cat <<EOF
 
   Client:      $CLIENT_ID  (uuid=$CLIENT_UUID)
   User:        $USERNAME   (id=$USER_ID)
-  Temp pw:     $TEMP_PASSWORD  (will be forced to reset on first login)
+  Password:    the temporary one you supplied (must be changed at first login)
 
   Test it:
     scripts/audittrace-login

@@ -95,7 +95,7 @@ By design, **everything but the human browser approval runs in-VPC** on a dedica
 The operator runs the Device Flow once from the runner; Keycloak issues a scoped JWT. The token is verified — without printing the credential — by decoding only its claims:
 
 ```
-user=luis   iss=<cloud Keycloak realm>/realms/audittrace
+user=demo-user   iss=<cloud Keycloak realm>/realms/audittrace
 scopes= openid memory:episodic:read memory:procedural:read memory:semantic:read
         memory:conversational:read-own memory:episodic:write
         audittrace:context audittrace:query audittrace:audit

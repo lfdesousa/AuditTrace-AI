@@ -33,8 +33,11 @@ case "$1" in
   inspect)
     f="$FAKE_DIR/inspect-${@: -1}"
     if [ -f "$f" ]; then cat "$f"; exit 0; fi
+    echo "${FAKE_INSPECT_ERR:-}" >&2
     exit 1 ;;
-  rm) exit 0 ;;
+  rm)
+    if [ -n "${FAKE_RM_ERR:-}" ]; then echo "$FAKE_RM_ERR" >&2; exit 1; fi
+    exit 0 ;;
 esac
 exit 1
 """
@@ -221,6 +224,64 @@ def test_reaper_does_nothing_when_its_own_identity_is_unreadable(
     assert _calls(fake_docker) == []
 
 
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "Error response from daemon: removal of container {c} is already in progress",
+        "Error response from daemon: No such container: {c}",
+    ],
+    ids=["removal-in-progress", "no-such-container"],
+)
+def test_a_removal_lost_to_another_sessions_reaper_counts_as_removed(
+    fake_docker: Path, monkeypatch: pytest.MonkeyPatch, stderr: str
+):
+    """Neuter: treat every non-zero ``rm`` as a failure -> kept, not reaped."""
+    boot_id, pidns, _, start = _own_label().split(":")
+    gone = int(Path("/proc/sys/kernel/pid_max").read_text()) + 1
+    cid = "a" * 12
+    (fake_docker / "ps").write_text(cid + "\n")
+    _container(
+        fake_docker, cid, "audittrace-dead-pg-1", f"{boot_id}:{pidns}:{gone}:{start}"
+    )
+    monkeypatch.setenv("FAKE_RM_ERR", stderr.format(c=cid))
+    report = reap_dead_owner_containers(emit=lambda _line: None)
+    assert (report.reaped, report.kept) == (1, 0)
+    assert "removed concurrently" in "\n".join(report.lines)
+
+
+def test_any_other_removal_failure_is_still_a_kept_container(
+    fake_docker: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Control: only the two "already gone" messages are forgiven."""
+    boot_id, pidns, _, start = _own_label().split(":")
+    gone = int(Path("/proc/sys/kernel/pid_max").read_text()) + 1
+    cid = "b" * 12
+    (fake_docker / "ps").write_text(cid + "\n")
+    _container(
+        fake_docker, cid, "audittrace-dead-pg-1", f"{boot_id}:{pidns}:{gone}:{start}"
+    )
+    monkeypatch.setenv("FAKE_RM_ERR", "Error response from daemon: permission denied")
+    report = reap_dead_owner_containers(emit=lambda _line: None)
+    assert (report.reaped, report.kept) == (0, 1)
+    assert f"kept {cid[:12]} audittrace-dead-pg-1 rm failed" in "\n".join(report.lines)
+
+
+def test_a_container_removed_between_listing_and_inspect_is_gone_not_kept(
+    fake_docker: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cid = "c" * 12
+    (fake_docker / "ps").write_text(cid + "\n")
+    monkeypatch.setenv("FAKE_INSPECT_ERR", f"Error: No such object: {cid}")
+    report = reap_dead_owner_containers(emit=lambda _line: None)
+    assert (report.reaped, report.kept) == (0, 1), "an unrelated inspect failure"
+    monkeypatch.setenv(
+        "FAKE_INSPECT_ERR", f"Error response from daemon: No such container: {cid}"
+    )
+    report = reap_dead_owner_containers(emit=lambda _line: None)
+    assert (report.reaped, report.kept) == (0, 0)
+    assert f"gone {cid[:12]} removed by another session" in "\n".join(report.lines)
+
+
 @requires_docker
 def test_a_killed_runs_container_is_reaped_by_the_next_session_and_a_live_siblings_survives():
     """Real daemon. A child starts a labelled container and is SIGKILLed (no atexit);
@@ -266,10 +327,10 @@ def test_a_killed_runs_container_is_reaped_by_the_next_session_and_a_live_siblin
             sibling = f"audittrace-reapalive-pg-{os.getpid()}"
             report = reap_dead_owner_containers(emit=lambda _line: None)
 
-            assert report.reaped >= 1
-            assert any(
-                child_name in line for line in report.lines if line.startswith("reaped")
-            )
+            # The OUTCOME, not this call's own removal count: any other session
+            # reaps at start too, so another reaper may have removed the child's
+            # container first. Either way it is gone and the live sibling is not.
+            assert report.skipped is None, report.skipped
             assert not present(child_name)
             assert present(sibling)
     finally:

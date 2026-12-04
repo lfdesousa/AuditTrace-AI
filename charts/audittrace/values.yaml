@@ -371,6 +371,15 @@ objectStorage:
     # secrets if they ever flip useIRSA off.
     accessKeyId: ""
     secretAccessKey: ""
+    # Name of an operator-created Secret holding the static key pair. When
+    # set (and useIRSA=false) both env entries are valueFrom.secretKeyRef and
+    # no literal reaches the pod spec or the Helm release record; accessKeyId /
+    # secretAccessKey above are then ignored. Empty (default) keeps the
+    # literal-value behaviour byte-for-byte.
+    existingSecret: ""
+    existingSecretKeys:
+      accessKeyId: "access-key-id"
+      secretAccessKey: "secret-access-key"
 
 # -- External LLM (FQDN-resolved out-of-cluster host) ------------------------
 # The chart renders one `Service kind=ExternalName` per port (chat / embed /
@@ -395,12 +404,21 @@ externalLLM:
   chat:
     name: llm-chat
     port: 11435
+    # Optional full upstream base URL (e.g. https://host/path/v1). Empty
+    # (default) keeps the in-cluster http://<release>-llm-chat:<port>/v1.
+    baseUrl: ""
   embed:
     name: llm-embed
     port: 11436
+    # Optional full upstream base URL (e.g. https://host/path/v1). Empty
+    # (default) keeps the in-cluster http://<release>-llm-embed:<port>/v1.
+    baseUrl: ""
   summarizer:
     name: llm-summarizer
     port: 11437
+    # Optional full upstream base URL (e.g. https://host/path/v1). Empty
+    # (default) keeps the in-cluster http://<release>-llm-summarizer:<port>/v1.
+    baseUrl: ""
   # FLEET-ROUTE-ENABLE (2026-08-06, #229 follow-up) — addressable upstream
   # for the host `:11438` Mistral llama-server (the local sovereign fleet's
   # workhorse — project_local_sovereign_fleet_opencode). Mirrors chat/embed/
@@ -838,6 +856,10 @@ keycloak:
   # production, refresh TTL longer).
   # ─────────────────────────────────────────────────────────────────────
   hostnameUrl: "https://audittrace.local"
+  # The realm import seeds one user WITHOUT a credential: a fresh install
+  # ships no published password (an internet-exposed deploy must not). Set the
+  # first password in the Keycloak admin console (Users > the user >
+  # Credentials). The import runs on the first start only.
   externalIssuers:
     - "https://audittrace.local/realms/audittrace"
   # `audittrace-webui` Keycloak client config. The realm-import JSON at
