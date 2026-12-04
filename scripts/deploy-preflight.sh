@@ -45,6 +45,16 @@
 #   applied; the same files go to helm lint, helm template and the anti-affinity
 #   probe. With no file the behaviour is unchanged.
 #
+# Modes (#492). The strict mode above is the default and what the cloud lane uses: the
+# files ARE the configuration, so a render that lacks a required secret is refused.
+# A release that keeps its secrets and hosts as STORED Helm values (the runner upgrades
+# with --reset-then-reuse-values) has none of them in its files, so the runner selects
+#   PREFLIGHT_BASE=placeholders
+# which writes the placeholder set below as a generated values file placed FIRST (the
+# lowest precedence), then the deploy's files, then the TAG. The placeholders are never
+# --set (that would outrank the files). The file lives in a mktemp dir removed on exit.
+# Any other PREFLIGHT_BASE value is refused (exit 2). The log states the mode that ran.
+#
 # Exit codes:
 #   0 — all checks passed
 #   1 — environment problem (no helm, no kubectl, cluster unreachable)
@@ -97,6 +107,53 @@ for _vf in ${VALUES_FILES[@]+"${VALUES_FILES[@]}"}; do
     VALUES_ARGS+=(-f "$_vf")
 done
 
+PREFLIGHT_MODE="strict"
+case "${PREFLIGHT_BASE:-}" in
+    "") ;;
+    placeholders) PREFLIGHT_MODE="placeholder-base" ;;
+    *)
+        echo "[preflight] ERROR: unknown PREFLIGHT_BASE '${PREFLIGHT_BASE}' (exit 2); only 'placeholders' is accepted" >&2
+        exit 2
+        ;;
+esac
+
+if [ "$PREFLIGHT_MODE" = "placeholder-base" ]; then
+    # Written once, removed on every exit path (success, refusal, set -e failure).
+    BASE_DIR="$(mktemp -d "$PREFLIGHT_TMPDIR/preflight-base.XXXXXX")"
+    trap 'rm -rf "$BASE_DIR"' EXIT
+    BASE_FILE="$BASE_DIR/placeholders.yaml"
+    # Keep in step with PLACEHOLDER_SETS below (tests compare the two key sets).
+    cat > "$BASE_FILE" <<'YAML'
+vault:
+  enabled: true
+secrets:
+  minio:
+    secretKey: preflight
+    kmsKey: preflight
+  chromadb:
+    token: preflight
+  keycloak:
+    adminPassword: preflight
+  postgres:
+    appPassword: preflight
+    password: preflight
+  redis:
+    password: preflight
+  summariser:
+    password: preflight
+externalLLM:
+  host: preflight.invalid
+observability:
+  external:
+    langfuseHost: preflight.invalid
+    tempoHost: preflight.invalid
+    lokiHost: preflight.invalid
+YAML
+    # FIRST: lowest precedence; every deploy file (and the tag) lands on top.
+    VALUES_FILES=("$BASE_FILE" ${VALUES_FILES[@]+"${VALUES_FILES[@]}"})
+    VALUES_ARGS=(-f "$BASE_FILE" ${VALUES_ARGS[@]+"${VALUES_ARGS[@]}"})
+fi
+
 if [ "${#VALUES_ARGS[@]}" -gt 0 ]; then
     # The deploy's own configuration: no placeholders.
     LINT_SETS=()
@@ -125,7 +182,10 @@ fi
 
 echo "[preflight] === audittrace deploy pre-flight ==="
 echo "[preflight] chart=$CHART_DIR namespace=$NAMESPACE release=$RELEASE tag=$TAG"
-if [ "${#VALUES_ARGS[@]}" -gt 0 ]; then
+echo "[preflight] mode=$PREFLIGHT_MODE"
+if [ "$PREFLIGHT_MODE" = "placeholder-base" ]; then
+    echo "[preflight] values files (lowest precedence first): ${VALUES_FILES[*]} (placeholders are the base file; tag set last)"
+elif [ "${#VALUES_ARGS[@]}" -gt 0 ]; then
     echo "[preflight] values files: ${VALUES_FILES[*]} (placeholder --set list not applied)"
 fi
 
