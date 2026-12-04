@@ -815,6 +815,13 @@ minio:
 
 keycloak:
   enabled: true
+  # ensure-memory-scopes post-install/upgrade hook Job (F27). Default 290
+  # = measured laptop worst case. MUST stay below the helm --timeout of
+  # whatever runs the upgrade (deploy runner config.timeout default 300;
+  # the Infomaniak install lane uses 600, where ~590 fits). A slower rig
+  # (2x 4 vCPU k3s: ~47 kcadm JVM launches > 290 s) raises it via --set.
+  memoryScopesJob:
+    activeDeadlineSeconds: 290
   image:
     repository: quay.io/keycloak/keycloak
     tag: "24.0"

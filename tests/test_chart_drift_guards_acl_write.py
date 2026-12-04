@@ -224,6 +224,44 @@ def _render_with(*extra: str) -> list[dict]:
     ]
 
 
+_MEMORY_SCOPES_DEADLINE_KEY = "keycloak.memoryScopesJob.activeDeadlineSeconds"
+
+
+def _rendered_memory_scopes_deadline(*extra: str) -> int:
+    """``spec.activeDeadlineSeconds`` of the RENDERED ensure-memory-scopes
+    hook Job (F27: the deadline is a value, so the source text no longer
+    carries the number)."""
+    jobs = [
+        d
+        for d in _render_with(*extra)
+        if d["kind"] == "Job"
+        and d["metadata"]["name"].endswith("-ensure-memory-scopes")
+    ]
+    assert len(jobs) == 1, [j["metadata"]["name"] for j in jobs]
+    return int(jobs[0]["spec"]["activeDeadlineSeconds"])
+
+
+def _render_refusal(*extra: str) -> str:
+    cmd = [
+        "helm",
+        "template",
+        RELEASE,
+        str(CHART_DIR),
+        "-n",
+        NAMESPACE,
+        "--set",
+        "vault.enabled=true",
+        "--set",
+        "istio.enabled=true",
+        *_LINT_SECRETS,
+    ]
+    for assignment in extra:
+        cmd += ["--set", assignment]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    assert result.returncode != 0, "render unexpectedly succeeded"
+    return result.stderr
+
+
 @functools.lru_cache(maxsize=2)
 def _chart_realm_cached(enabled: bool) -> str:
     realm = _rendered_realm_json(
@@ -473,9 +511,7 @@ class TestAclE2eProvisionerDiagnosticsJobValues:
         m = re.search(r"backoffLimit:\s*(\d+)", text)
         assert m is not None
         backoff = int(m.group(1))
-        m = re.search(r"activeDeadlineSeconds:\s*(\d+)", text)
-        assert m is not None
-        deadline = int(m.group(1))
+        deadline = _rendered_memory_scopes_deadline()
         m = re.search(r"restartPolicy:\s*(\w+)", text)
         assert m is not None
         restart = m.group(1)
@@ -547,6 +583,25 @@ class TestAclE2eProvisionerDiagnosticsJobValues:
         deadline = self._job_spec()["activeDeadlineSeconds"]
         assert deadline == 290
         assert deadline < self._runner_helm_timeout_s()
+
+    def test_deadline_default_renders_290(self) -> None:
+        """F27: the value's DEFAULT stays 290 (laptop worst case)."""
+        assert _rendered_memory_scopes_deadline() == 290
+
+    def test_deadline_override_renders_the_override(self) -> None:
+        """F27: a slow rig (Infomaniak, 2x4 vCPU) raises it; the Job
+        must follow the value, not a hard-coded 290."""
+        assert (
+            _rendered_memory_scopes_deadline(f"{_MEMORY_SCOPES_DEADLINE_KEY}=590")
+            == 590
+        )
+
+    @pytest.mark.parametrize("bad", ["0", "-5", "abc"])
+    def test_deadline_non_positive_or_non_numeric_fails_render(self, bad) -> None:
+        """F27: fail closed at render, never emit a Job that dies at once
+        or an invalid manifest."""
+        stderr = _render_refusal(f"{_MEMORY_SCOPES_DEADLINE_KEY}={bad}")
+        assert "activeDeadlineSeconds" in stderr
 
     def test_deadline_closes_on_the_measured_worst_case(self) -> None:
         """F3 S2-2, deadline arithmetic corrected (review R5/should-fix
