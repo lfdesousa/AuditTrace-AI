@@ -82,6 +82,7 @@ def test_an_unforeseen_exception_gets_the_fixed_answer(
         "sub": SEAMS[seam],
         "session_id": SESSION_ID,
         "inbound_trace_id": INBOUND_TRACE_ID,
+        "route": "chat",
         "cause": events[0]["cause"],
     }
     # Gate A9: a frame chain (file:line per frame, outermost first), never the

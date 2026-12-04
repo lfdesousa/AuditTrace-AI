@@ -1,0 +1,6 @@
+Round 8 full suite: make test (RUN_TESTS_WORKERS=4) at ff5f1bc3873ab8dd913ffdddc1464ea728ab977f (tree 21c17d7caeb4a673dfeae4889c1d6f8cb0903408).
+14659 passed, 0 failed, 0 skipped (the 14657 of round 7 plus 2 new tests). Collected 14659 equals junit testcases 14659 (4 workers).
+Per-file coverage gate PASS (269 files checked; lines >= 90 percent, branches >= 90 percent on 220 files with branches). Total 99.03 percent; services/images/request.py 100 percent.
+A first run of the same tree had 1 failure, tests/test_ephemeral_reaper.py (a killed run's container not in this session's reaped list): another session's suite on the same Docker daemon reaped that container first. The file alone: 15 passed; the full rerun with no other suite running: green as above.
+CODE-INDEX at ff5f1bc3 (harness build, content_sha256 6a25cfa27a32dd76): no node named _NUL_ESCAPE; no import of re in services/images/request.py; encodable (line 77) calls _holds_nul (line 86), which calls has_nul (line 98); has_nul is also called at response_digest.py:79 and upstream.py:66; the one caller of encodable in src is routes/images.py:390.
+The secret scan over e5e4d247..ff5f1bc3: exit code 0 (22 commits scanned).

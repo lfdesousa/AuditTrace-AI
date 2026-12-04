@@ -3145,6 +3145,14 @@ _FROZEN_TRACER_ESCAPE_SITES_IN_TESTS: tuple[tuple[str, str, str], ...] = (
         "recording_tracer",
         "setattr(telemetry,_tracer)",
     ),
+    # IMAGES-AUDITED (widened BY HAND, as this guard requires): the image route's trace
+    # test needs a real SDK span for ``images.generate`` and a current trace id on the
+    # row; it installs a recording tracer and restores it (monkeypatch).
+    (
+        "tests/test_images_trace_headers.py",
+        "run",
+        "setattr(telemetry,_tracer)",
+    ),
     (
         "tests/test_log_call_redaction.py",
         "test_g5_composition_matrix_log_call_scrubs_every_combination",

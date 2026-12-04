@@ -1,0 +1,5 @@
+Round 5 determinism, the 3 changed test files (tests/test_images_route_real_postgres.py, tests/test_images_route.py, tests/test_images_route_one_row_class.py; 143 tests):
+run 1 (xdist -n 4): 143 passed
+run 2 (xdist -n 4): 143 passed
+run 3 (xdist -n 4): 143 passed
+shuffled order, seed 20261205, 143 explicit node ids (the script refuses an empty id list): 143 passed

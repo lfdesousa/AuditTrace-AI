@@ -1,0 +1,32 @@
+HEAD b593f96b5b0c9553282e745e0f6986df76c7fd63  tree b408fb346eefd3227b007d1307db392a0f537b67  (round 2 code head; evidence-only commits follow it)
+command: RUN_TESTS_WORKERS=4 PYTHONPATH=<worktree>/src make test   (the worktree's .venv and .gate-venv are symlinks to the main checkout's lock-matching venvs)
+run-tests: G5 (pre-pytest): .venv/bin/python / <venv>/bin/python3 == <dev-lock>, .gate-venv == <gate-lock>
+check-venv-matches-lock: environment == <dev-lock> (197 pins)
+check-venv-matches-lock: environment == <dev-lock> (197 pins)
+check-freeze-matches-lock: gate venv == <gate-lock> (67 pins)
+run-tests: forcing CI shape — KUBECONFIG=<tmp-shim>/nonexistent-kubeconfig (does not exist), kubectl+helm shim at <tmp-shim>
+run-tests: diagnostic probes (non-fatal, informational only):
+run-tests: command -v helm -> <tmp-shim>/helm
+run-tests: D6 serial pre-collection -> <tmp>/collected-ids.txt
+run-tests: workers=4 (0 = serial)
+Required test coverage of 90% reached. Total coverage: 99.02%
+================ 14573 passed, 6 warnings in 2303.98s (0:38:23) ================
+run-tests: G5 (post-pytest): .venv/bin/python / <venv>/bin/python3 == <dev-lock>, .gate-venv == <gate-lock>
+check-venv-matches-lock: environment == <dev-lock> (197 pins)
+check-venv-matches-lock: environment == <dev-lock> (197 pins)
+check-freeze-matches-lock: gate venv == <gate-lock> (67 pins)
+[no-skip-check] No skipped tests in junit.xml. Good.
+per-file coverage gate: PASS (269 files checked, 293 measured files all reported, lines >= 90%, branches >= 90% on 220 file(s) with branches)
+[collected-vs-junit] collected=14573 junit_testcases=14573 workers=4
+✅ Tests passed (scripts/ci/run-tests.sh)
+
+per-file rows of the source files changed in round 2:
+bff/app.py                                                        443      0     14      0   100%
+bff/chat_refusals.py                                               38      0      0      0   100%
+src/audittrace/config.py                                          231      1     30      1    99%   20
+src/audittrace/routes/images.py                                    98      1     12      1    98%   73
+src/audittrace/server.py                                          226      0     38      0   100%
+src/audittrace/services/images/response_digest.py                  46      0     16      1    98%   38->42
+src/audittrace/services/images/upstream.py                         53      0     16      0   100%
+TOTAL line:
+TOTAL                                                           26005    214   6118    101    99%

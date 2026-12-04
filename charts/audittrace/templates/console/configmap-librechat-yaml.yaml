@@ -1,4 +1,8 @@
 {{- if .Values.console.enabled }}
+{{- /* W-IMG-3 r2: the (B4) note below holds for the default render. With images.enabled the
+     pod env is ENDPOINTS=custom,agents (deployment-librechat.yaml) so the agentsOnly image
+     tool is attachable; the agents endpoint needs no entry in this file (its capabilities
+     default to include `tools`, fork packages/data-provider/src/config.ts:805-822). */}}
 # M3-WU-3b (D2) — the LibreChat console's custom-endpoint config, mounted
 # into the LibreChat container at /app/librechat.yaml. Stock LibreChat, no
 # source edit. `ENDPOINTS=custom` (deployment-librechat.yaml env) hides

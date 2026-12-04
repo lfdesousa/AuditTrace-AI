@@ -1,0 +1,5 @@
+Round 4 determinism, tests/test_images_route_real_postgres.py (11 tests) with tests/test_shared_postgres_group.py (15 more; 26 in total):
+run 1: ============================= 26 passed in 22.40s ==============================
+run 2: ============================= 26 passed in 22.22s ==============================
+run 3: ============================= 26 passed in 28.71s ==============================
+shuffled order, the 11 tests of the new file, seed 7: 11 passed

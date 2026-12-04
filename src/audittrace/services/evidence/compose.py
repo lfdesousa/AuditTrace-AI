@@ -11,6 +11,11 @@ from audittrace.services.evidence.visibility import answer_visibility, sources_b
 
 CONTRACT = "audittrace.evidence.v1"
 
+#: The most rows of one message the document serves in ``rows`` (the NEWEST by id, served
+#: ascending). A design bound, not a measurement: ``lookup.candidates`` stays the true
+#: count and ``rows_truncated`` says the bound cut.
+EVIDENCE_ROWS_MAX = 50
+
 
 def _input_media(row: Any) -> dict[str, Any] | None:
     """The stored canonical JSON, returned parsed: type, size, sha256 per image part,
@@ -20,8 +25,16 @@ def _input_media(row: Any) -> dict[str, Any] | None:
     return parsed
 
 
+def _output_media(row: Any) -> dict[str, Any] | None:
+    """The stored canonical JSON of ``output_media`` (migration 042), returned parsed:
+    MIME type, size and sha256 per image, never the bytes."""
+    raw = getattr(row, "output_media", None)
+    parsed: dict[str, Any] | None = json.loads(raw) if raw else None
+    return parsed
+
+
 def interaction_view(row: Any) -> dict[str, Any]:
-    """The 20 keys of the contract's ``interaction`` object (``content_hash`` lives
+    """The 21 keys of the contract's ``interaction`` object (``content_hash`` lives
     under ``integrity``)."""
     return {
         "id": row.id,
@@ -44,6 +57,7 @@ def interaction_view(row: Any) -> dict[str, Any]:
         "question": row.question,
         "answer": row.answer,
         "input_media": _input_media(row),
+        "output_media": _output_media(row),
     }
 
 
@@ -69,13 +83,18 @@ def evidence_document(
     lookup_by: str,
     lookup_value: str,
     candidates: int,
+    rows: list[Any] | None = None,
 ) -> dict[str, Any]:
     """The document for one interaction row the caller owns.
 
-    ``user_id`` appears once, in ``interaction``, and is the caller's own sub: no other
-    user's id is read into this document.
+    ``user_id`` appears once per row view, and is the caller's own sub: no other
+    user's id is read into this document. ``rows`` (ascending by id, at most
+    ``EVIDENCE_ROWS_MAX``) are all the caller's rows of the looked-up message, each as
+    the SAME ``interaction`` / ``integrity`` builders the top level uses; the top level
+    stays the newest row (compatibility). ``None`` serves the one row alone.
     """
     tool_calls = [tool_call_view(tc) for tc in tool_call_rows]
+    served = [row] if rows is None else rows
     return {
         "contract": CONTRACT,
         "lookup": {"by": lookup_by, "value": lookup_value, "candidates": candidates},
@@ -89,4 +108,9 @@ def evidence_document(
                 readers_raw=get_settings().evidence_service_readers,
             )
         },
+        "rows": [
+            {"interaction": interaction_view(r), "integrity": integrity_block(r)}
+            for r in served
+        ],
+        "rows_truncated": candidates > len(served),
     }

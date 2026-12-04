@@ -94,6 +94,9 @@ def _row_to_dict(row: InteractionRow) -> dict[str, Any]:
         # Migration 040: the stored canonical JSON, returned parsed (null = no
         # image recorded). ``getattr``: the schema-drift stand-in has no column.
         "input_media": _parsed_input_media(row),
+        # Migration 042 (IMAGES-AUDITED): the images an image-generation call returned,
+        # same parsing as ``input_media``.
+        "output_media": _parsed_output_media(row),
         # Migration 041: the console message id the turn carried (correlation
         # metadata, NOT hashed). ``getattr``: the schema-drift stand-in and any older
         # duck-typed row has no column.
@@ -103,6 +106,12 @@ def _row_to_dict(row: InteractionRow) -> dict[str, Any]:
 
 def _parsed_input_media(row: InteractionRow) -> dict[str, Any] | None:
     raw = getattr(row, "input_media", None)
+    parsed: dict[str, Any] | None = json.loads(raw) if raw else None
+    return parsed
+
+
+def _parsed_output_media(row: InteractionRow) -> dict[str, Any] | None:
+    raw = getattr(row, "output_media", None)
     parsed: dict[str, Any] | None = json.loads(raw) if raw else None
     return parsed
 
@@ -139,12 +148,13 @@ async def list_interactions(
         None,
         description=(
             "Filter by event_class: 'interaction' | 'security' | 'assessment' "
-            "| 'memory_access' | 'acl_authz' (ADR-048 / ADR-058 / ADR-062 §5 / "
+            "| 'memory_access' | 'acl_authz' | 'image_gen' (ADR-048 / ADR-058 / ADR-062 §5 / "
             "the Sovereign Authorization Layer EPIC). Pull a whole recorded "
             "self-assessment with event_class=assessment & "
             "session_id=<assessment_id>; pull every /memory/* access with "
             "event_class=memory_access; pull every sovereign ACL write "
-            "attempt (granted or denied) with event_class=acl_authz."
+            "attempt (granted or denied) with event_class=acl_authz; pull "
+            "every image-generation call with event_class=image_gen."
         ),
     ),
     trace_id: str | None = Query(

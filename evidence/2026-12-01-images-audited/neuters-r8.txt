@@ -1,0 +1,10 @@
+Round 8 (src change: the NUL regex replaced by an iterative walk). File: tests/test_images_route_one_row_class.py (46 tests; 2 new) and the existing NUL tests of tests/test_images_route_real_postgres.py, unchanged.
+Selection: -k "encodable or nul_walk" = 4 tests (3 in the first file, 1 in the second). Each neuter applied alone to a clean tree, then restored (byte-equal to the original).
+Base: 4 passed (GREEN).
+N1 the walk does not push dict keys: 3 failed, 1 passed (RED)
+  test_the_nul_walk_visits_each_string_once_on_adversarial_text, test_the_nul_walk_reaches_keys_and_nested_lists, test_encodable_refuses_a_nul_in_a_value_a_key_and_a_nested_value
+N2 the walk does not descend into lists: 3 failed, 1 passed (RED)
+  same three tests
+Restored: 4 passed (GREEN).
+Scoped run of the three image route files after the change: 158 passed.
+Determinism of the changed file: 46 passed three times (-n 4); 46 passed in one seeded permutation (seed 20261203, 46 explicit ids from an array, empty array refused).

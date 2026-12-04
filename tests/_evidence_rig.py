@@ -22,6 +22,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 FIXTURE_V2 = FIXTURES / "console_evidence_v2.json"
 FIXTURE_V3 = FIXTURES / "console_evidence_v3.json"
 FIXTURE_V3_IMAGE = FIXTURES / "console_evidence_v3_image.json"
+FIXTURE_V4 = FIXTURES / "console_evidence_v4_image_output.json"
 AUDIT_SCOPE = "audittrace:audit"
 
 
@@ -71,6 +72,7 @@ def row_from_fixture(fixture: dict[str, Any], **over: Any) -> InteractionRow:
     """The stored row a fixture describes (hash, ids and all)."""
     served = fixture["interaction"]
     media = served.get("input_media")  # fixture v2 predates the key
+    output = served.get("output_media")  # fixtures before v4 predate it
     fields: dict[str, Any] = {
         "id": served["id"],
         "project": served["project"],
@@ -96,6 +98,11 @@ def row_from_fixture(fixture: dict[str, Any], **over: Any) -> InteractionRow:
             None
             if media is None
             else json.dumps(media, sort_keys=True, separators=(",", ":"))
+        ),
+        "output_media": (
+            None
+            if output is None
+            else json.dumps(output, sort_keys=True, separators=(",", ":"))
         ),
     }
     fields.update(over)

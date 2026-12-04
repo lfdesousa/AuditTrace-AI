@@ -1,0 +1,13 @@
+Probes of the previous review rounds re-run on real Postgres at the round-6 code head (scratch copies, never committed):
+r5_pg: 38 OK, 2 BAD;  40 passed in 52.20s
+r5_dev1: 0 OK, 0 BAD;  3 passed in 7.76s
+r4_pg: 12 OK, 2 BAD;  14 passed in 18.04s
+r3_pg: 8 OK, 0 BAD;  8 passed in 15.38s
+r3: 15 OK, 3 BAD;  1 failed, 18 passed in 28.35s
+r2: 28 OK, 0 BAD;  28 passed in 28.59s
+BAD lines (all four are named classes of earlier rulings): every-write-refused x2 (the database refuses every write), n3 probe attribute of a removed function, n4 cancellation, n7 x2 test-client header encoding
+
+dev1 shape (X-Project team-a, marker prompt, upstream 400/401/500):
+upstream 400: http=400 rows=[('failed', 'images_upstream_rejected', 'team-a', 'a red tractor in a field, marker-dev1', 'flux', 'status=400: {"error":
+upstream 401: http=502 rows=[('failed', 'images_upstream_auth', 'team-a', 'a red tractor in a field, marker-dev1', 'flux', 'status=401: {"error": {"me
+upstream 500: http=502 rows=[('failed', 'images_upstream_error', 'team-a', 'a red tractor in a field, marker-dev1', 'flux', 'status=500: {"error": {"m

@@ -1,0 +1,9 @@
+# Round-4 re-run of the 8 real-Postgres shapes (a NUL in prompt / unknown field / metadata / model, an upstream error body with a NUL, latin-1 headers, plain control): each leaves exactly one row; 8 of 8 OK.
+  OK  pg_control_plain: http=200 relayed=True rows=[('success', None, 'default', 'unknown-2026-12-02-01fd6e7a0a1d61f4122f36bf026a94e9ec3612c74eb06df61804dc1c67962e77')]
+  OK  pg_nul_in_prompt: http=400 relayed=False rows=[('failed', 'images_bad_request', 'default', 'unknown-2026-12-02-1a34fe0ee1fd9edcd79051321ae9120a541242a8fd0f2679cccbc158fe9cdd84')]
+  OK  pg_nul_in_unknown_field_only: http=400 relayed=False rows=[('failed', 'images_bad_request', 'default', 'unknown-2026-12-02-1a34fe0ee1fd9edcd79051321ae9120a541242a8fd0f2679cccbc158fe9cdd84')]
+  OK  pg_nul_in_metadata_project: http=400 relayed=False rows=[('failed', 'images_bad_request', 'default', 'unknown-2026-12-02-1a34fe0ee1fd9edcd79051321ae9120a541242a8fd0f2679cccbc158fe9cdd84')]
+  OK  pg_nul_in_model_refused: http=400 relayed=False rows=[('failed', 'images_bad_request', 'default', 'unknown-2026-12-02-1a34fe0ee1fd9edcd79051321ae9120a541242a8fd0f2679cccbc158fe9cdd84')]
+  OK  pg_upstream_400_body_with_nul: http=502 relayed=False rows=[('failed', 'images_bad_upstream_body', 'default', 'unknown-2026-12-02-01fd6e7a0a1d61f4122f36bf026a94e9ec3612c74eb06df61804dc1c67962e77')]
+  OK  pg_latin1_project_header: http=200 relayed=True rows=[('success', None, 'cafÃ©', 'unknown-2026-12-02-01fd6e7a0a1d61f4122f36bf026a94e9ec3612c74eb06df61804dc1c67962e77')]
+  OK  pg_latin1_session_header: http=200 relayed=True rows=[('success', None, 'default', 'unknown-2026-12-02-01fd6e7a0a1d61f4122f36bf026a94e9ec3612c74eb06df61804dc1c67962e77')]

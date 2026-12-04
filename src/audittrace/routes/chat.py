@@ -528,6 +528,8 @@ async def _persist_interaction(
     trace_id: str | None = None,
     input_media: str | None = None,
     client_message_id: str | None = None,
+    event_class: str | None = None,
+    output_media: str | None = None,
 ) -> int | None:
     """Persist a question/answer pair to PostgreSQL ``interactions``.
 
@@ -554,6 +556,11 @@ async def _persist_interaction(
     context); otherwise inherited from the request-scoped binding, so every persist
     path of a chat turn (success, failed, refused, timeout) records it. It is NOT part
     of the hashed field set below.
+
+    IMAGES-AUDITED: ``event_class`` and ``output_media`` (migration 042) are written by
+    ``routes/images.py`` only; every chat call site leaves both at ``None``, which hashes
+    exactly as before (``event_class`` is in the 16-name tuple as ``null``;
+    ``output_media`` is optional and absent when ``None``).
     """
     try:
         if client_message_id is None:
@@ -592,6 +599,10 @@ async def _persist_interaction(
                 "trace_id": trace_id,
                 # Migration 040: part of the hashed content only when set.
                 "input_media": input_media,
+                # IMAGES-AUDITED: ``event_class`` is always hashed (``null`` for chat);
+                # ``output_media`` (migration 042) only when set.
+                "event_class": event_class,
+                "output_media": output_media,
             }
             record = InteractionRecord(
                 **_fields,

@@ -1,0 +1,6 @@
+# Round 5: the new tests of tests/test_images_route_real_postgres.py on the round-4 source (src/ stashed), real Postgres 18.3.
+11 failed, 11 passed.
+RED shapes of the finding: header 8000 chars, metadata.project 20000 chars, body project 20000 chars, 256 chars, header-wins-but-body-over: 502 and zero rows (the database refuses the index entry on the success row AND on the failed row).
+RED: a success row refused for its project (a CHECK) leaves zero rows (the failed row carried the same project).
+RED: the failed-row writer does not exist as a caller-text-free function.
+The 3 tests "a project at the limit is stored whole" and the wide-unicode one fail at the parent only because the constant PROJECT_MAX_CHARS does not exist there.

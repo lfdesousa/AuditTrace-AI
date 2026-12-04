@@ -406,7 +406,7 @@ class TestTheGrantIsBoundedByTheCaller:
         assert backend.orchestrator_requests == []
         assert _granted_lines(caplog) == []
         assert _event_lines(caplog, CALLER_EVENT) == [
-            f"{CALLER_EVENT} sub=alice missing=" + ",".join(missing)
+            f"{CALLER_EVENT} sub=alice missing=" + ",".join(missing) + " route=chat"
         ]
         assert "scope ceiling exceeded" not in caplog.text
 
