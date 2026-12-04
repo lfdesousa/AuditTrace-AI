@@ -596,12 +596,16 @@ class TestAclE2eProvisionerDiagnosticsJobValues:
             == 590
         )
 
-    @pytest.mark.parametrize("bad", ["0", "-5", "abc"])
+    @pytest.mark.parametrize("bad", ["0", "-5", "abc", "true", "false"])
     def test_deadline_non_positive_or_non_numeric_fails_render(self, bad) -> None:
         """F27: fail closed at render, never emit a Job that dies at once
-        or an invalid manifest."""
+        or an invalid manifest. ``true``/``false`` are bools: helm's int
+        cast would turn ``true`` into a 1-second deadline, so they are
+        refused too (F27 r1 advisory 1). The refusal NAMES the rule
+        (F27 r1 advisory 2), not just the key."""
         stderr = _render_refusal(f"{_MEMORY_SCOPES_DEADLINE_KEY}={bad}")
         assert "activeDeadlineSeconds" in stderr
+        assert "must be a positive integer" in stderr
 
     def test_deadline_closes_on_the_measured_worst_case(self) -> None:
         """F3 S2-2, deadline arithmetic corrected (review R5/should-fix
