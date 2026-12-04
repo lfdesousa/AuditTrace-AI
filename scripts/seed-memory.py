@@ -8,10 +8,10 @@ Creates buckets (memory-shared, memory-private) and uploads:
 
 Usage:
     # Full seed (MinIO + ChromaDB)
-    python scripts/seed-memory.py --user-id kc-luis-001
+    python scripts/seed-memory.py --user-id kc-demo-user-001
 
     # MinIO only (skip ChromaDB indexing)
-    python scripts/seed-memory.py --user-id kc-luis-001 --skip-index
+    python scripts/seed-memory.py --user-id kc-demo-user-001 --skip-index
 
     # Shared content only (no private knowledge)
     python scripts/seed-memory.py --shared-only

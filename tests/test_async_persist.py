@@ -73,7 +73,7 @@ def _kwargs() -> dict:
         "completion_tokens": 24,
         "session_id": "sess-async-1",
         "model": "qwen3.6-35b",
-        "user_id": "user-luis",
+        "user_id": "user-demo-user",
         "duration_ms": 234,
     }
 
@@ -81,7 +81,7 @@ def _kwargs() -> dict:
 def _pending_tool_call() -> PendingToolCall:
     return PendingToolCall(
         tool_name="recall_decisions",
-        user_id="user-luis",
+        user_id="user-demo-user",
         agent_type="opencode",
         args=json.dumps({"query": "KV cache"}),
         result_summary="ADR-009",
@@ -610,7 +610,7 @@ class TestDlqCli:
         await redis.xadd(
             "test:dlq",
             {
-                "record_json": json.dumps({"user_id": "user-luis"}),
+                "record_json": json.dumps({"user_id": "user-demo-user"}),
                 "tool_calls_json": "[]",
                 "enqueued_ts": "0",
                 "trace_id": "abc",
@@ -629,7 +629,7 @@ class TestDlqCli:
         assert rc == 0
         out = capsys.readouterr().out
         assert "max_deliveries=5" in out
-        assert "user-luis" in out
+        assert "user-demo-user" in out
         assert "Total: 1 entries" in out
 
     @pytest.mark.asyncio
@@ -814,7 +814,7 @@ class TestReconstructAlreadyHydratedToolCalls:
         assert recs[0].started_at == datetime(2026, 5, 4, 12, 0, 0)
         assert recs[0].tool_name == "recall_decisions"
         # The traceability fields the audit row is keyed on came through too.
-        assert recs[0].user_id == "user-luis"
+        assert recs[0].user_id == "user-demo-user"
         assert recs[0].granted_scope == "audittrace:query"
 
 

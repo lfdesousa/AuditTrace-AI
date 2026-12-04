@@ -31,6 +31,7 @@ import argparse
 import hashlib
 import json
 import logging
+import os
 import shutil
 import signal
 import statistics
@@ -569,7 +570,7 @@ def mint_jwt() -> str:
             "docker",
             "exec",
             "-e",
-            f"CLIENT_SECRET={secret}",
+            "CLIENT_SECRET",  # no value: docker copies it from OUR environment
             MEMORY_CONTAINER,
             "bash",
             "/tmp/mint-dev-jwt.sh",
@@ -577,6 +578,8 @@ def mint_jwt() -> str:
         check=True,
         capture_output=True,
         text=True,
+        # The secret travels in the child's environment, never on an argv.
+        env={**os.environ, "CLIENT_SECRET": secret},
     )
     token = proc.stdout.strip()
     if not token:

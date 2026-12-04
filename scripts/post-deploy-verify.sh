@@ -42,6 +42,57 @@ fail()   { echo "[verify]  ✗ $1" >&2; FAIL=$((FAIL+1)); }
 skip()   { echo "[verify]  · $1 (SKIP)"; SKIP=$((SKIP+1)); }
 header() { echo "[verify]"; echo "[verify] $1"; }
 
+# ── secret-handling helpers: NO secret is ever placed on an argv ────────────
+# (the host's, kubectl's, or the pod's). `printf` is a bash builtin, so a
+# secret passed through it is on no process's argv either.
+#
+#   vault_exec ARGS...   the Vault token is the FIRST LINE of the exec's stdin; a
+#                        fixed, secret-free `sh -c` template in the pod reads it
+#                        into the environment (never an argument) and `exec`s
+#                        vault. Identical to scripts/setup-vault.sh.
+VAULT_POD_SH='IFS= read -r VAULT_TOKEN && export VAULT_TOKEN && exec vault "$@"'
+vault_exec() {
+    printf '%s\n' "${VAULT_TOKEN}" \
+        | kubectl $KUBECONFIG_FLAG -n "$NAMESPACE" exec -i "$vault_pod" -- \
+            sh -c "${VAULT_POD_SH}" vault "$@"
+}
+
+# curl_cfg_quote VALUE — print VALUE escaped for a double-quoted curl config
+# string (backslash, double quote, and the control characters curl decodes).
+curl_cfg_quote() {
+    local v="$1"
+    v="${v//\\/\\\\}"
+    v="${v//\"/\\\"}"
+    v="${v//$'\t'/\\t}"
+    v="${v//$'\n'/\\n}"
+    v="${v//$'\r'/\\r}"
+    printf '%s' "$v"
+}
+
+# Curl takes secrets from a CONFIG on stdin (`-K -`), never from -H / -d.
+#   kc_admin_token PW     — in-pod curl; prints the admin access-token response
+#   kc_curl_bearer TOKEN CURL-ARGS...   — in-pod curl with a bearer header
+#   host_curl_bearer TOKEN CURL-ARGS... — host curl with a bearer header
+kc_admin_token() {
+    printf 'data-urlencode = "password=%s"\n' "$(curl_cfg_quote "$1")" \
+        | kubectl $KUBECONFIG_FLAG -n "$NAMESPACE" exec -i "$ms_pod" \
+            -c memory-server -- curl -s --max-time 15 -K - \
+            -X POST "${KC_SVC}/realms/master/protocol/openid-connect/token" \
+            -d grant_type=password -d client_id=admin-cli -d username=admin \
+            2>/dev/null
+}
+kc_curl_bearer() {
+    local tok="$1"; shift
+    printf 'header = "Authorization: Bearer %s"\n' "$(curl_cfg_quote "$tok")" \
+        | kubectl $KUBECONFIG_FLAG -n "$NAMESPACE" exec -i "$ms_pod" \
+            -c memory-server -- curl -s --max-time 15 -K - "$@" 2>/dev/null || true
+}
+host_curl_bearer() {
+    local tok="$1"; shift
+    printf 'header = "Authorization: Bearer %s"\n' "$(curl_cfg_quote "$tok")" \
+        | curl -K - "$@"
+}
+
 # ── 0. environment ──────────────────────────────────────────────────────────
 for tool in kubectl helm; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -212,13 +263,9 @@ else
 
     # Actual from Vault — `vault list -format=json` returns a JSON array
     # of strings. Empty mounts return null/empty; jq's `.[]?` is null-safe.
-    actual_policies=$(kubectl $KUBECONFIG_FLAG -n "$NAMESPACE" exec "$vault_pod" -- \
-        env "VAULT_TOKEN=${VAULT_TOKEN}" \
-        vault list -format=json sys/policies/acl 2>/dev/null \
+    actual_policies=$(vault_exec list -format=json sys/policies/acl 2>/dev/null \
         | jq -r '.[]?' 2>/dev/null | sort || echo "")
-    actual_roles=$(kubectl $KUBECONFIG_FLAG -n "$NAMESPACE" exec "$vault_pod" -- \
-        env "VAULT_TOKEN=${VAULT_TOKEN}" \
-        vault list -format=json auth/kubernetes/role 2>/dev/null \
+    actual_roles=$(vault_exec list -format=json auth/kubernetes/role 2>/dev/null \
         | jq -r '.[]?' 2>/dev/null | sort || echo "")
 
     # comm -23 prints lines unique to first input (expected but not actual).
@@ -267,9 +314,7 @@ else
     k8s_pw=$(kubectl $KUBECONFIG_FLAG -n "$NAMESPACE" get secret \
               "${RELEASE}-redis" -o jsonpath='{.data.redis-password}' \
               2>/dev/null | base64 -d 2>/dev/null || echo "")
-    vault_pw=$(kubectl $KUBECONFIG_FLAG -n "$NAMESPACE" exec "$vault_pod" -- \
-                env "VAULT_TOKEN=${VAULT_TOKEN}" \
-                vault kv get -field=password kv/audittrace/redis/main \
+    vault_pw=$(vault_exec kv get -field=password kv/audittrace/redis/main \
                 2>/dev/null || echo "")
     if [ -z "$k8s_pw" ]; then
         skip "k8s secret '${RELEASE}-redis' not found (chart not installed?)"
@@ -333,20 +378,13 @@ elif [ -z "$ms_pod" ]; then
 elif [ -z "$kc_admin_pw" ]; then
     skip "no Keycloak admin credential (set KEYCLOAK_ADMIN_PASSWORD)"
 else
-    # The password goes in on STDIN, never in argv: `kubectl exec -- env
-    # VAR=secret` publishes the value to the pod's process table, where any
-    # other process in that container can read it from /proc. Checks 9/10
-    # predate this and still use the env form; new code should not.
-    kc_curl() {  # kc_curl <curl-args...> — runs inside the memory-server pod
-        kubectl $KUBECONFIG_FLAG -n "$NAMESPACE" exec "$ms_pod" \
-            -c memory-server -- curl -s --max-time 15 "$@" 2>/dev/null || true
+    # Every credential (the admin password, the bearer token) goes in on STDIN
+    # as a curl config (`-K -`), never in an argv: not the host's, not
+    # kubectl's, and not the in-pod curl's (see the helpers above).
+    kc_curl() {  # kc_curl TOKEN <curl-args...> — runs inside the memory-server pod
+        kc_curl_bearer "$@"
     }
-    kc_token=$(printf '%s' "$kc_admin_pw" \
-        | kubectl $KUBECONFIG_FLAG -n "$NAMESPACE" exec -i "$ms_pod" \
-            -c memory-server -- sh -c "read -r PW; curl -s --max-time 15 \
-              -X POST '${KC_SVC}/realms/master/protocol/openid-connect/token' \
-              -d grant_type=password -d client_id=admin-cli -d username=admin \
-              --data-urlencode \"password=\$PW\"" 2>/dev/null \
+    kc_token=$(kc_admin_token "$kc_admin_pw" \
         | jq -r '.access_token // empty' 2>/dev/null || echo "")
 
     if [ -z "$kc_token" ]; then
@@ -382,7 +420,7 @@ else
         checked=0
 
         for cid in $clients; do
-            live_uuid=$(kc_curl -H "Authorization: Bearer $kc_token" \
+            live_uuid=$(kc_curl "$kc_token" \
                 "${KC_SVC}/admin/realms/${KC_REALM}/clients?clientId=${cid}" \
                 | jq -r '.[0].id // empty' 2>/dev/null || echo "")
             [ -z "$live_uuid" ] && continue   # declared but not deployed
@@ -401,7 +439,7 @@ else
                     declared=$(printf '%s\n%s\n' "$declared" "$job_scopes" \
                         | grep -v '^$' | sort -u || echo "")
                 fi
-                live=$(kc_curl -H "Authorization: Bearer $kc_token" \
+                live=$(kc_curl "$kc_token" \
                     "${KC_SVC}/admin/realms/${KC_REALM}/clients/${live_uuid}/${kind}-client-scopes" \
                     | jq -r '.[].name' 2>/dev/null | sort || echo "")
 
@@ -446,7 +484,7 @@ admin-cli
 broker
 realm-management
 security-admin-console"
-        live_clients=$(kc_curl -H "Authorization: Bearer $kc_token" \
+        live_clients=$(kc_curl "$kc_token" \
             "${KC_SVC}/admin/realms/${KC_REALM}/clients" \
             | jq -r '.[].clientId' 2>/dev/null | sort || echo "")
         undeclared=$(comm -23 <(echo "$live_clients" | grep -v '^$') \
@@ -473,10 +511,10 @@ security-admin-console"
         # so each scope name is matched against the glob in isolation.
         shadow_report=""
         for cid in $undeclared; do
-            u=$(kc_curl -H "Authorization: Bearer $kc_token" \
+            u=$(kc_curl "$kc_token" \
                 "${KC_SVC}/admin/realms/${KC_REALM}/clients?clientId=${cid}" \
                 | jq -r '.[0].id // empty' 2>/dev/null || echo "")
-            sc=$(kc_curl -H "Authorization: Bearer $kc_token" \
+            sc=$(kc_curl "$kc_token" \
                 "${KC_SVC}/admin/realms/${KC_REALM}/clients/${u}/default-client-scopes" \
                 | jq -r '[.[].name]|join(",")' 2>/dev/null || echo "")
             privileged=""
@@ -559,12 +597,7 @@ else
         skip "no Keycloak admin credential (set KEYCLOAK_ADMIN_PASSWORD)"
     else
         # Credential on STDIN, never argv — same discipline as Check 11.
-        kc_idp_token=$(printf '%s' "$kc_admin_pw" \
-            | kubectl $KUBECONFIG_FLAG -n "$NAMESPACE" exec -i "$ms_pod" \
-                -c memory-server -- sh -c "read -r PW; curl -s --max-time 15 \
-                  -X POST '${KC_SVC}/realms/master/protocol/openid-connect/token' \
-                  -d grant_type=password -d client_id=admin-cli -d username=admin \
-                  --data-urlencode \"password=\$PW\"" 2>/dev/null \
+        kc_idp_token=$(kc_admin_token "$kc_admin_pw" \
             | jq -r '.access_token // empty' 2>/dev/null || echo "")
         unset kc_admin_pw
 
@@ -575,11 +608,9 @@ else
                 "$REALM_CM" -o jsonpath='{.data.realm\.json}' 2>/dev/null || echo "")
             declared_idp_aliases=$(echo "$realm_json_idp" \
                 | jq -r '.identityProviders[]?.alias' 2>/dev/null | sort -u || echo "")
-            live_idp_aliases=$(kubectl $KUBECONFIG_FLAG -n "$NAMESPACE" exec "$ms_pod" \
-                -c memory-server -- curl -s --max-time 15 \
-                -H "Authorization: Bearer $kc_idp_token" \
+            live_idp_aliases=$(kc_curl_bearer "$kc_idp_token" \
                 "${KC_SVC}/admin/realms/${KC_REALM}/identity-provider/instances" \
-                2>/dev/null | jq -r '.[].alias' 2>/dev/null | sort -u || echo "")
+                | jq -r '.[].alias' 2>/dev/null | sort -u || echo "")
             unset kc_idp_token
 
             # shellcheck source=idp-drift-check.sh
@@ -697,9 +728,9 @@ else
         # it — caught 2026-07-21 by running it with a deliberately invalid
         # token instead of assuming.
         body_file="$(mktemp)"
-        code=$(curl -sk --max-time 20 -o "$body_file" -w '%{http_code}' \
-                 "${BASE_URL}/memory/${layer}?limit=500" \
-                 -H "Authorization: Bearer ${AUDITTRACE_TOKEN}" 2>/dev/null || echo "000")
+        code=$(host_curl_bearer "${AUDITTRACE_TOKEN}" \
+                 -sk --max-time 20 -o "$body_file" -w '%{http_code}' \
+                 "${BASE_URL}/memory/${layer}?limit=500" 2>/dev/null || echo "000")
         n=$(jq -r '(.items // []) | length' < "$body_file" 2>/dev/null || echo "")
         rm -f "$body_file"
         if [ "$code" != "200" ]; then

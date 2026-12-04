@@ -31,6 +31,15 @@ logger = logging.getLogger(__name__)
 
 _TIMEOUT_S = 20
 
+#: What docker says when ANOTHER session's reaper removed the container first (every
+#: pytest session reaps at start, so concurrent reapers are a sanctioned
+#: configuration). The container is gone either way: not a failed removal.
+_GONE_MARKERS = ("is already in progress", "No such container")
+
+
+def _already_gone(result: subprocess.CompletedProcess[str]) -> bool:
+    return any(marker in result.stderr for marker in _GONE_MARKERS)
+
 
 @dataclass(frozen=True)
 class ReapReport:
@@ -114,6 +123,9 @@ def reap_dead_owner_containers(
                 cid,
             ]
         )
+        if info is not None and info.returncode != 0 and _already_gone(info):
+            say(f"gone {cid[:12]} removed by another session")
+            continue
         if info is None or info.returncode != 0:
             say(f"kept {cid[:12]} ? inspect failed")
             kept += 1
@@ -130,6 +142,10 @@ def reap_dead_owner_containers(
             kept += 1
             continue
         removal = _run(["docker", "rm", "-fv", cid])
+        if removal is not None and removal.returncode != 0 and _already_gone(removal):
+            say(f"reaped {cid[:12]} {name} owner={label} (removed concurrently)")
+            reaped += 1
+            continue
         if removal is None or removal.returncode != 0:
             say(f"kept {cid[:12]} {name} rm failed")
             kept += 1

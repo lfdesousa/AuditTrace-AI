@@ -61,7 +61,7 @@ keywords:
   - zero-trust
 maintainers:
   - name: Luis Filipe de Sousa
-    email: lde.sousa@gmail.com
+    email: ldesousapro@allaboutdata.eu
 dependencies:
   - name: postgresql
     version: "~16"

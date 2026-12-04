@@ -136,6 +136,19 @@ esac
 
 log() { echo "[audittrace-login] $*" >&2; }
 
+# curl_cfg_quote VALUE — VALUE escaped for a double-quoted curl config string.
+# A secret goes to curl through a config file descriptor (`-K <(...)`), so the
+# argv carries only /dev/fd/N, never the secret.
+curl_cfg_quote() {
+  local v="$1"
+  v="${v//\\/\\\\}"
+  v="${v//\"/\\\"}"
+  v="${v//$'\t'/\\t}"
+  v="${v//$'\n'/\\n}"
+  v="${v//$'\r'/\\r}"
+  printf '%s' "$v"
+}
+
 ensure_tokens_dir() {
   mkdir -p "$TOKENS_DIR"
   chmod 700 "$TOKENS_DIR"
@@ -318,7 +331,7 @@ EOF
     poll="$(curl "${CURL_OPTS[@]}" -s -S \
       -d "grant_type=urn:ietf:params:oauth:grant-type:device_code" \
       -d "client_id=$CLIENT_ID" \
-      -d "device_code=$device_code" \
+      -K <(printf 'data-urlencode = "device_code=%s"\n' "$(curl_cfg_quote "$device_code")") \
       "$TOKEN_ENDPOINT")"
     local err
     err="$(echo "$poll" | jq -r '.error // empty')"
@@ -393,7 +406,7 @@ action_refresh_if_needed() {
   body="$(curl "${CURL_OPTS[@]}" -s -S --fail \
     -d "grant_type=refresh_token" \
     -d "client_id=$CLIENT_ID" \
-    -d "refresh_token=$refresh_token" \
+    -K <(printf 'data-urlencode = "refresh_token=%s"\n' "$(curl_cfg_quote "$refresh_token")") \
     "$TOKEN_ENDPOINT")" || {
     echo "error: refresh-token grant failed — re-login required" >&2
     exit 8

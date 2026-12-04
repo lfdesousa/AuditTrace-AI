@@ -78,7 +78,7 @@ class TestIsMigrationCandidate:
         assert _is_migration_candidate({"tier": "private", "user_id": "alice"}) is False
 
     def test_missing_tier_operator_stamped_is_a_candidate(self):
-        assert _is_migration_candidate({"user_id": "operator-luis"}) is True
+        assert _is_migration_candidate({"user_id": "operator-demo-user"}) is True
 
     def test_fully_untagged_legacy_row_is_a_candidate(self):
         assert _is_migration_candidate({}) is True
@@ -103,7 +103,7 @@ class TestPlanPhase:
             documents=["mine text", "operator text", "dup text"],
             metadatas=[
                 {"tier": "private", "user_id": "alice"},
-                {"user_id": "operator-luis"},
+                {"user_id": "operator-demo-user"},
                 {},
             ],
         )
@@ -196,7 +196,7 @@ class TestMigrate:
             ],
             metadatas=[
                 {"tier": "private", "user_id": "alice"},
-                {"user_id": "operator-luis", "source": "bulk-index"},
+                {"user_id": "operator-demo-user", "source": "bulk-index"},
                 {},
             ],
         )
@@ -434,7 +434,7 @@ class TestFalsifiableRecallGate:
         await private_col.add(
             ids=["adr-062"],
             documents=["ADR-062 five-layer memory model corpustoken content"],
-            metadatas=[{"user_id": "operator-luis"}],  # pre-Phase-B, no tier
+            metadatas=[{"user_id": "operator-demo-user"}],  # pre-Phase-B, no tier
         )
 
         service = ChromaSemanticService(

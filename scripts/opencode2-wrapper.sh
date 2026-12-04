@@ -61,10 +61,10 @@ BACKUP="${CONFIG}.bak-$(date +%Y%m%d_%H%M%S)"
 cp "$CONFIG" "$BACKUP"
 TMP="$(mktemp)"
 trap 'rm -f "$TMP"' EXIT
-jq --arg token "$BEARER" '
+OC_TOKEN="$BEARER" jq '
   .provider |= with_entries(
     .value.options = (.value.options // {}) |
-    .value.options.apiKey = $token |
+    .value.options.apiKey = $ENV.OC_TOKEN |
     (if .value.options.headers then
        .value.options.headers |= del(.Authorization, .authorization)
      else . end) |
