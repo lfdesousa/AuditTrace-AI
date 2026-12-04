@@ -1175,13 +1175,19 @@ def _sse_tool_calls_frame(
     """One chunk carrying the assembled external ``tool_calls`` delta so the
     agentic client (OpenCode) can execute them. Emitted whole (not fragmented)
     because the proxy already has the complete tool_calls block by the time it
-    knows they are external."""
+    knows they are external.
+
+    F32: OpenAI's chunk schema requires ``index`` on every ``delta.tool_calls``
+    item; clients that merge chunks by index (LibreChat/LangChain agents) drop
+    an index-less call. ``index`` is the item's list position (never trusted
+    from the input) and the caller's list is not mutated."""
+    indexed = [{**tc, "index": i} for i, tc in enumerate(tool_calls)]
     chunk = {
         "id": rid or "chatcmpl-sovereign",
         "object": "chat.completion.chunk",
         "created": created or 0,
         "model": model,
-        "choices": [{"index": 0, "delta": {"tool_calls": tool_calls}}],
+        "choices": [{"index": 0, "delta": {"tool_calls": indexed}}],
     }
     return ("data: " + json.dumps(chunk) + "\n\n").encode()
 
