@@ -284,6 +284,8 @@ const vars = {};
 const state = { skipped: false, lastStream: null };
 const bru = {
   getEnvVar: (k) => fixture.env[k],
+  // Bruno 3.x: true under the default (quickjs) safe sandbox, false under developer
+  isSafeMode: () => fixture.safe === true,
   setVar: (k, v) => { vars[k] = v; },
   runner: { skipRequest: () => { state.skipped = true; } },
   // like axios: resolves with {status, data: live IncomingMessage}; rejects on
@@ -339,7 +341,12 @@ class _Run:
 
 
 def _run_script_under_node(
-    script: str, port: int, *, max_wait_ms: int, session_id: str = ""
+    script: str,
+    port: int,
+    *,
+    max_wait_ms: int,
+    session_id: str = "",
+    safe_sandbox: bool = False,
 ) -> _Run:
     node = shutil.which("node")
     assert node is not None, "node is required to execute the Bruno script JS"
@@ -353,7 +360,11 @@ def _run_script_under_node(
     }
     proc = subprocess.run(  # noqa: S603
         [node, "-e", _NODE_HARNESS],
-        env={**os.environ, "FIXTURE": json.dumps({"env": env}), "SCRIPT": script},
+        env={
+            **os.environ,
+            "FIXTURE": json.dumps({"env": env, "safe": safe_sandbox}),
+            "SCRIPT": script,
+        },
         capture_output=True,
         text=True,
         timeout=120,
@@ -412,7 +423,13 @@ def test_a_server_silent_after_the_headers_fails_the_step_and_the_client_leaves(
         run = _run_script_under_node(_script(), port, max_wait_ms=300)
         assert seen.client_left.wait(timeout=WAIT_S), "the client never closed"
     assert run.threw is not None
-    assert "no_content_in_time" in run.threw
+    # Two timers can end this wait: the script's own (no_content_in_time) and the
+    # transport's idle timeout, which the stub arms at the same length (stream_error;
+    # real bru 3.3.0 reports stream_error here). Which fires first is not defined, so
+    # the contract is "fails loudly as one of exactly these two kinds, nothing cut".
+    assert re.search(
+        r"\((?:no_content_in_time|stream_error) after 0 bytes, 0 frames;", run.threw
+    ), run.threw
     assert run.skipped is False  # a failed cut is never reported as a skipped pass
     assert run.destroyed is True
     assert FAKE_TOKEN not in run.raw_output
@@ -459,6 +476,21 @@ def test_the_script_fails_loudly_when_no_live_stream_is_available() -> None:
     assert run.threw is not None
     assert "--sandbox=developer" in run.threw
     assert run.skipped is False
+
+
+def test_the_safe_sandbox_fails_before_anything_is_sent() -> None:
+    """A3: under the default safe sandbox no chat turn (no audit row) may be started."""
+    with _local_server("stream") as (port, seen):
+        run = _run_script_under_node(
+            _script(), port, max_wait_ms=60000, safe_sandbox=True
+        )
+    assert run.threw is not None
+    assert "--sandbox=developer" in run.threw
+    assert "nothing was sent" in run.threw
+    assert run.skipped is False
+    assert seen.headers == {}, "the server saw a request: the turn was sent"
+    assert seen.frames_sent == 0
+    assert FAKE_TOKEN not in run.raw_output
 
 
 # chat/24 under node: the precondition must FAIL when the session-id var is undefined (r1 A2).

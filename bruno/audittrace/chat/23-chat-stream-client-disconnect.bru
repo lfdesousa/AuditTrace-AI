@@ -33,7 +33,11 @@ script:pre-request {
   // until the first SSE frame whose delta carries content, destroys the
   // connection, and skips the request's own HTTP step so no second turn is sent.
   // Needs `bru run ... --sandbox=developer` (the default safe sandbox cannot hand
-  // a live stream to a script); under safe mode this fails loudly, never silently.
+  // a live stream to a script); under safe mode this fails loudly, never silently,
+  // and BEFORE anything is sent (no stray chat turn, no stray audit row).
+  if (typeof bru.isSafeMode !== "function" || bru.isSafeMode()) {
+    throw new Error("chat/23: the safe sandbox cannot hold a live stream; run bru with --sandbox=developer (nothing was sent)");
+  }
   const given = bru.getEnvVar("disconnectSessionId");
   const sid = given ? given : "bru-disconnect-" + Date.now();
   bru.setVar("disconnectSessionId", sid);
