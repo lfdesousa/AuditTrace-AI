@@ -112,23 +112,23 @@ def test_g1_request_renders_method_and_path_only():
 def test_g1_user_context_never_renders_extra_pii():
     ctx = UserContext(
         user_id="u1",
-        username="luis",
+        username="demo-user",
         agent_type="opencode",
         scopes=("audittrace:query",),
         token_id="jti-1",
         is_admin=False,
-        extra={"email": "luis@example.com", "name": "Luis"},
+        extra={"email": "demo-user@example.com", "name": "Demo"},
     )
     rendered = render_value(ctx)
     assert rendered == {
         "user_id": "u1",
-        "username": "luis",
+        "username": "demo-user",
         "agent_type": "opencode",
         "scopes": ["audittrace:query"],
         "token_id": "jti-1",
         "is_admin": False,
     }
-    assert "luis@example.com" not in str(rendered)
+    assert "demo-user@example.com" not in str(rendered)
 
 
 def test_g1_non_allowlisted_dataclass_renders_as_type_name_only():

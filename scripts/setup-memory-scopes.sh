@@ -213,11 +213,16 @@ require_cmd kubectl
 # Three resolution paths, tried in order:
 #   1. KEYCLOAK_ADMIN_PASSWORD env var already set — use as-is.
 #   2. Local `vault` CLI on PATH (operator has vault installed) — `vault kv get`.
-#   3. In-cluster fallback: `kubectl exec audittrace-vault-0 -- vault kv get`.
+#   3. In-cluster fallback: `kubectl exec -i audittrace-vault-0 -- sh -c <tpl>`.
 #      Mirrors setup-vault.sh's vault_exec pattern so the umbrella target
 #      `make k8s-bootstrap-secrets` works without requiring the vault CLI on
 #      the operator's machine — the only prerequisite is VAULT_TOKEN exported,
-#      same as setup-vault.sh.
+#      same as setup-vault.sh. NO secret is placed on any argv (the host's,
+#      kubectl's or the pod's): the token is the FIRST LINE of the exec's stdin
+#      and the fixed, secret-free template below reads it into the pod's
+#      environment before it `exec`s vault. `printf` is a bash builtin, so the
+#      token is on no host process's argv either.
+VAULT_POD_SH='IFS= read -r VAULT_TOKEN && export VAULT_TOKEN && exec vault "$@"'
 if [[ -z "${KEYCLOAK_ADMIN_PASSWORD:-}" ]]; then
   if command -v vault >/dev/null 2>&1; then
     echo "▶ KEYCLOAK_ADMIN_PASSWORD not set — attempting Vault lookup (local CLI)..."
@@ -232,13 +237,14 @@ if [[ -z "${KEYCLOAK_ADMIN_PASSWORD:-}" ]]; then
   elif [[ -n "${VAULT_TOKEN:-}" ]] \
        && kubectl -n "${NAMESPACE}" get pod "${RELEASE}-vault-0" >/dev/null 2>&1; then
     echo "▶ KEYCLOAK_ADMIN_PASSWORD not set — attempting in-cluster Vault lookup..."
-    if KEYCLOAK_ADMIN_PASSWORD=$(kubectl -n "${NAMESPACE}" exec -i "${RELEASE}-vault-0" -- \
-                                   env "VAULT_TOKEN=${VAULT_TOKEN}" \
-                                   vault kv get -field=password kv/audittrace/keycloak/admin 2>/dev/null); then
+    if KEYCLOAK_ADMIN_PASSWORD=$(printf '%s\n' "${VAULT_TOKEN}" \
+                                   | kubectl -n "${NAMESPACE}" exec -i "${RELEASE}-vault-0" -- \
+                                       sh -c "${VAULT_POD_SH}" vault \
+                                       kv get -field=password kv/audittrace/keycloak/admin 2>/dev/null); then
       export KEYCLOAK_ADMIN_PASSWORD
       echo "  ✓ resolved from kv/audittrace/keycloak/admin (via kubectl exec ${RELEASE}-vault-0)"
     else
-      echo "❌ In-cluster Vault lookup failed. Has 'vault kv put kv/audittrace/keycloak/admin password=...' been run?" >&2
+      echo "❌ In-cluster Vault lookup failed. Has 'vault kv put kv/audittrace/keycloak/admin password=-' (value on stdin) been run?" >&2
       exit 1
     fi
   else
@@ -291,11 +297,17 @@ acl_e2e_kc() {
 # ----- Authenticate -----
 ACL_E2E_STAGE="pre-step:auth"
 echo "▶ authenticating to Keycloak admin..."
-acl_e2e_kc config credentials \
-  --server http://localhost:8080 \
-  --realm master \
-  --user admin \
-  --password "${KEYCLOAK_ADMIN_PASSWORD}" >/dev/null
+# The admin password reaches kcadm on STDIN (kcadm prompts for it when no
+# --password is given and reads the prompt from stdin when there is no tty):
+# never on the host's, kubectl's or the pod's argv.
+# (The redirect sits on a command GROUP: a here-string on the bare function call
+# is not forwarded to the wrapper's background command, a group's is.)
+{
+  acl_e2e_kc config credentials \
+    --server http://localhost:8080 \
+    --realm master \
+    --user admin >/dev/null
+} <<<"${KEYCLOAK_ADMIN_PASSWORD}"
 echo "  ✓ authenticated"
 ACL_E2E_STAGE="pre-step:init"
 

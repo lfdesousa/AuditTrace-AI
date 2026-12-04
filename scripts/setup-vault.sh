@@ -43,19 +43,28 @@ if [[ -z "${VAULT_TOKEN:-}" ]]; then
   exit 1
 fi
 
-# kubectl exec helpers. kubectl has no --env flag, so we use the busybox
-# `env` builtin inside the pod to set VAULT_TOKEN before invoking vault.
-# The token is visible inside the pod's process table briefly; acceptable
-# trade-off given vault-0 is an isolated pod with no other tenants.
+# kubectl exec helpers. NO secret is ever placed on an argv (the host's, kubectl's
+# or the pod's): the root token travels as the FIRST LINE of the exec's stdin, and
+# a fixed, secret-free `sh -c` template inside the pod reads it into VAULT_TOKEN
+# (environment only, never an argument) and then `exec`s vault, which sees the
+# rest of stdin. `printf` is a bash builtin, so the token is not in any host
+# process's argv either.
+#
+#   vault_exec ARGS...        token only (no payload)
+#   vault_exec_stdin ARGS...  token line, then this function's own stdin as the
+#                             payload (policy HCL, a KV JSON object, a value)
+VAULT_POD_SH='IFS= read -r VAULT_TOKEN && export VAULT_TOKEN && exec vault "$@"'
+
 vault_exec() {
-  kubectl -n "${NAMESPACE}" exec -i "${VAULT_POD}" -- \
-    env "VAULT_TOKEN=${VAULT_TOKEN}" vault "$@"
+  printf '%s\n' "${VAULT_TOKEN}" \
+    | kubectl -n "${NAMESPACE}" exec -i "${VAULT_POD}" -- \
+        sh -c "${VAULT_POD_SH}" vault "$@"
 }
 
 vault_exec_stdin() {
-  # Pass stdin through to the vault CLI.
-  kubectl -n "${NAMESPACE}" exec -i "${VAULT_POD}" -- \
-    env "VAULT_TOKEN=${VAULT_TOKEN}" vault "$@"
+  { printf '%s\n' "${VAULT_TOKEN}"; cat; } \
+    | kubectl -n "${NAMESPACE}" exec -i "${VAULT_POD}" -- \
+        sh -c "${VAULT_POD_SH}" vault "$@"
 }
 
 # Read a key from the policies ConfigMap.
@@ -184,28 +193,56 @@ done
 # matching the existing scripts/setup-secrets.sh convention.
 echo "▶ Seeding initial KV secrets from ${SECRETS_DIR}..."
 
+# Print ONE KV JSON object on stdout, built from host files: each argument is
+# KEY=FILE (a file under SECRETS_DIR). The python3 argv carries key names and file
+# names only; the values are read from the files and written to stdout, which the
+# caller pipes to `vault kv put <path> -` (JSON on stdin). Trailing newlines are
+# stripped, as `$(cat file)` did.
+kv_json_from_files() {
+  python3 -c '
+import json, sys
+secrets_dir, pairs = sys.argv[1], sys.argv[2:]
+out = {}
+for pair in pairs:
+    key, _, name = pair.partition("=")
+    with open(secrets_dir + "/" + name, encoding="utf-8") as fh:
+        out[key] = fh.read().rstrip("\n")
+sys.stdout.write(json.dumps(out))
+' "${SECRETS_DIR}" "$@"
+}
+
+# Print {"<key>": <stdin>} as JSON on stdout (the value is read from stdin, so it
+# is never on any argv).
+kv_json_from_stdin() {
+  python3 -c '
+import json, sys
+sys.stdout.write(json.dumps({sys.argv[1]: sys.stdin.read()}))
+' "$1"
+}
+
 seed_kv() {
   local path="$1"; shift
-  local kv_args=()
   for kv in "$@"; do
-    local key="${kv%%=*}"
     local file="${kv##*=}"
     if [[ ! -f "${SECRETS_DIR}/${file}" ]]; then
       echo "  ⊝ skipped ${path} (missing ${SECRETS_DIR}/${file})"
       return 0
     fi
-    kv_args+=("${key}=$(cat "${SECRETS_DIR}/${file}")")
   done
-  vault_exec kv put "${KV_MOUNT}/audittrace/${path}" "${kv_args[@]}" >/dev/null
-  echo "  ✓ ${KV_MOUNT}/audittrace/${path}"
+  kv_json_from_files "$@" \
+    | vault_exec_stdin kv put "${KV_MOUNT}/audittrace/${path}" - >/dev/null
+  echo "  ✓ ${KV_MOUNT}/audittrace/${path} (values via stdin, not printed)"
 }
 
-# LC-5 / M3-WU-4 -- seed ONE value from a host file through STDIN, so the value
-# is never on any argv (`vault kv put ... key=-` reads the value from stdin).
-# seed_kv above puts values on the `kubectl exec` argv (pre-existing, not
-# widened by this unit); the llama key does not join it. The value must match
-# [A-Za-z0-9]{48} (scripts/generate-llama-api-key.sh): it is exported inside a
-# single-quoted shell template (PM-4), so any other shape is refused here.
+# LC-5 / M3-WU-4 -- seed ONE value from a host file through STDIN
+# (`vault kv put ... key=-` reads the value from stdin). seed_kv above also sends
+# its values as one JSON object on stdin; this variant additionally validates the
+# value against an allow-list, because the llama key is exported inside a
+# single-quoted shell template. The value must match
+# ^[A-Za-z0-9._~+/=-]{20,512}$ (the RFC 6750 b64token alphabet, bounded; the
+# generated shape [A-Za-z0-9]{48} of scripts/generate-llama-api-key.sh is a
+# subset): it is exported inside a single-quoted shell template (PM-4), so the
+# class must never gain a quote, a space, a backtick, a dollar or a backslash.
 # Whitespace (the trailing newline) is stripped before the put.
 seed_kv_stdin() {
   local path="$1" key="$2" file="$3"
@@ -215,8 +252,8 @@ seed_kv_stdin() {
   fi
   local value
   value="$(tr -d '[:space:]' < "${SECRETS_DIR}/${file}")"
-  if [[ ! "${value}" =~ ^[A-Za-z0-9]{48}$ ]]; then
-    echo "  ❌ ${SECRETS_DIR}/${file} is not [A-Za-z0-9]{48}; refusing to seed ${path}" >&2
+  if [[ ! "${value}" =~ ^[A-Za-z0-9._~+/=-]{20,512}$ ]]; then
+    echo "  ❌ ${SECRETS_DIR}/${file} does not match ^[A-Za-z0-9._~+/=-]{20,512}$; refusing to seed ${path}" >&2
     return 1
   fi
   printf '%s' "${value}" | vault_exec_stdin kv put "${KV_MOUNT}/audittrace/${path}" "${key}=-" >/dev/null
@@ -296,8 +333,8 @@ RPW_FROM_K8S=$(kubectl -n "${NAMESPACE}" get secret "${RELEASE}-redis" \
                  -o jsonpath='{.data.redis-password}' 2>/dev/null \
                | base64 -d 2>/dev/null || echo "")
 if [[ -n "${RPW_FROM_K8S}" ]]; then
-  vault_exec kv put "${KV_MOUNT}/audittrace/redis/main" \
-    password="${RPW_FROM_K8S}" >/dev/null
+  printf '%s' "${RPW_FROM_K8S}" | kv_json_from_stdin password \
+    | vault_exec_stdin kv put "${KV_MOUNT}/audittrace/redis/main" - >/dev/null
   echo "  ✓ ${KV_MOUNT}/audittrace/redis/main aligned to k8s secret '${RELEASE}-redis'"
   # Content-control does NOT need Redis access (ADR-048 broker
   # decision: RabbitMQ in PR-B2.5 / ADR-057). No content-control/redis
@@ -320,13 +357,15 @@ echo "  ⊝ librechat/bff-secret — operator must seed manually (see deploy run
 echo ""
 echo "✅ Vault configuration complete."
 echo ""
-echo "Next steps:"
+echo "Next steps (a secret is never typed on a command line: \`key=-\` makes"
+echo "vault read the value from stdin; paste it, then press Ctrl-D, or pipe it"
+echo "from a 0600 file):"
 echo "  1. Set Keycloak admin password:"
-echo "     vault kv put ${KV_MOUNT}/audittrace/keycloak/admin password=<NEW_PW>"
+echo "     vault kv put ${KV_MOUNT}/audittrace/keycloak/admin password=-"
 echo "  2. If console.enabled=true: set the LibreChat BFF's exchange secret"
 echo "     (retrieve via kcadm from the running audittrace-librechat-bff"
 echo "     client — see the deploy runbook):"
-echo "     vault kv put ${KV_MOUNT}/audittrace/librechat/bff-secret secret=<CLIENT_SECRET>"
+echo "     vault kv put ${KV_MOUNT}/audittrace/librechat/bff-secret secret=-"
 echo "  3. helm upgrade --set vault.enabled=true to engage Vault Agent"
 echo "     annotations on workloads."
 echo "  4. Rotate VAULT_TOKEN: revoke the root token and use a less-"
