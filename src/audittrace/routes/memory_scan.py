@@ -78,9 +78,25 @@ _SCAN_STATUS_CODES: frozenset[str] = frozenset(
 # bare literal). A duplicated literal is exactly the drift risk ACL
 # WU-1's F1 already proved this codebase does not get for free.
 EVENT_CLASS_ACL_AUTHZ = "acl_authz"
+# "image_gen" — IMAGES-AUDITED: every call of ``POST /v1/images/generations``
+# (success and every refusal), written by ``routes/images.py``. Same four sites as
+# ``acl_authz`` above.
+EVENT_CLASS_IMAGE_GEN = "image_gen"
 
 _EVENT_CLASS_VALUES: frozenset[str] = frozenset(
-    {"interaction", "security", "assessment", "memory_access", EVENT_CLASS_ACL_AUTHZ}
+    {
+        "interaction",
+        "security",
+        "assessment",
+        "memory_access",
+        EVENT_CLASS_ACL_AUTHZ,
+        EVENT_CLASS_IMAGE_GEN,
+    }
 )
 
-__all__ = ["_EVENT_CLASS_VALUES", "_SCAN_STATUS_CODES", "EVENT_CLASS_ACL_AUTHZ"]
+__all__ = [
+    "_EVENT_CLASS_VALUES",
+    "_SCAN_STATUS_CODES",
+    "EVENT_CLASS_ACL_AUTHZ",
+    "EVENT_CLASS_IMAGE_GEN",
+]

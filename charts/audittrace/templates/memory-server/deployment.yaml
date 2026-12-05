@@ -141,6 +141,8 @@ spec:
               value: {{ .Values.objectStorage.aws.region | quote }}
             - name: AUDITTRACE_AWS_BUCKET
               value: {{ .Values.objectStorage.aws.bucket | quote }}
+            - name: AUDITTRACE_AWS_PRIVATE_BUCKET
+              value: {{ .Values.objectStorage.aws.privateBucket | quote }}
             {{- if .Values.objectStorage.aws.endpointUrl }}
             - name: AUDITTRACE_AWS_ENDPOINT_URL
               value: {{ .Values.objectStorage.aws.endpointUrl | quote }}
@@ -215,6 +217,47 @@ spec:
             # routed `mistral` upstream when externalLLM.mistral.enabled.
             - name: AUDITTRACE_MODEL_ROUTES
               value: {{ include "audittrace.modelRoutes" . | quote }}
+            {{- if .Values.images.enabled }}
+            {{- if not (or .Values.images.url .Values.images.routes) }}
+            {{- fail "images.enabled=true requires images.url or images.routes (an enabled route with no upstream would only ever answer 501)." }}
+            {{- end }}
+            {{- if and .Values.images.routeKeys (not .Values.images.apiKey.secretName) }}
+            {{- fail "images.routeKeys requires images.apiKey.secretName (the Secret that holds every image upstream key)." }}
+            {{- end }}
+            # IMAGES-AUDITED: the audited POST /v1/images/generations route. Rendered
+            # only when images.enabled; absent, the server answers 501 images_not_configured.
+            - name: AUDITTRACE_IMAGES_URL
+              value: {{ .Values.images.url | quote }}
+            - name: AUDITTRACE_IMAGES_ROUTES
+              value: {{ .Values.images.routes | toJson | quote }}
+            - name: AUDITTRACE_IMAGES_MAX_N
+              value: {{ .Values.images.maxN | int64 | quote }}
+            - name: AUDITTRACE_IMAGES_ALLOWED_SIZES
+              value: {{ .Values.images.allowedSizes | toJson | quote }}
+            - name: AUDITTRACE_IMAGES_MAX_PROMPT_CHARS
+              value: {{ .Values.images.maxPromptChars | int64 | quote }}
+            - name: AUDITTRACE_IMAGES_UPSTREAM_TIMEOUT_S
+              value: {{ .Values.images.upstreamTimeoutS | quote }}
+            - name: AUDITTRACE_IMAGES_MAX_RESPONSE_BYTES
+              value: {{ .Values.images.maxResponseBytes | int64 | quote }}
+            {{- if .Values.images.apiKey.secretName }}
+            # Keys come ONLY from an operator-created Secret (never a literal in the
+            # pod spec or the Helm release record).
+            - name: AUDITTRACE_IMAGES_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.images.apiKey.secretName | quote }}
+                  key: {{ .Values.images.apiKey.secretKey | quote }}
+            {{- range $envName, $secretKey := .Values.images.routeKeys }}
+            # Named by images.routes.<prefix>.api_key_env.
+            - name: {{ $envName }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.images.apiKey.secretName | quote }}
+                  key: {{ $secretKey | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             - name: AUDITTRACE_OTLP_ENDPOINT
               value: "http://{{ .Release.Name }}-otel-collector:4318"
             # AUDITTRACE_LANGFUSE_HOST is rendered only when

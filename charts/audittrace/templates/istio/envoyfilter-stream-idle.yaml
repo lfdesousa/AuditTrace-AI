@@ -18,7 +18,7 @@ apiVersion: networking.istio.io/v1alpha3
 kind: EnvoyFilter
 metadata:
   name: audittrace-long-reasoning-stream-idle
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Values.istio.gateway.envoyFilterNamespace | default .Release.Namespace }}
   labels:
     {{- include "audittrace.labels" . | nindent 4 }}
 spec:

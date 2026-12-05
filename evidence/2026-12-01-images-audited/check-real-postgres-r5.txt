@@ -1,0 +1,6 @@
+# Round 5 probe on real Postgres 18.3 (the reviewer's round-4 probe of 14 shapes, then the round-3 probe of 8), source of this round.
+r4 probe: 14 shapes: 12 OK (exactly one row, no image without a row), 2 are the database-refuses-every-write class (every_write_query_canceled, table_locked_real_lock_timeout): 502, no image relayed, no row can exist, ERROR logged with identifiers only.
+ - the 3 project shapes: 400 images_bad_request, upstream_calls=0, one failed row, project default.
+ - model of 100000 chars: 200, one success row. serialization failure on the first insert, real statement timeout on the success row, int4 overflow in upstream usage, a CHECK that refuses the success row: 502, image not relayed, one failed row.
+r3 probe: 8 of 8 OK, one row each.
+The 28 crafted shapes: committed as TestEveryShapeLeavesExactlyOneRow; run in the full suite.

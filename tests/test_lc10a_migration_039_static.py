@@ -24,7 +24,8 @@ _MIGRATIONS = _REPO / "src" / "audittrace" / "migrations"
 _FILE = _MIGRATIONS / "versions" / "039_session_memory_items_session_id.py"
 _REVISION = "5b4bd766374f"
 _040 = "ae606b421cf9"  # 040_add_interactions_input_media.py
-_HEAD = "12128bc04e08"  # 041_console_evidence_correlation_and_recall_matches.py
+_041 = "12128bc04e08"  # 041_console_evidence_correlation_and_recall_matches.py
+_HEAD = "540bf1e591bf"  # 042_add_interactions_output_media.py (IMAGES-AUDITED)
 _PARENT = "c76f1b005b75"
 _INDEX = "ix_session_memory_items_user_session"
 
@@ -51,7 +52,9 @@ def test_single_head_sits_on_039_and_039_is_parented_on_034() -> None:
     script = _script()
     assert script.get_heads() == [_HEAD]
     head = script.get_revision(_HEAD)
-    assert head is not None and head.down_revision == _040
+    assert head is not None and head.down_revision == _041
+    mid41 = script.get_revision(_041)
+    assert mid41 is not None and mid41.down_revision == _040
     mid = script.get_revision(_040)
     assert mid is not None and mid.down_revision == _REVISION
     rev = script.get_revision(_REVISION)

@@ -1,0 +1,58 @@
+# CODE-INDEX usage, W-IMG-1/1b builder. harness 0e8d643. Before (e5e4d247, index-first discovery) and after (this commit)
+## calls _persist_interaction @ 6e915bb2b2b4db77b32defd04aa124e667389aba
+caller	caller_kind	path	lineno	callee
+non_stream_upstream_error	py:function	src/audittrace/routes/_upstream_errors.py	437	_persist_interaction
+refused_request_response	py:function	src/audittrace/routes/_upstream_errors.py	484	_persist_interaction
+_persist_or_enqueue	py:function	src/audittrace/routes/chat.py	748	_persist_interaction
+_handle_tools_mode._iter_tools_stream_and_capture	py:function	src/audittrace/routes/chat.py	1627	_persist_interaction
+_handle_tools_mode._iter_tools_stream_and_capture	py:function	src/audittrace/routes/chat.py	1650	_persist_interaction
+_handle_tools_mode._iter_tools_stream_and_capture	py:function	src/audittrace/routes/chat.py	1677	_persist_interaction
+_handle_tools_mode._iter_tools_stream_and_capture	py:function	src/audittrace/routes/chat.py	1702	_persist_interaction
+_handle_tools_mode	py:function	src/audittrace/routes/chat.py	1787	_persist_interaction
+_handle_tools_mode	py:function	src/audittrace/routes/chat.py	1823	_persist_interaction
+_handle_tools_mode	py:function	src/audittrace/routes/chat.py	1843	_persist_interaction
+_chat_completions_impl._iter_and_capture	py:function	src/audittrace/routes/chat.py	2210	_persist_interaction
+_chat_completions_impl._iter_and_capture	py:function	src/audittrace/routes/chat.py	2233	_persist_interaction
+_chat_completions_impl._iter_and_capture	py:function	src/audittrace/routes/chat.py	2260	_persist_interaction
+_chat_completions_impl._iter_and_capture	py:function	src/audittrace/routes/chat.py	2284	_persist_interaction
+_chat_completions_impl	py:function	src/audittrace/routes/chat.py	2424	_persist_interaction
+_chat_completions_impl	py:function	src/audittrace/routes/chat.py	2444	_persist_interaction
+_write_row	py:function	src/audittrace/routes/images.py	132	_persist_interaction
+_handle_tools_call	py:function	src/audittrace/routes/mcp.py	332	_persist_interaction
+TestG3AsyncPersistCarriesIt.test_async_persist_carries_client_message_id	py:function	tests/test_chat_client_message_id.py	245	_persist_interaction
+test_three_rows_of_one_message_are_served_ascending_image_in_the_middle	py:function	tests/test_images_evidence_rows.py	60	_persist_interaction
+test_three_rows_of_one_message_are_served_ascending_image_in_the_middle	py:function	tests/test_images_evidence_rows.py	69	_persist_interaction
+TestACC1aAChatRowHashesAsBefore.test_a_chat_row_has_no_event_class_no_output_media_and_matches	py:function	tests/test_images_integrity.py	88	_persist_interaction
+TestACC1aAChatRowHashesAsBefore.test_the_new_arguments_are_what_sets_the_columns	py:function	tests/test_images_integrity.py	98	_persist_interaction
+## defs generate_images @ 6e915bb2b2b4db77b32defd04aa124e667389aba
+kind	path	qualname	lineno
+py:function	src/audittrace/routes/images.py	generate_images	176
+## defs digest_response @ 6e915bb2b2b4db77b32defd04aa124e667389aba
+kind	path	qualname	lineno
+py:function	src/audittrace/services/images/response_digest.py	digest_response	45
+## const _OPTIONAL_CONTENT_FIELDS @ 6e915bb2b2b4db77b32defd04aa124e667389aba
+path	lineno	count	elements
+src/audittrace/integrity.py	46	2	["input_media", "output_media"]
+## alembic-chain @ 6e915bb2b2b4db77b32defd04aa124e667389aba
+{"heads": ["540bf1e591bf"], "roots": ["149ca54b0d19"], "chain_depth": 38, "walked": 38, "revisions": 38}
+## calls last_resort @ 6e915bb2b2b4db77b32defd04aa124e667389aba
+(0 rows)
+## calls insufficient_scope_response @ 6e915bb2b2b4db77b32defd04aa124e667389aba
+caller	caller_kind	path	lineno	callee
+create_app.chat_completions	py:function	bff/app.py	326	insufficient_scope_response
+create_app.images_generations	py:function	bff/app.py	407	insufficient_scope_response
+TestACC2bTheChatRouteIsUnchanged.test_the_chat_route_is_byte_equal_to_the_base_capture	py:function	tests/bff/test_images_route.py	358	insufficient_scope_response
+TestTheRouteIsNeverDefaulted.test_the_403_requires_a_route	py:function	tests/bff/test_images_route.py	431	insufficient_scope_response
+## calls refusal_record.arm @ 6e915bb2b2b4db77b32defd04aa124e667389aba
+caller	caller_kind	path	lineno	callee
+create_app.chat_completions	py:function	bff/app.py	319	refusal_record.arm
+create_app.images_generations	py:function	bff/app.py	400	refusal_record.arm
+TestTheRouteIsNeverDefaulted.test_arm_requires_a_route	py:function	tests/bff/test_images_route.py	427	refusal_record.arm
+## calls refusal_record.send @ 6e915bb2b2b4db77b32defd04aa124e667389aba
+caller	caller_kind	path	lineno	callee
+TestACC2bTheChatRouteIsUnchanged.test_the_recorders_post_body_is_byte_equal_to_the_base_capture	py:function	tests/bff/test_images_route.py	394	refusal_record.send
+TestTheRouteIsNeverDefaulted.test_send_requires_a_route	py:function	tests/bff/test_images_route.py	421	refusal_record.send
+## q SELECT path, lineno, json_extract(attrs,'$.method') m, name FROM nodes WHERE kind='py:route' AND path IN ('src/audittrace/routes/images.py','bff/app.py') AND name LIKE '%images%' @ 6e915bb2b2b4db77b32defd04aa124e667389aba
+path	lineno	m	name
+src/audittrace/routes/images.py	175	POST	POST /images/generations
+bff/app.py	371	POST	POST /v1/images/generations

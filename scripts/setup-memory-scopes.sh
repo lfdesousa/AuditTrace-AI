@@ -788,8 +788,9 @@ done
 # MEMORY_ACL_*_SCOPES bind loops. The pinned JSON below is byte-identical
 # in scripts/setup-memory-scopes.sh and the chart ConfigMap (parity-guarded).
 ACL_E2E_CLIENT_ID="audittrace-acl-e2e"
+ACL_E2E_RECONCILED=0
 ACL_E2E_ENABLED="${AUDITTRACE_ACL_E2E_CLIENT_ENABLED:-true}"
-ACL_E2E_CLIENT_JSON='{"clientId":"audittrace-acl-e2e","description":"ACL WU-2c E2E-only device-flow client (sunset: WU-4 merge, keycloak.aclE2eClient.enabled=false). Holds ONLY memory:acl:read-own + memory:acl:write; no offline_access, no refresh, consent required.","enabled":true,"protocol":"openid-connect","publicClient":true,"standardFlowEnabled":false,"directAccessGrantsEnabled":false,"implicitFlowEnabled":false,"serviceAccountsEnabled":false,"consentRequired":true,"redirectUris":["urn:ietf:wg:oauth:2.0:oob"],"webOrigins":[],"attributes":{"oauth2.device.authorization.grant.enabled":"true","oauth2.device.polling.interval":"5","oauth2.device.code.lifespan":"120","use.refresh.tokens":"false","access.token.lifespan":"900"},"defaultClientScopes":["memory:acl:read-own","memory:acl:write"],"optionalClientScopes":[],"protocolMappers":[{"name":"aud-audittrace-server","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.custom.audience":"audittrace-server","id.token.claim":"false","access.token.claim":"true"}}]}'
+ACL_E2E_CLIENT_JSON='{"clientId":"audittrace-acl-e2e","description":"ACL WU-2c E2E-only device-flow client (sunset: WU-4 merge, keycloak.aclE2eClient.enabled=false). Holds ONLY memory:acl:read-own + memory:acl:write; no offline_access, no refresh, consent required.","enabled":true,"protocol":"openid-connect","publicClient":true,"standardFlowEnabled":false,"directAccessGrantsEnabled":false,"implicitFlowEnabled":false,"serviceAccountsEnabled":false,"consentRequired":true,"redirectUris":["urn:ietf:wg:oauth:2.0:oob"],"webOrigins":[],"attributes":{"oauth2.device.authorization.grant.enabled":"true","oauth2.device.polling.interval":"5","oauth2.device.code.lifespan":"120","use.refresh.tokens":"false","access.token.lifespan":"900"},"defaultClientScopes":["memory:acl:read-own","memory:acl:write"],"optionalClientScopes":[],"protocolMappers":[{"name":"aud-audittrace-server","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.custom.audience":"audittrace-server","id.token.claim":"false","access.token.claim":"true","introspection.token.claim":"true","userinfo.token.claim":"false"}}]}'
 ACL_E2E_DEFAULT_SCOPES=("memory:acl:read-own" "memory:acl:write")
 ACL_E2E_STAGE="pre-step:init"
 
@@ -854,7 +855,7 @@ acl_e2e_strip_scopes() {
 # config pinned). Any difference -> exit non-zero with the diff.
 acl_e2e_verify() {
   local uuid="$1" diffs="" compact item name names raw line incfg cfgblocks pmok n=0
-  local unexpected_default=0 unexpected_optional=0 unexpected_mapper=0 unexpected_config=0 unexpected_keys='' cfgkey=''
+  local unexpected_default=0 unexpected_optional=0 unexpected_mapper=0 unexpected_config=0 unexpected_keys='' cfgkey='' mid='' c_aud=0 c_idt=0 c_acc=0 c_intro=0 c_user=0 t_intro=0 t_user=0 other_unexpected=0
   ACL_E2E_STAGE="verify-client"
   compact=$(acl_e2e_compact "clients/${uuid}") \
     || acl_e2e_fail read-failed "cannot read the client"
@@ -921,22 +922,28 @@ acl_e2e_verify() {
   raw=$(acl_e2e_kc get "clients/${uuid}/protocol-mappers/models" -r "${REALM}") \
     || acl_e2e_fail read-failed "cannot read the mapper config"
   # SC-1, EXACT: the mapper's name and protocolMapper equal the pinned
-  # values and its `config` map holds EXACTLY the pinned three pairs - no
-  # extra key (an audience widening or a hardcoded-claim `scope` writer
-  # would be one), none missing. Lines are compared VERBATIM: only the
-  # indentation, a trailing comma and the `" : "` key separator of kcadm's
-  # pretty-printed JSON are normalised, so whitespace INSIDE a value (for
-  # example `audittrace -server`) is a difference. This relies on kcadm's
+  # values and its `config` map holds EXACTLY the pinned FIVE pairs (the same
+  # "pin all 5" ruling as the session client: nothing is left to Keycloak
+  # defaults) - no extra key (an audience widening or a hardcoded-claim
+  # `scope` writer would be one), none missing. Lines are compared VERBATIM:
+  # only the indentation, a trailing comma and the `" : "` key separator of
+  # kcadm's pretty-printed JSON are normalised, so whitespace INSIDE a value
+  # (for example `audittrace -server`) is a difference. This relies on kcadm's
   # one-key-per-line pretty output of a ProtocolMapperRepresentation (id,
   # name, protocol, protocolMapper, consentRequired, config - `config` is
   # a flat string map with unique keys); a compact or re-shaped output
-  # finds no `config` block and fails closed (mapper-config-absent). No
-  # allow-list: if a real Keycloak adds a config key on create, this fails
-  # closed and the spec is amended.
+  # finds no `config` block and fails closed (mapper-config-absent).
+  # NARROW RECONCILE (below): Keycloak adds introspection.token.claim and
+  # userinfo.token.claim to this mapper on create with its own defaults; a
+  # client created before the five keys were pinned carries them (or lacks
+  # them). That ONE drift shape is reconciled; every other shape fails closed.
   incfg=0
   cfgblocks=0
   pmok=0
   n=0
+  mid=""
+  other_unexpected=0
+  c_aud=0 c_idt=0 c_acc=0 c_intro=0 c_user=0 t_intro=0 t_user=0
   while IFS= read -r line; do
     line="${line#"${line%%[![:space:]]*}"}"
     line="${line%"${line##*[![:space:]]}"}"
@@ -948,13 +955,24 @@ acl_e2e_verify() {
         continue
       fi
       n=$((n + 1))
+      cfgkey="${line#\"}"
+      cfgkey="${cfgkey%%\"*}"
+      [[ "${cfgkey}" == "introspection.token.claim" ]] && t_intro=$((t_intro + 1))
+      [[ "${cfgkey}" == "userinfo.token.claim" ]] && t_user=$((t_user + 1))
       case "${line}" in
-        '"included.custom.audience":"audittrace-server"' | '"id.token.claim":"false"' | '"access.token.claim":"true"') ;;
+        '"included.custom.audience":"audittrace-server"') c_aud=$((c_aud + 1)) ;;
+        '"id.token.claim":"false"') c_idt=$((c_idt + 1)) ;;
+        '"access.token.claim":"true"') c_acc=$((c_acc + 1)) ;;
+        '"introspection.token.claim":"true"') c_intro=$((c_intro + 1)) ;;
+        '"userinfo.token.claim":"false"') c_user=$((c_user + 1)) ;;
         *)
           unexpected_config=$((unexpected_config + 1))
           # key NAME only (text before the first closing quote); the value is never kept
-          cfgkey="${line#\"}"
-          unexpected_keys+="${cfgkey%%\"*}"$'\n'
+          unexpected_keys+="${cfgkey}"$'\n'
+          case "${cfgkey}" in
+            introspection.token.claim | userinfo.token.claim) ;;
+            *) other_unexpected=$((other_unexpected + 1)) ;;
+          esac
           ;;
       esac
     elif [[ "${line}" == '"config":{' ]]; then
@@ -962,15 +980,43 @@ acl_e2e_verify() {
       cfgblocks=$((cfgblocks + 1))
     elif [[ "${line}" == '"protocolMapper":"oidc-audience-mapper"' ]]; then
       pmok=1
+    elif [[ "${line}" == '"id":"'*'"' ]]; then
+      mid="${line#'"id":"'}"
+      mid="${mid%'"'}"
     fi
   done <<< "${raw}"
+  # Reconcile ONLY the Keycloak-defaults shape: nothing else drifted, one
+  # config block, the three original keys exact, no unknown key, and the two
+  # defaulted keys each present at most once (wrong value) or absent.
+  if [[ -z "${diffs}" && "${ACL_E2E_RECONCILED}" -eq 0 && "${pmok}" -eq 1 \
+        && "${cfgblocks}" -eq 1 && "${other_unexpected}" -eq 0 \
+        && "${c_aud}" -eq 1 && "${c_idt}" -eq 1 && "${c_acc}" -eq 1 \
+        && "${t_intro}" -le 1 && "${t_user}" -le 1 \
+        && ( "${c_intro}" -ne 1 || "${c_user}" -ne 1 ) \
+        && "${mid}" =~ ^[A-Za-z0-9-]+$ ]]; then
+    names=""
+    if [[ "${c_intro}" -ne 1 ]]; then names="introspection.token.claim"; fi
+    if [[ "${c_user}" -ne 1 ]]; then names="${names:+${names},}userinfo.token.claim"; fi
+    ACL_E2E_STAGE="reconcile-mapper-config"
+    acl_e2e_kc update "clients/${uuid}/protocol-mappers/models/${mid}" -r "${REALM}" \
+      -s 'config."introspection.token.claim"="true"' \
+      -s 'config."userinfo.token.claim"="false"' >/dev/null \
+      || acl_e2e_fail reconcile-failed "cannot update the ACL client audience mapper"
+    echo "acl-e2e: code=reconciled stage=mapper-config keys=${names}"
+    ACL_E2E_RECONCILED=1
+    # re-read and re-verify the WHOLE client (fail closed on any drift)
+    acl_e2e_verify "${uuid}"
+    return 0
+  fi
   [[ "${unexpected_config}" -eq 0 ]] \
     || diffs+=" unexpected-mapper-config:count=${unexpected_config} keys=$(printf '%s' "${unexpected_keys}" | LC_ALL=C sort | paste -sd, -)"
   [[ "${pmok}" -eq 1 ]] || diffs+=" missing-mapper-field:protocolMapper"
   if [[ "${cfgblocks}" -ne 1 ]]; then
     diffs+=" mapper-config-absent"
   else
-    [[ "${n}" -eq 3 ]] || diffs+=" mapper-config-count:${n}"
+    [[ "${n}" -eq 5 ]] || diffs+=" mapper-config-count:${n}"
+    [[ "${c_aud}" -le 1 && "${c_idt}" -le 1 && "${c_acc}" -le 1 && "${c_intro}" -le 1 && "${c_user}" -le 1 ]] \
+      || diffs+=" mapper-config-duplicate-key"
   fi
   if [[ -n "${diffs}" ]]; then
     acl_e2e_fail drift "drift from the pinned client (fail closed, no kcadm update):${diffs}"

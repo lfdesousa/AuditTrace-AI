@@ -33,6 +33,8 @@ MODULE = (
 SEED = "console-evidence migration 041 client_message_id + recall_matches"
 REVISION = "12128bc04e08"
 DOWN = "ae606b421cf9"
+# IMAGES-AUDITED: migration 042 (``output_media``) sits on 041 and is the head.
+HEAD = "540bf1e591bf"
 
 
 def _cfg() -> Config:
@@ -47,7 +49,9 @@ def test_the_revision_id_is_the_a1_b4_method_over_the_seed() -> None:
 
 def test_single_head_and_041_identity() -> None:
     script = ScriptDirectory.from_config(_cfg())
-    assert script.get_heads() == [REVISION]
+    assert script.get_heads() == [HEAD]
+    head = script.get_revision(HEAD)
+    assert head is not None and head.down_revision == REVISION
     module = importlib.import_module(MODULE)
     assert module.revision == REVISION
     assert module.down_revision == DOWN
@@ -72,7 +76,7 @@ def test_a_second_child_of_the_040_head_is_a_second_head(tmp_path: Path) -> None
     cfg.set_main_option("script_location", str(versions.parent))
     cfg.set_main_option("version_locations", str(script_dir))
     assert sorted(ScriptDirectory.from_config(cfg).get_heads()) == sorted(
-        [REVISION, "aaaaaaaaaaaa"]
+        [HEAD, "aaaaaaaaaaaa"]
     )
 
 
@@ -117,7 +121,7 @@ def test_downgrade_one_step_drops_exactly_the_three_columns() -> None:
     with engine.begin() as conn:
         cfg = _cfg()
         cfg.attributes["connection"] = conn
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, REVISION)  # 041; 042 has its own tests
         before = {
             t: {c["name"] for c in inspect(conn).get_columns(t)}
             for t in ("interactions", "tool_calls")

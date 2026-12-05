@@ -116,10 +116,19 @@ class DeployRunner(ConvergenceMixin, HelmMixin, FirstPartyImagesMixin):
             "bash",
             str(PREFLIGHT_SCRIPT),
         ]
+        # The overlays this deploy installs with (all of them: overlays are sticky),
+        # so the preflight validates the configuration that will actually be applied.
+        for values_file in self.cfg.values_files:
+            cmd += ["-f", str(values_file)]
         env = {
             "NAMESPACE": self.cfg.namespace,
             "RELEASE": self.cfg.release,
             "TAG": self.cfg.image_tag,
+            # The deploy is an upgrade of an existing release whose secrets and hosts
+            # are stored Helm values (--reset-then-reuse-values), absent from the files:
+            # render with the placeholders as the lowest-precedence base (#492). The
+            # cloud lane calls the script directly and keeps the strict mode.
+            "PREFLIGHT_BASE": "placeholders",
         }
         if self.cfg.dry_run:
             self._record(

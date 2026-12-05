@@ -133,6 +133,8 @@ class InteractionRecord(Base):
     # the set additively. ``acl_authz`` (Sovereign Authorization Layer
     # EPIC, ACL 2b-core-B) is every sovereign ACL write attempt —
     # granted or denied — written by ``services/console_acl/_audit.py``.
+    # ``image_gen`` (IMAGES-AUDITED) is every call of ``POST /v1/images/generations``,
+    # successful or refused, written by ``routes/images.py``.
     # Pinned by ``tests/test_memory_routes.py::TestEventClassValues``.
     event_class: Mapped[str | None] = mapped_column(
         String(16), nullable=True, index=True
@@ -163,6 +165,11 @@ class InteractionRecord(Base):
     # metadata, NOT hashed (``integrity._CONTENT_FIELDS`` is untouched), NULL when absent
     # or malformed and on every row older than 041.
     client_message_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Migration 042 (IMAGES-AUDITED): canonical JSON naming every image the response of
+    # ``POST /v1/images/generations`` carried (index, MIME type from the magic bytes,
+    # decoded size, sha256) and the upstream host, never the bytes. Hashed only when set.
+    # NULL on every other row and on every row older than 042.
+    output_media: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ToolCall(Base):

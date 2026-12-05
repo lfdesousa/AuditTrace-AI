@@ -1,0 +1,58 @@
+meta {
+  name: GET /interactions?session_id= (audit row of the client-disconnect turn)
+  type: http
+  seq: 24
+}
+
+get {
+  url: {{baseUrl}}/interactions?session_id={{disconnectSessionId}}&limit=5
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  // The session id is the runtime var stashed by chat/23 (chained run) or,
+  // failing that, an env var passed with --env-var (standalone run).
+  const sessionId = bru.getVar("disconnectSessionId") || bru.getEnvVar("disconnectSessionId");
+  test("precondition: chat/23 stashed a session id or it was passed as --env-var (not vacuous)", function() {
+    expect(sessionId).to.be.a("string").and.not.empty;
+  });
+  test("returns 200 with exactly one row for the session", function() {
+    expect(res.getStatus()).to.equal(200);
+    const rows = res.getBody().interactions;
+    expect(rows).to.be.an("array").with.lengthOf(1);
+    expect(rows[0].session_id).to.equal(sessionId);
+  });
+  test("the row is failed / client_disconnected", function() {
+    const r = res.getBody().interactions[0];
+    expect(r.status).to.equal("failed");
+    expect(r.failure_class).to.equal("client_disconnected");
+  });
+  test("token counts are numbers (0 when the upstream reported none)", function() {
+    const r = res.getBody().interactions[0];
+    expect(r.prompt_tokens).to.be.a("number");
+    expect(r.completion_tokens).to.be.a("number");
+  });
+  test("trace_id is 32 lowercase hex and the id is numeric (both stashed)", function() {
+    const r = res.getBody().interactions[0];
+    expect(r.trace_id).to.match(/^[0-9a-f]{32}$/);
+    expect(String(r.id)).to.match(/^[0-9]+$/);
+    bru.setVar("disconnectInteractionId", String(r.id));
+    bru.setVar("disconnectTraceId", r.trace_id);
+  });
+}
+
+docs {
+  Run right after chat/23 (same collection run, so the stashed
+  `disconnectSessionId` is set), or standalone with
+  `--env-var disconnectSessionId=<the id chat/23 used>`. Reads the audit row
+  through the public API (scope audittrace:audit). Expect exactly ONE row,
+  status `failed`, failure_class `client_disconnected`. The row is written by
+  the service after it sees the cancellation, so if the first read shows no
+  row, run this request again. Reconstruct by trace with
+  `audit/02-list-by-trace-id.bru --env-var traceId=<disconnectTraceId>`.
+}

@@ -301,6 +301,35 @@ def test_preflight_aborts_on_nonzero(tmp_path, monkeypatch, code, needle):
     assert r.records[0].status == "aborted"
 
 
+def test_preflight_passes_every_overlay_as_dash_f_in_order(tmp_path, monkeypatch):
+    """Overlays are sticky: the preflight validates the configuration the deploy
+    installs with, so every overlay reaches it as ``-f <file>``, in order."""
+    from pathlib import Path
+
+    seen: list[list[str]] = []
+    monkeypatch.setattr(
+        runner, "_run", lambda cmd, *a, **k: seen.append(list(cmd)) or _proc(0)
+    )
+    _stub_fresh_image_pins(monkeypatch)
+    overlays = (Path("overlay-a.yaml"), Path("overlay-b.yaml"))
+    r = DeployRunner(_cfg(tmp_path, values_files=overlays), mesh_gate=_healthy_gate())
+    r.phase_preflight()
+    cmd = seen[0]
+    assert cmd[-4:] == ["-f", "overlay-a.yaml", "-f", "overlay-b.yaml"]
+    assert cmd[0] == "bash"
+
+
+def test_preflight_without_overlays_runs_the_script_alone(tmp_path, monkeypatch):
+    seen: list[list[str]] = []
+    monkeypatch.setattr(
+        runner, "_run", lambda cmd, *a, **k: seen.append(list(cmd)) or _proc(0)
+    )
+    _stub_fresh_image_pins(monkeypatch)
+    r = DeployRunner(_cfg(tmp_path), mesh_gate=_healthy_gate())
+    r.phase_preflight()
+    assert len(seen[0]) == 2 and seen[0][0] == "bash"
+
+
 def test_preflight_ok(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "_run", lambda *a, **k: _proc(0))
     _stub_fresh_image_pins(monkeypatch)

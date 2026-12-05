@@ -39,9 +39,11 @@ _CONTENT_FIELDS: tuple[str, ...] = (
     "event_class",
 )
 
-# Hashed ONLY when set: a row without it hashes exactly as before the column existed
-# (migration 040), so no existing row's ``content_hash`` moves.
-_OPTIONAL_CONTENT_FIELDS: tuple[str, ...] = ("input_media",)
+# Hashed ONLY when set: a row without them hashes exactly as before the columns existed
+# (migrations 040 and 042), so no existing row's ``content_hash`` moves. Moving a name
+# into ``_CONTENT_FIELDS`` instead would put ``null`` in every old row's payload and move
+# every stored hash (tests/test_images_integrity.py pins this).
+_OPTIONAL_CONTENT_FIELDS: tuple[str, ...] = ("input_media", "output_media")
 
 
 def content_hash(fields: dict[str, Any]) -> str:

@@ -7118,6 +7118,8 @@ class TestEventClassValues:
             "assessment",
             "memory_access",
             "acl_authz",
+            # IMAGES-AUDITED: every call of ``POST /v1/images/generations``.
+            "image_gen",
         }
         assert _EVENT_CLASS_VALUES == expected
 

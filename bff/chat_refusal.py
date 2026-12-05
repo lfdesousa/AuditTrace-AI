@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import Any
+from typing import Any, Literal
 
 from fastapi.responses import JSONResponse
+
+#: The two BFF routes whose own refusals share this catalogue and the durable record
+#: (``bff/refusal_record.py``); the memory server accepts exactly these two.
+RouteName = Literal["chat", "images"]
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

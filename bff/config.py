@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     # profile, cloud rig) — never hardcode a second value in code.
     orchestrator_base_url: str = "http://localhost:8765"
     orchestrator_chat_path: str = "/v1/chat/completions"
+    # IMAGES-AUDITED: the orchestrator's audited image route, proxied by
+    # ``POST /v1/images/generations`` (same discipline as the chat path above).
+    orchestrator_images_path: str = "/v1/images/generations"
     # M3-WU-D2-1 — the Souvenirs panel's memory-proxy target. Mirrors
     # ``orchestrator_chat_path``'s own discipline: the orchestrator's
     # ``/memory`` mount point is a frozen API contract

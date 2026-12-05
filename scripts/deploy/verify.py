@@ -125,6 +125,11 @@ from scripts.deploy.frontdoor import (
     resolve_front_door,
 )
 from scripts.deploy.runner import extract_digest, normalize_version
+from scripts.deploy.verify_components import (
+    CONSOLE_SELECTORS,
+    backend_is_aws,
+    expected_selectors,
+)
 from scripts.deploy.verify_workloads import (
     CONSOLE_ANCHOR_SUFFIX,
     FIRST_PARTY_WORKLOADS,
@@ -1118,21 +1123,54 @@ class VerifyRunner:
                 "no pods returned from the cluster API (unreachable or namespace empty)",
                 {"namespace": self.cfg.namespace, "pod_count": 0},
             )
-        readiness = component_readiness(pods, COMPONENT_SELECTORS)
+        selectors, basis = self._expected_components()
+        readiness = component_readiness(pods, selectors)
         failing = unready_components(readiness)
         if failing:
             return self._record(
                 PROBES[0],
                 FAIL,
                 f"components with no Ready pod (matched by exact label): {', '.join(failing)}",
-                {"readiness": readiness, "unready": failing},
+                {"readiness": readiness, "unready": failing, "expected": basis},
             )
         return self._record(
             PROBES[0],
             PASS,
-            f"all {len(COMPONENT_SELECTORS)} expected components have a Ready pod (exact-label match)",
-            {"readiness": readiness},
+            f"all {len(selectors)} expected components have a Ready pod (exact-label match)",
+            {"readiness": readiness, "expected": basis},
         )
+
+    def _expected_components(
+        self,
+    ) -> tuple[dict[str, tuple[str, str]], dict[str, Any]]:
+        """The selectors probe 1 checks and the reads they were derived from.
+
+        Read-only and fail-closed: see ``verify_components``. The basis is
+        recorded in the probe detail so a reader can see WHY a component was or
+        was not required.
+        """
+        present, doc = self._read_deployment(self.cfg.deployment)
+        aws = present is True and backend_is_aws(doc, MEMORY_SERVER_CONTAINER)
+        console_states: dict[str, bool | None] = {
+            "librechat": self._read_deployment(f"{self.cfg.release}-librechat")[0],
+            "librechat-bff": self._read_deployment(f"{self.cfg.release}-librechat-bff")[
+                0
+            ],
+            "librechat-mongodb": self._read_workload(
+                "statefulset", f"{self.cfg.release}-librechat-mongodb"
+            )[0],
+        }
+        selectors = expected_selectors(
+            COMPONENT_SELECTORS, aws_backend=aws, console_states=console_states
+        )
+        basis = {
+            "object_storage_backend_aws": aws,
+            "memory_server_deployment_readable": present is True,
+            "console_workloads": {k: v for k, v in console_states.items()},
+            "components": sorted(selectors),
+            "console_components_known": sorted(CONSOLE_SELECTORS),
+        }
+        return selectors, basis
 
     # -- probe 2: digest-matches-published --
 
@@ -1641,6 +1679,11 @@ class VerifyRunner:
         )
 
     def _read_deployment(self, deployment: str) -> tuple[bool | None, dict[str, Any]]:
+        return self._read_workload("deployment", deployment)
+
+    def _read_workload(
+        self, kind: str, name: str
+    ) -> tuple[bool | None, dict[str, Any]]:
         """``(present, document)``: ``True`` / ``False`` (NotFound), or ``None``
         (unreadable, kept DISTINCT from ``False`` so the probe FAILs closed, see
         ``test_hostile_deploy_report_cannot_move_the_verdict``) when the read
@@ -1650,8 +1693,8 @@ class VerifyRunner:
             [
                 "kubectl",
                 "get",
-                "deployment",
-                deployment,
+                kind,
+                name,
                 "-n",
                 self.cfg.namespace,
                 "-o",

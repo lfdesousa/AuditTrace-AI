@@ -1,0 +1,62 @@
+# Neuter results (each guard broken ALONE, test run, file restored byte for byte, sha256 checked).
+# Source logs (local scratch, gitignored, not committed): neuters.log (N01-N24b, B01-B09; first run), neuters-rerun.log (N13/N19/N24 re-runs without -x), neuters-batch2.log (N25-N37, B10-B13). Round-2 neuters of the new guards: neuters-r2.txt (committed).
+# runner: evidence/2026-12-01-images-audited/neuters.py (51 neuters: 38 server incl. 3 on the Postgres 18.3 migration guard, 13 BFF).
+
+N01-ignore-images_url [neuters.log]: RED (AC1) -> tests/test_images_route.py::TestAC1RouteExistsOnlyWhenConfigured::test_unconfigured_is_an_explicit_501_with_a_failed_row
+N02-relay-upstream-4xx-status [neuters.log]: RED (AC-C4a) -> tests/test_images_route.py::TestACC4aUpstreamFailures::test_an_upstream_4xx_is_a_400_rejected[404]
+N03-declared-type-not-magic-bytes [neuters.log]: RED (AC3 mime from bytes) -> tests/test_images_route.py::TestAC3AuditRow::test_the_row_names_the_image_by_hash_mime_and_size[image/png]
+N04-store-the-image-in-the-row [neuters.log]: RED (AC3 no bytes/base64 in the row) -> tests/test_images_route.py::TestAC3AuditRow::test_the_row_names_the_image_by_hash_mime_and_size[image/jpeg]
+N05-copy-pasted-matcher [neuters.log]: RED (AC6 shared matcher) -> tests/test_images_route.py::TestAC6Routing::test_the_shared_matcher_picks_the_route
+N06-send-without-key-on-unset-env [neuters.log]: RED (O7 fail closed) -> tests/test_images_route.py::TestO7AnUnsetKeyEnvFailsClosed::test_an_unset_key_env_fails_closed[unset]
+N07-drop-the-stream-cap [neuters.log]: RED (S4 cap while streaming) -> tests/test_images_route.py::TestACC4aUpstreamFailures::test_a_response_past_the_cap_is_refused
+N08-raw-sub-as-user [neuters.log]: RED (S5 pseudonym) -> tests/test_images_route.py::TestAC2PassThrough::test_the_user_field_is_a_pseudonym
+N09-drop-bound_message_id [neuters.log]: RED (AC-B1e server half) -> tests/test_images_route.py::TestACB1eServerHalf::test_the_message_id_reaches_every_row[success]
+N10-remove-the-suppression [neuters.log]: RED (AC-C6) -> tests/test_images_trace_headers.py::test_the_upstream_receives_only_the_allow_listed_headers
+N11-add-an-outbound-header-name [neuters.log]: RED (AC-C6 allow-list equality) -> tests/test_images_trace_headers.py::test_the_upstream_receives_only_the_allow_listed_headers
+N12-digest-on-the-loop [neuters.log]: RED (AC9) -> tests/test_images_event_loop.py::test_health_is_served_while_the_digest_is_blocked
+N13-output_media-into-CONTENT_FIELDS [neuters.log]: RED (AC-C1d) -> tests/test_integrity_evidence.py::TestG4HashedFieldSetIsFrozen::test_the_field_tuples
+N13-output_media-into-CONTENT_FIELDS [neuters-rerun.log]: RED (AC-C1d) -> tests/test_integrity_evidence.py::TestG4HashedFieldSetIsFrozen::test_the_field_tuples; tests/test_integrity_evidence.py::test_fixtures_recompute[console_evidence_v3.json]; tests/test_integrity_evidence.py::test_fixtures_recompute[console_evidence_v3_image.json]
+N14-drop-the-rows-ordering [neuters.log]: RED (AC-B2 ordering) -> tests/test_images_evidence_rows.py::test_three_rows_of_one_message_are_served_ascending_image_in_the_middle
+N15-keep-limit-1 [neuters.log]: RED (AC-B2 limit(1)) -> tests/test_images_evidence_rows.py::test_three_rows_of_one_message_are_served_ascending_image_in_the_middle
+N16-remove-the-bound [neuters.log]: RED (AC-C7a) -> tests/test_images_evidence_rows.py::test_51_rows_serve_the_newest_50_and_say_so
+N17-newest-integrity-for-every-row [neuters.log]: RED (AC-C7c) -> tests/test_images_evidence_rows.py::test_one_tampered_row_is_a_mismatch_and_the_others_still_match
+N18-drop-the-owner-filter [neuters.log]: RED (AC-C7b) -> tests/test_images_evidence_rows.py::test_another_users_row_is_in_neither_rows_nor_candidates
+N19-drop-output_media-from-the-list-model [neuters.log]: RED (O8) -> collection/fixture error or see log
+N19-drop-output_media-from-the-list-model [neuters-rerun.log]: RED (O8) -> tests/test_images_route.py::TestO8TheAuditListServesOutputMedia::test_an_image_row_read_through_get_interactions_carries_the_hash
+N20-route-literal-back-to-chat [neuters.log]: RED (AC-C2a) -> tests/test_refusal_ingest.py::test_an_images_refusal_is_recorded_with_its_route
+N21-timeout-default-120 [neuters.log]: RED (AC-A3) -> tests/test_images_route.py::TestACA3TheImageTimeoutIsBelowTheBffs::test_the_image_default_is_strictly_lower
+N22-a-ninth-failure-code [neuters.log]: RED (AC-C4b) -> tests/test_images_route.py::TestACC4bTheFailureSetIsClosed::test_the_set_is_the_eight_names
+N23-042-guard-counts-zero [neuters.log]: RED (AC-C1e guard) -> tests/test_alembic_output_media.py::test_downgrade_refuses_while_a_row_records_an_image
+N24a-042-drop-the-FORCE-lift-only [neuters.log]: RED (AC-C1e O3: measured outcome of dropping ONLY the FORCE lift) -> tests/test_alembic_output_media_downgrade_guard_pg.py::TestCountUnderForcedRowSecurity::test_a_plain_count_is_blind_and_the_guard_is_not
+N24a-042-drop-the-FORCE-lift-only [neuters-rerun.log]: RED (AC-C1e O3: measured outcome of dropping ONLY the FORCE lift) -> tests/test_alembic_output_media_downgrade_guard_pg.py::TestCountUnderForcedRowSecurity::test_a_plain_count_is_blind_and_the_guard_is_not; tests/test_alembic_output_media_downgrade_guard_pg.py::TestForceIsRestored::test_after_a_refused_downgrade_nothing_changed; tests/test_alembic_output_media_downgrade_guard_pg.py::TestForceIsRestored::test_after_a_successful_downgrade_force_is_on_again
+N24b-042-drop-FORCE-lift-and-row_security-off [neuters.log]: RED (AC-C1e O3: measured outcome of dropping BOTH (the spec's predicted 'counts 0 and drops')) -> tests/test_alembic_output_media_downgrade_guard_pg.py::TestCountUnderForcedRowSecurity::test_control_the_migration_role_is_an_owner_without_bypass
+N24b-042-drop-FORCE-lift-and-row_security-off [neuters-rerun.log]: RED (AC-C1e O3: measured outcome of dropping BOTH (the spec's predicted 'counts 0 and drops')) -> tests/test_alembic_output_media_downgrade_guard_pg.py::TestCountUnderForcedRowSecurity::test_a_plain_count_is_blind_and_the_guard_is_not; tests/test_alembic_output_media_downgrade_guard_pg.py::TestForceIsRestored::test_after_a_refused_downgrade_nothing_changed
+B01-send-literal-chat [neuters.log]: RED (AC-B1b / AC-C2c recorder route) -> tests/bff/test_images_route.py::TestACB1bAMissingScope::test_a_missing_scope_is_a_403_that_names_it_and_is_recorded_as_images[audittrace:query]
+B02-default-the-403-to-the-image-text [neuters.log]: RED (AC-C2b) -> tests/bff/test_images_route.py::TestACC2bTheChatRouteIsUnchanged::test_the_chat_route_is_byte_equal_to_the_base_capture
+B03-drop-an-image-wording [neuters.log]: RED (AC-C2c catalogue coverage) -> tests/bff/test_images_route.py::TestACC2cEveryRefusalOnTheImageRoute::test_every_refusal_has_an_image_wording
+B04-exchange-only-audittrace-query [neuters.log]: RED (AC-C3) -> tests/bff/test_images_route.py::TestACC3TheChatExchange::test_the_exchange_is_the_chat_exchange
+B05-forward-the-inbound-token [neuters.log]: RED (AC-B1d) -> tests/bff/test_images_route.py::TestACB1dTheExchangedToken::test_the_memory_server_receives_the_exchanged_token
+B06-drop-the-message-id [neuters.log]: RED (AC-B1e BFF) -> tests/bff/test_images_route.py::TestACB1eConsoleIds::test_the_console_ids_are_forwarded
+B07-a-failing-record-raises [neuters.log]: RED (AC-C2d) -> tests/bff/test_images_route.py::TestACC2dAFailingRecordChangesNothing::test_a_recorder_that_answers_422_changes_nothing_but_one_warning
+B08-route-gets-a-default [neuters.log]: RED (section 3 no default) -> tests/bff/test_images_route.py::TestTheRouteIsNeverDefaulted::test_send_requires_a_route
+B09-last-resort-forgets-the-route [neuters.log]: RED (AC-C2c O5 last resort) -> tests/bff/test_images_route.py::TestACC2cEveryRefusalOnTheImageRoute::test_each_refusal_is_reachable_through_the_route_and_has_no_chat
+N25-output_media-out-of-the-optional-tuple [neuters-batch2.log]: RED (AC4 / AC-C1c) -> tests/test_images_integrity.py::TestAC4TheImageRowIsTamperEvident::test_a_row_written_by_the_route_is_a_match; tests/test_images_integrity.py::TestAC4TheImageRowIsTamperEvident::test_mutating_output_media_breaks_the_hash[sha256]; tests/test_images_integrity.py::TestAC4TheImageRowIsTamperEvident::test_mutating_output_media_breaks_the_hash[size]
+N26-drop-the-size-check [neuters-batch2.log]: RED (AC5 size) -> tests/test_images_route.py::TestAC5Limits::test_a_request_outside_the_limits_is_a_400_with_a_row[over4-size]; tests/test_images_route.py::TestAC5Limits::test_a_request_outside_the_limits_is_a_400_with_a_row[over5-size]
+N27-route-needs-no-scope [neuters-batch2.log]: RED (AC7 scope) -> tests/test_images_route.py::TestAC7Auth::test_a_token_without_the_query_scope_is_a_403
+N28-key-into-a-span-attribute [neuters-batch2.log]: RED (AC8 fail-closed redaction) -> tests/test_images_trace_headers.py::test_the_row_and_the_span_keep_the_trace; tests/test_images_trace_headers.py::test_no_span_attribute_or_log_line_carries_the_image
+N29-error-envelope-without-the-openai-keys [neuters-batch2.log]: RED (AC10 error envelope) -> tests/test_images_route.py::TestAC5Limits::test_a_request_outside_the_limits_is_a_400_with_a_row[over0-n]; tests/test_images_route.py::TestAC5Limits::test_a_request_outside_the_limits_is_a_400_with_a_row[over1-n]; tests/test_images_route.py::TestAC5Limits::test_a_request_outside_the_limits_is_a_400_with_a_row[over2-n]
+N30-the-success-body-is-not-byte-identical [neuters-batch2.log]: RED (AC2 byte-identical) -> tests/test_images_route.py::TestAC2PassThrough::test_the_body_is_relayed_byte_for_byte
+N31-image_gen-out-of-the-event-class-set [neuters-batch2.log]: RED (S1) -> tests/test_memory_routes.py::TestEventClassValues::test_event_class_values_match_adr_048_closed_set
+N32-store-an-overlong-prompt [neuters-batch2.log]: GREEN(!) (S4 prompt never stored) -> collection/fixture error or see log
+N32-store-an-overlong-prompt [neuters-batch2.log]: RED (S4 prompt never stored) -> collection/fixture error or see log
+N33-metric-label-is-the-callers-model [neuters-batch2.log]: RED (S6) -> tests/test_images_route.py::TestAC6Routing::test_the_metric_label_is_the_prefix_never_the_callers_model
+N34-do-not-force-b64_json [neuters-batch2.log]: RED (S9) -> tests/test_images_route.py::TestAC2PassThrough::test_the_upstream_receives_the_forced_and_the_forwarded_fields
+N35-no-images.generate-span [neuters-batch2.log]: RED (AC-C6b) -> tests/test_images_trace_headers.py::test_the_row_and_the_span_keep_the_trace
+N36-the-one-field-recipe-text [neuters-batch2.log]: RED (O4 recipe text) -> tests/test_integrity_evidence.py::test_hash_inputs_text_is_the_fixtures; tests/test_integrity_evidence.py::test_hash_inputs_names_both_optional_fields
+N37-decode-without-the-shared-decoder [neuters-batch2.log]: RED (S7 shared decoder) -> tests/test_images_route.py::TestS7TheSharedDecoder::test_the_digest_decodes_with_the_chat_routes_decoder
+B10-no-scope-pre-check [neuters-batch2.log]: RED (AC-B1b pre-check) -> tests/bff/test_images_route.py::TestACB1bAMissingScope::test_a_missing_scope_is_a_403_that_names_it_and_is_recorded_as_images[audittrace:query]; tests/bff/test_images_route.py::TestACB1bAMissingScope::test_a_missing_scope_is_a_403_that_names_it_and_is_recorded_as_images[memory:conversational:read-own]; tests/bff/test_images_route.py::TestACB1bAMissingScope::test_a_missing_scope_is_a_403_that_names_it_and_is_recorded_as_images[memory:episodic:read]
+B11-no-last-resort-on-the-image-route [neuters-batch2.log]: RED (AC-C2c O5) -> tests/bff/test_images_route.py::TestACC2cEveryRefusalOnTheImageRoute::test_each_refusal_is_reachable_through_the_route_and_has_no_chat; tests/bff/test_images_route.py::TestACC2cEveryRefusalOnTheImageRoute::test_the_last_resort_event_names_the_route
+B12-exchange-failure-mapped-to-upstream-unavailable [neuters-batch2.log]: RED (AC-B1c) -> tests/bff/test_images_route.py::TestACB1cExchangeFailures::test_the_chat_routes_mapped_status_and_a_record[refused]; tests/bff/test_images_route.py::TestACB1cExchangeFailures::test_the_chat_routes_mapped_status_and_a_record[subject_refused]; tests/bff/test_images_route.py::TestACB1cExchangeFailures::test_the_chat_routes_mapped_status_and_a_record[unavailable]
+B13-the-evidence-relay-alters-the-body [neuters-batch2.log]: RED (AC-C7d) -> tests/bff/test_images_route.py::TestACC7dTheEvidenceRelayIsByteForByte::test_a_rows_document_crosses_the_bff_unchanged
+
+# Measured outcome of the O3 neuter on Postgres 18.3 (full output in o3-measured.txt)

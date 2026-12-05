@@ -16,6 +16,7 @@ import logging
 
 from fastapi.responses import JSONResponse
 
+from bff.chat_refusal import RouteName
 from bff.chat_scopes import CHAT_SCOPES
 
 logger = logging.getLogger(__name__)
@@ -31,20 +32,30 @@ def missing_chat_scopes(inbound_scopes: frozenset[str]) -> list[str]:
     return sorted(set(_REQUIRED_SCOPES) - inbound_scopes)
 
 
-def insufficient_scope_response(inbound_sub: str, missing: list[str]) -> JSONResponse:
-    """Log the refusal as its own event and build the explicit HTTP 403."""
+def insufficient_scope_response(
+    inbound_sub: str, missing: list[str], *, route: RouteName
+) -> JSONResponse:
+    """Log the refusal as its own event and build the explicit HTTP 403.
+
+    ``route`` has no default: a route that forgets it fails at its first call instead of
+    telling a user who asked for an image that chat is unavailable. Only the opening words
+    differ (``cannot use chat`` / ``cannot generate images``); the scope names, code, type,
+    status and challenge are the same.
+    """
     logger.warning(
-        "chat.caller_scope_insufficient sub=%s missing=%s",
+        "chat.caller_scope_insufficient sub=%s missing=%s route=%s",
         inbound_sub,
         ",".join(missing),
+        route,
     )
     named = ", ".join(f"'{scope}'" for scope in missing)
+    what = "use chat" if route == "chat" else "generate images"
     response = JSONResponse(
         status_code=403,
         content={
             "error": {
                 "message": (
-                    "This sign-in cannot use chat: its access token lacks the "
+                    f"This sign-in cannot {what}: its access token lacks the "
                     f"required scope(s) {named}. Sign out and sign in again. If "
                     "this message returns, ask an administrator to grant the "
                     "scope(s) to this client."

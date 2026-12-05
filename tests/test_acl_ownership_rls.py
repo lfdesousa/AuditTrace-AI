@@ -1089,6 +1089,8 @@ _INTERACTIONS_MIGRATION_FILES: tuple[str, ...] = (
     # CONSOLE-AUDIT-EVIDENCE: the ORM rows now carry ``client_message_id`` /
     # ``recall_matches`` (migration 041).
     "041_console_evidence_correlation_and_recall_matches.py",
+    # IMAGES-AUDITED: the ORM row now carries ``output_media`` (migration 042).
+    "042_add_interactions_output_media.py",
 )
 
 

@@ -1,0 +1,4 @@
+# Round 5 neuters, each alone on the fixed source; test file tests/test_images_route_real_postgres.py (22 tests); restored byte for byte (sha256 checked) after each.
+n1_no_project_bound (over_long_project never refuses): 5 failed, 17 passed  -> RED (the 8k header, the 20k metadata, the 20k body, 256 chars, header-wins-but-body-over: 400 expected, 502 and no row)
+n2_failed_row_carries_caller_text_again (the failed row takes the project from the request): 4 failed, 18 passed  -> RED
+restored: 22 passed -> GREEN

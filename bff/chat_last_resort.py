@@ -25,6 +25,7 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 
 from bff import refusal_record
+from bff.chat_refusal import RouteName
 from bff.chat_refusals import INTERNAL_ERROR, refuse
 
 Handler = Callable[..., Awaitable[Response]]
@@ -46,29 +47,38 @@ def frame_chain(exc: BaseException) -> str:
     return f"{type(exc).__name__} at " + " > ".join(shown)
 
 
-def last_resort(handler: Handler) -> Handler:
-    """Answer any unforeseen exception of ``handler`` with ``internal_error``.
+def last_resort_for(route: RouteName) -> Callable[[Handler], Handler]:
+    """The decorator of ``route``: answer any unforeseen exception of the handler with
+    ``internal_error`` in that route's wording and record it under that route.
 
     A caller that went away (``ClientDisconnect``) is not a refusal and is
     re-raised. ``request.state.verified_sub`` is the user, when the handler
     got as far as verifying the token.
     """
 
-    @functools.wraps(handler)
-    async def guarded(request: Request, *args: Any, **kwargs: Any) -> Response:
-        try:
-            return await handler(request, *args, **kwargs)
-        except ClientDisconnect:
-            raise
-        except Exception as exc:  # noqa: BLE001 - the last resort, by design
-            return refusal_record.attach(
-                refuse(
-                    INTERNAL_ERROR,
-                    request.headers,
-                    sub=getattr(request.state, "verified_sub", None),
-                    cause=frame_chain(exc),
-                ),
-                request,
-            )
+    def decorate(handler: Handler) -> Handler:
+        @functools.wraps(handler)
+        async def guarded(request: Request, *args: Any, **kwargs: Any) -> Response:
+            try:
+                return await handler(request, *args, **kwargs)
+            except ClientDisconnect:
+                raise
+            except Exception as exc:  # noqa: BLE001 - the last resort, by design
+                return refusal_record.attach(
+                    refuse(
+                        INTERNAL_ERROR,
+                        request.headers,
+                        sub=getattr(request.state, "verified_sub", None),
+                        cause=frame_chain(exc),
+                        route=route,
+                    ),
+                    request,
+                )
 
-    return guarded
+        return guarded
+
+    return decorate
+
+
+#: The chat route's decorator (unchanged behaviour: the chat wording, recorded as chat).
+last_resort = last_resort_for("chat")

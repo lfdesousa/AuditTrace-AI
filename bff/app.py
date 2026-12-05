@@ -134,7 +134,7 @@ from bff import refusal_record
 from bff.auth import InboundTokenError, validate_inbound_token
 from bff.body_limit_middleware import BodyLimitMiddleware
 from bff.chat_caller_scope import insufficient_scope_response, missing_chat_scopes
-from bff.chat_last_resort import last_resort
+from bff.chat_last_resort import last_resort, last_resort_for
 from bff.chat_refusals import (
     UPSTREAM_UNAVAILABLE,
     for_exchange_failure,
@@ -210,7 +210,7 @@ from bff.memory_proxy import MemoryProxyError, proxy_memory_request
 from bff.memory_scopes import MEMORY_SCOPE_STRING
 from bff.message_id import is_valid_message_id
 from bff.path_guard import PathGuard
-from bff.proxy import ProxyError, proxy_chat_completions
+from bff.proxy import ProxyError, proxy_chat_completions, proxy_images_generations
 from bff.route_refusals import (
     NOT_FOUND,
     framework_error,
@@ -307,7 +307,11 @@ def create_app() -> FastAPI:
             claims = await validate_inbound_token(token, settings, http_client)
         except InboundTokenError as exc:
             return refuse(
-                for_inbound_failure(exc.failure), request.headers, sub=None, cause=exc
+                for_inbound_failure(exc.failure),
+                request.headers,
+                sub=None,
+                cause=exc,
+                route="chat",
             )
 
         # validate_inbound_token raises InboundTokenError for a falsy
@@ -316,12 +320,15 @@ def create_app() -> FastAPI:
         assert token is not None
         inbound_sub = claims["sub"]
         request.state.verified_sub = inbound_sub  # for the last resort's event
-        refusal_record.arm(request, http_client, settings, token, inbound_sub)
+        refusal_record.arm(
+            request, http_client, settings, token, inbound_sub, route="chat"
+        )
         inbound_scopes = frozenset(str(claims.get("scope", "")).split())
         missing = missing_chat_scopes(inbound_scopes)
         if missing:
             return refusal_record.attach(
-                insufficient_scope_response(inbound_sub, missing), request
+                insufficient_scope_response(inbound_sub, missing, route="chat"),
+                request,
             )
         try:
             minted_token = await exchange_token(
@@ -341,6 +348,7 @@ def create_app() -> FastAPI:
                     request.headers,
                     sub=inbound_sub,
                     cause=exc,
+                    route="chat",
                 ),
                 request,
             )
@@ -360,7 +368,97 @@ def create_app() -> FastAPI:
         except ProxyError as exc:
             return refusal_record.attach(
                 refuse(
-                    UPSTREAM_UNAVAILABLE, request.headers, sub=inbound_sub, cause=exc
+                    UPSTREAM_UNAVAILABLE,
+                    request.headers,
+                    sub=inbound_sub,
+                    cause=exc,
+                    route="chat",
+                ),
+                request,
+            )
+
+    @app.post("/v1/images/generations", response_model=None)
+    @last_resort_for("images")
+    async def images_generations(
+        request: Request,
+        settings: Settings = Depends(get_settings),
+        http_client: httpx.AsyncClient = Depends(get_http_client),
+    ) -> StreamingResponse | JSONResponse:
+        """The console's audited image route: the chat route's pattern, step by step.
+
+        Same inbound validation, same pre-check of the caller's scopes, same exchange
+        (``CHAT_SCOPE_STRING`` from the chat audience, bounded by the chat ceiling: the
+        operator's decision of 2026-12-01, option (a)), then the body is proxied
+        byte-identical to the memory server's ``/v1/images/generations``. A refusal is
+        recorded as ``route == "images"``.
+        """
+        token = _extract_bearer_token(request.headers.get("authorization"))
+        try:
+            claims = await validate_inbound_token(token, settings, http_client)
+        except InboundTokenError as exc:
+            return refuse(
+                for_inbound_failure(exc.failure),
+                request.headers,
+                sub=None,
+                cause=exc,
+                route="images",
+            )
+        assert token is not None  # validate_inbound_token raises for a falsy token
+        inbound_sub = claims["sub"]
+        request.state.verified_sub = inbound_sub  # for the last resort's event
+        refusal_record.arm(
+            request, http_client, settings, token, inbound_sub, route="images"
+        )
+        inbound_scopes = frozenset(str(claims.get("scope", "")).split())
+        missing = missing_chat_scopes(inbound_scopes)
+        if missing:
+            return refusal_record.attach(
+                insufficient_scope_response(inbound_sub, missing, route="images"),
+                request,
+            )
+        try:
+            minted_token = await exchange_token(
+                token,
+                inbound_sub,
+                settings,
+                http_client,
+                requested_scope=CHAT_SCOPE_STRING,
+                audience=settings.chat_exchange_audience,
+                scope_ceiling=CHAT_SCOPE_CEILING
+                & (inbound_scopes | OIDC_PROTOCOL_SCOPES),
+            )
+        except TokenExchangeError as exc:
+            return refusal_record.attach(
+                refuse(
+                    for_exchange_failure(exc.failure),
+                    request.headers,
+                    sub=inbound_sub,
+                    cause=exc,
+                    route="images",
+                ),
+                request,
+            )
+
+        raw_body = await request.body()
+        content_type = request.headers.get("content-type", "application/json")
+        try:
+            return await proxy_images_generations(
+                raw_body,
+                content_type,
+                minted_token,
+                settings,
+                http_client,
+                session_id=request.headers.get("x-session-id"),
+                message_id=request.headers.get("x-audittrace-message-id"),
+            )
+        except ProxyError as exc:
+            return refusal_record.attach(
+                refuse(
+                    UPSTREAM_UNAVAILABLE,
+                    request.headers,
+                    sub=inbound_sub,
+                    cause=exc,
+                    route="images",
                 ),
                 request,
             )

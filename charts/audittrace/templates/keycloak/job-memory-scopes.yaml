@@ -35,14 +35,21 @@ spec:
   # 2 + restartPolicy Never means every attempt keeps its OWN Pod (and
   # log) until the next hook-creation deletes them (hook-delete-policy
   # above is hook-succeeded only), so a failure is captured, not erased.
-  # activeDeadlineSeconds 290 closes on MEASURED worst-case pre-step
+  # activeDeadlineSeconds (value keycloak.memoryScopesJob.activeDeadlineSeconds,
+  # default 290; F27: a slower rig raises it, validated > 0 at render and
+  # kept below the helm --timeout of whatever runs the upgrade) closes on
+  # MEASURED laptop worst-case pre-step
   # waits (TCP budget 120s + one bounded connect 5s + auth budget 80s +
   # one in-flight kcadm call 20s timeout + 5s kill-after + a 50s
   # post-auth step budget = 280s ≤ 290 < the runner's --timeout 300s
   # default, config.py). A deadline kill is now a NAMED `signal-term`
   # line (the script's script-wide TERM trap), never silent.
   backoffLimit: 2
-  activeDeadlineSeconds: 290
+  {{- $deadline := .Values.keycloak.memoryScopesJob.activeDeadlineSeconds | int }}
+  {{- if lt $deadline 1 }}
+  {{- fail (printf "keycloak.memoryScopesJob.activeDeadlineSeconds must be a positive integer, got %v" .Values.keycloak.memoryScopesJob.activeDeadlineSeconds) }}
+  {{- end }}
+  activeDeadlineSeconds: {{ $deadline }}
   template:
     metadata:
       labels:

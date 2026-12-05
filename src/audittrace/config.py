@@ -4,7 +4,7 @@ import os
 from functools import lru_cache
 from typing import Literal, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -32,6 +32,21 @@ def _as_sync_url(url: str) -> str:
     if url.startswith("sqlite+aiosqlite://"):
         return url.replace("sqlite+aiosqlite://", "sqlite://", 1)
     return url
+
+
+class ImagesRoute(BaseModel):
+    """One image upstream of ``Settings.images_routes`` (IMAGES-AUDITED S5).
+
+    ``api_key_env`` NAMES the environment variable that holds the provider key; the key
+    itself is never part of the settings value (so it cannot reach a log or a repr).
+    A route that names a variable that is unset or empty is not configured: the route
+    answers 501 and sends nothing upstream (gate r3 O7).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    base_url: str
+    api_key_env: str = ""
 
 
 # #459 WU-459-1: the routing modes this slice accepts. ``acting`` is
@@ -95,6 +110,22 @@ class Settings(BaseSettings):
     # mistral` Service (--set externalLLM.mistral.enabled=true), e.g.:
     #   {"mistral": "http://audittrace-llm-mistral:11438/v1"}
     model_routes: dict[str, str] = {}
+    # IMAGES-AUDITED: ``POST /v1/images/generations``. ``images_url`` empty (the default)
+    # disables the route: every request gets an explicit 501 ``images_not_configured``
+    # and an audit row, never a bare 404. ``images_api_key`` is the default upstream's
+    # bearer (empty = no header); it comes from a secret and is never logged.
+    # ``images_routes`` maps a model PREFIX to ``{"base_url", "api_key_env"}`` and is
+    # matched by the shared ``resolve_chat_upstream`` (first match wins).
+    images_url: str = ""
+    images_api_key: str = Field(default="", repr=False)
+    images_routes: dict[str, ImagesRoute] = {}
+    images_max_n: int = 1
+    images_allowed_sizes: list[str] = ["1024x1024"]
+    images_max_prompt_chars: int = 2000
+    # Strictly below the BFF's ``orchestrator_timeout_seconds`` (120) so the server's
+    # 504 and its audit row win the race (tests/test_images_route.py::TestACA3TheImageTimeoutIsBelowTheBffs).
+    images_upstream_timeout_s: float = 90.0
+    images_max_response_bytes: int = 16_000_000
     # LC-5 / M3-WU-4 (llama endpoint isolation locks) — the ONE shared bearer
     # key the three host llama-servers (chat :11435, embed :11436, summariser
     # :11437) are launched with (``--api-key-file``). It is delivered to the

@@ -17,20 +17,23 @@ ingestion API with the captured ``trace_id`` once the stream ends.
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import json
 import logging
 import re
 import time
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
+import anyio
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Security
 from fastapi.responses import StreamingResponse
 from opentelemetry import trace
+from starlette.background import BackgroundTask
 
 # Side-effect import so the four @register_memory_tool decorators run at
 # module import time — memory tools have to be in the registry before any
@@ -99,6 +102,10 @@ FAILURE_UPSTREAM_ERROR = "upstream_error"
 FAILURE_UPSTREAM_UNREACHABLE = "upstream_unreachable"
 FAILURE_INTERNAL_ERROR = "internal_error"
 FAILURE_REQUEST_REFUSED = "request_refused"
+# The client left before the stream ended (operator ruling 2026-12-03): the row keeps
+# the partial answer it was sent. Additive value of the closed set; no migration
+# (``interactions.failure_class`` is String(32)).
+FAILURE_CLIENT_DISCONNECTED = "client_disconnected"
 
 
 def _openai_error_body(
@@ -510,6 +517,26 @@ async def _stream_upstream_with_keepalive_from_t0(
         raise
 
 
+def _shielded[**P, R](
+    fn: Callable[P, Coroutine[Any, Any, R]],
+) -> Callable[P, Coroutine[Any, Any, R]]:
+    """Run ``fn`` inside a shielded anyio cancel scope.
+
+    A client that leaves cancels the response task (anyio cancellation is level-
+    triggered), and a cancelled commit would lose the audit row (ADR-029). The
+    row is the evidence: the cancel is delivered after the write, never into it.
+    """
+
+    @functools.wraps(fn)
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        with anyio.CancelScope(shield=True):
+            result = await fn(*args, **kwargs)
+        return result
+
+    return wrapper
+
+
+@_shielded
 async def _persist_interaction(
     project: str,
     source: str,
@@ -528,6 +555,8 @@ async def _persist_interaction(
     trace_id: str | None = None,
     input_media: str | None = None,
     client_message_id: str | None = None,
+    event_class: str | None = None,
+    output_media: str | None = None,
 ) -> int | None:
     """Persist a question/answer pair to PostgreSQL ``interactions``.
 
@@ -554,6 +583,11 @@ async def _persist_interaction(
     context); otherwise inherited from the request-scoped binding, so every persist
     path of a chat turn (success, failed, refused, timeout) records it. It is NOT part
     of the hashed field set below.
+
+    IMAGES-AUDITED: ``event_class`` and ``output_media`` (migration 042) are written by
+    ``routes/images.py`` only; every chat call site leaves both at ``None``, which hashes
+    exactly as before (``event_class`` is in the 16-name tuple as ``null``;
+    ``output_media`` is optional and absent when ``None``).
     """
     try:
         if client_message_id is None:
@@ -592,6 +626,10 @@ async def _persist_interaction(
                 "trace_id": trace_id,
                 # Migration 040: part of the hashed content only when set.
                 "input_media": input_media,
+                # IMAGES-AUDITED: ``event_class`` is always hashed (``null`` for chat);
+                # ``output_media`` (migration 042) only when set.
+                "event_class": event_class,
+                "output_media": output_media,
             }
             record = InteractionRecord(
                 **_fields,
@@ -614,6 +652,76 @@ async def _persist_interaction(
     except Exception as exc:  # pragma: no cover - defensive logging only
         logger.warning("Failed to persist interaction: %s", exc)
         return None
+
+
+def _answer_from_state(state: _StreamState) -> str:
+    """The answer text a streamed (inject-mode) turn has produced so far, tool
+    calls rendered as text: what the success row stores at the end."""
+    text_answer = "".join(state.chunks)
+    if not state.tool_calls_acc:
+        return text_answer
+    tool_calls_text = _render_tool_calls_text(state.tool_calls_acc)
+    return text_answer + "\n" + tool_calls_text if text_answer else tool_calls_text
+
+
+async def _close_stream(stream_body: AsyncGenerator[bytes, None]) -> None:
+    """Close a streamed response's generator once the request has ended.
+
+    Run as the response's background task, so a client that left while the
+    generator was parked at a ``yield`` still gets its disconnect row written
+    now rather than whenever the garbage collector finds the generator. The
+    generator was started in the response's stream task, so the ContextVar tokens
+    its session / message-id bindings hold cannot be reset from this context
+    (``ValueError``); those bindings end with that task's context regardless, so
+    that one error is not a failure of the close. Anything else propagates.
+    """
+    with contextlib.suppress(ValueError):
+        await stream_body.aclose()
+
+
+async def _persist_client_disconnect(
+    *,
+    project: str,
+    source: str,
+    question: str,
+    answer: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    session_id: str | None,
+    model: str,
+    user_id: str,
+    perf_start: float,
+    trace_id: str | None,
+    client_message_id: str | None,
+    input_media: str | None,
+) -> None:
+    """Write the one row of a streamed turn whose client left before the end.
+
+    ``answer`` is the content the client was sent; the token counts are what the
+    upstream had reported by then (0 when it had reported none: the columns are
+    NOT NULL, as on every other failed row). ``trace_id`` and
+    ``client_message_id`` are passed in, captured when the stream began: the
+    request context is not reliably bound where a cancelled generator is closed.
+    The caller re-raises the cancellation; this never swallows it.
+    """
+    await _persist_interaction(
+        project=project,
+        source=source,
+        question=question,
+        answer=answer,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        session_id=session_id,
+        model=model,
+        user_id=user_id,
+        status="failed",
+        failure_class=FAILURE_CLIENT_DISCONNECTED,
+        error_detail="client disconnected before the end of the stream",
+        duration_ms=int((time.perf_counter() - perf_start) * 1000),
+        trace_id=trace_id,
+        input_media=input_media,
+        client_message_id=client_message_id,
+    )
 
 
 async def _flush_pending_tool_calls(
@@ -717,10 +825,13 @@ async def _persist_or_enqueue(
 
         try:
             producer = get_async_persist_producer()
-            stream_id = await producer.enqueue(
-                kwargs=kwargs,
-                pending_tool_calls=pending_tool_calls,
-            )
+            # Shielded like the sync write (``_shielded``): in async mode the enqueue
+            # IS the audit row, and a client that leaves cancels this task.
+            with anyio.CancelScope(shield=True):
+                stream_id = await producer.enqueue(
+                    kwargs=kwargs,
+                    pending_tool_calls=pending_tool_calls,
+                )
         except Exception:  # pragma: no cover - defensive
             stream_id = None
         if stream_id is not None:
@@ -1096,6 +1207,9 @@ class _ToolsStreamResult:
     the streamed answer IS the persisted answer — no separate generation)."""
 
     answer_text: str = ""
+    # Content sent to the client during the turn in flight (it joins ``answer_text``
+    # when the turn completes): what a client that leaves mid-turn was already sent.
+    inflight_text: str = ""
     pending: list[PendingToolCall] = field(default_factory=list)
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -1298,6 +1412,7 @@ async def _stream_memory_tool_loop(
                     if choices:
                         piece = (choices[0].get("delta") or {}).get("content")
                         if piece:
+                            result.inflight_text += piece
                             yield _sse_content_frame(
                                 turn.id or result.resp_id,
                                 turn.created or result.created,
@@ -1314,6 +1429,7 @@ async def _stream_memory_tool_loop(
                 result.model = turn.model
             if turn.chunks:
                 result.answer_text += "".join(turn.chunks)
+            result.inflight_text = ""
 
             tool_calls = [turn.tool_calls_acc[i] for i in sorted(turn.tool_calls_acc)]
             if not tool_calls:
@@ -1561,6 +1677,8 @@ async def _handle_tools_mode(
         async def _iter_tools_stream_and_capture() -> AsyncGenerator[bytes, None]:
             result = _ToolsStreamResult()
             stream_perf_start = time.perf_counter()
+            started_trace_id = _current_trace_id_hex()
+            started_message_id = current_message_id()
             try:
                 async for frame in _stream_memory_tool_loop(
                     llama_url=llama_url,
@@ -1592,23 +1710,47 @@ async def _handle_tools_mode(
                             result.model or requested_model,
                             trailer,
                         )
-                # Trailing frames: finish + synthetic usage + DONE.
-                yield _sse_finish_frame(
-                    result.resp_id,
-                    result.created,
-                    result.model or requested_model,
-                    result.finish_reason,
-                )
+                # Trailing frames: finish + synthetic usage + DONE. Held until the
+                # audit row is written (ADR-029): a client that leaves after the
+                # last content frame must not take the success row with it.
                 usage_state = _StreamState()
                 usage_state.id = result.resp_id
                 usage_state.created = result.created
                 usage_state.model = result.model
                 usage_state.prompt_tokens = result.prompt_tokens
                 usage_state.completion_tokens = result.completion_tokens
-                yield _build_synthetic_usage_chunk(usage_state, requested_model)
-                yield b"data: [DONE]\n\n"
+                trailing_frames = [
+                    _sse_finish_frame(
+                        result.resp_id,
+                        result.created,
+                        result.model or requested_model,
+                        result.finish_reason,
+                    ),
+                    _build_synthetic_usage_chunk(usage_state, requested_model),
+                    b"data: [DONE]\n\n",
+                ]
+            except (asyncio.CancelledError, GeneratorExit):
+                # The client left mid-stream (Starlette cancels the response task,
+                # then closes this generator): record the turn, then ALWAYS
+                # re-raise. No swallow: the task must still end cancelled.
+                await _persist_client_disconnect(
+                    project=project,
+                    source=source,
+                    question=query,
+                    answer=result.answer_text + result.inflight_text,
+                    prompt_tokens=result.prompt_tokens,
+                    completion_tokens=result.completion_tokens,
+                    session_id=session_id,
+                    model=requested_model,
+                    user_id=user.user_id,
+                    perf_start=stream_perf_start,
+                    trace_id=started_trace_id,
+                    client_message_id=started_message_id,
+                    input_media=input_media,
+                )
+                raise
             except httpx.TimeoutException as exc:
-                yield _emit_sse_error_frame(
+                frame = _emit_sse_error_frame(
                     FAILURE_PROXY_TIMEOUT,
                     f"llama-server idle timeout after {settings.llama_chunk_timeout}s",
                     504,
@@ -1629,9 +1771,10 @@ async def _handle_tools_mode(
                     duration_ms=int((time.perf_counter() - stream_perf_start) * 1000),
                     input_media=input_media,
                 )
+                yield frame
                 return
             except httpx.ConnectError as exc:
-                yield _emit_sse_error_frame(
+                frame = _emit_sse_error_frame(
                     FAILURE_UPSTREAM_UNREACHABLE,
                     "llama-server unreachable",
                     502,
@@ -1652,10 +1795,11 @@ async def _handle_tools_mode(
                     duration_ms=int((time.perf_counter() - stream_perf_start) * 1000),
                     input_media=input_media,
                 )
+                yield frame
                 return
             except httpx.HTTPStatusError as exc:
                 hit = upstream_errors.classify_status_error(exc, loop_payload)
-                yield upstream_errors.frame_or(
+                frame = upstream_errors.frame_or(
                     hit,
                     _emit_sse_error_frame(
                         FAILURE_UPSTREAM_ERROR,
@@ -1680,10 +1824,11 @@ async def _handle_tools_mode(
                     input_media=input_media,
                 )
                 await _flush_pending_tool_calls(result.pending, interaction_id)
+                yield frame
                 return
             except Exception as exc:
                 logger.exception("tools-mode streaming generator failed unexpectedly")
-                yield _emit_sse_error_frame(
+                frame = _emit_sse_error_frame(
                     FAILURE_INTERNAL_ERROR,
                     "Internal error during streaming.",
                     500,
@@ -1704,6 +1849,7 @@ async def _handle_tools_mode(
                     duration_ms=int((time.perf_counter() - stream_perf_start) * 1000),
                     input_media=input_media,
                 )
+                yield frame
                 return
 
             # Success persistence — record exactly the streamed answer.
@@ -1728,6 +1874,8 @@ async def _handle_tools_mode(
                 duration_ms=int((time.perf_counter() - stream_perf_start) * 1000),
                 input_media=input_media,
             )
+            for trailing_frame in trailing_frames:
+                yield trailing_frame
             await _record_langfuse_output(
                 trace_id=trace_id,
                 answer=result.answer_text,
@@ -1741,15 +1889,20 @@ async def _handle_tools_mode(
                 input_messages=safe_messages,
             )
 
-        return StreamingResponse(
-            stream_with_bound_session(
-                session_id,
-                stream_with_bound_message_id(
-                    current_message_id(), _iter_tools_stream_and_capture()
-                ),
+        stream_body = stream_with_bound_session(
+            session_id,
+            stream_with_bound_message_id(
+                current_message_id(), _iter_tools_stream_and_capture()
             ),
+        )
+        return StreamingResponse(
+            stream_body,
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            # A client that leaves while the generator is parked at a ``yield``
+            # leaves it open until the garbage collector finds it; closing it here
+            # makes the disconnect row land when the request ends, not at some GC.
+            background=BackgroundTask(_close_stream, stream_body),
         )
 
     # 2 — Run the loop. On TimeoutException or unexpected Exception we
@@ -2122,6 +2275,7 @@ async def _chat_completions_impl(
         async def _iter_and_capture() -> AsyncGenerator[bytes, None]:
             state = _StreamState()
             perf_start = time.perf_counter()
+            started_trace_id = _current_trace_id_hex()
             try:
                 async with httpx.AsyncClient(
                     timeout=httpx.Timeout(
@@ -2172,17 +2326,41 @@ async def _chat_completions_impl(
                                 # Hold the marker — synthetic usage chunk goes first.
                                 state.done_seen = True
                                 continue
-                            yield (line + "\n").encode()
+                            # Accumulate BEFORE the frame leaves: what a client that
+                            # leaves right after it was sent is always in ``state``.
                             try:
                                 chunk = json.loads(payload_str)
                             except json.JSONDecodeError:
+                                yield (line + "\n").encode()
                                 continue
                             _accumulate_chunk(state, chunk)
+                            yield (line + "\n").encode()
                         check.raise_unless_complete()
-                # Inject synthetic usage chunk for OpenAI clients that need it.
-                yield _build_synthetic_usage_chunk(state, requested_model)
+                # Synthetic usage chunk for OpenAI clients that need it, then
+                # DONE: held until the audit row is written (ADR-029), so a
+                # client that leaves after the last content frame cannot take
+                # the success row with it.
+                trailing_frames = [_build_synthetic_usage_chunk(state, requested_model)]
                 if state.done_seen:
-                    yield b"data: [DONE]\n\n"
+                    trailing_frames.append(b"data: [DONE]\n\n")
+            except (asyncio.CancelledError, GeneratorExit):
+                # The client left mid-stream: record the turn, then ALWAYS re-raise.
+                await _persist_client_disconnect(
+                    project=project,
+                    source=source,
+                    question=query,
+                    answer=_answer_from_state(state),
+                    prompt_tokens=state.prompt_tokens,
+                    completion_tokens=state.completion_tokens,
+                    session_id=session_id,
+                    model=requested_model,
+                    user_id=user.user_id,
+                    perf_start=perf_start,
+                    trace_id=started_trace_id,
+                    client_message_id=client_message_id,
+                    input_media=input_media,
+                )
+                raise
             except httpx.TimeoutException as exc:
                 # Proxy timeout — the Qwen <think> loop took longer than
                 # AUDITTRACE_LLAMA_PROXY_TIMEOUT. Emit a structured SSE
@@ -2191,7 +2369,7 @@ async def _chat_completions_impl(
                 # row, and let the stream close cleanly. See migration
                 # 007 and the 2026-04-16 plan in
                 # ~/.claude/plans/reflective-discovering-platypus.md.
-                yield _emit_sse_error_frame(
+                frame = _emit_sse_error_frame(
                     FAILURE_PROXY_TIMEOUT,
                     f"llama-server idle timeout after {settings.llama_chunk_timeout}s",
                     504,
@@ -2212,9 +2390,10 @@ async def _chat_completions_impl(
                     duration_ms=int((time.perf_counter() - perf_start) * 1000),
                     input_media=input_media,
                 )
+                yield frame
                 return
             except httpx.ConnectError as exc:
-                yield _emit_sse_error_frame(
+                frame = _emit_sse_error_frame(
                     FAILURE_UPSTREAM_UNREACHABLE,
                     "llama-server unreachable",
                     502,
@@ -2235,10 +2414,11 @@ async def _chat_completions_impl(
                     duration_ms=int((time.perf_counter() - perf_start) * 1000),
                     input_media=input_media,
                 )
+                yield frame
                 return
             except httpx.HTTPStatusError as exc:
                 hit = upstream_errors.classify_status_error(exc, proxy_payload)
-                yield upstream_errors.frame_or(
+                frame = upstream_errors.frame_or(
                     hit,
                     _emit_sse_error_frame(
                         FAILURE_UPSTREAM_ERROR,
@@ -2262,10 +2442,11 @@ async def _chat_completions_impl(
                     duration_ms=int((time.perf_counter() - perf_start) * 1000),
                     input_media=input_media,
                 )
+                yield frame
                 return
             except Exception as exc:
                 logger.exception("streaming chat generator failed unexpectedly")
-                yield _emit_sse_error_frame(
+                frame = _emit_sse_error_frame(
                     FAILURE_INTERNAL_ERROR,
                     "Internal error during streaming.",
                     500,
@@ -2286,19 +2467,11 @@ async def _chat_completions_impl(
                     duration_ms=int((time.perf_counter() - perf_start) * 1000),
                     input_media=input_media,
                 )
+                yield frame
                 return
 
             # Post-stream: build answer including tool_calls if present
-            text_answer = "".join(state.chunks)
-            if state.tool_calls_acc:
-                tool_calls_text = _render_tool_calls_text(state.tool_calls_acc)
-                answer = (
-                    text_answer + "\n" + tool_calls_text
-                    if text_answer
-                    else tool_calls_text
-                )
-            else:
-                answer = text_answer
+            answer = _answer_from_state(state)
 
             # ADR-046: success-path persistence honours X-Persist-Mode.
             # Gate #5 (request-model fidelity): record the CLIENT-REQUESTED
@@ -2319,6 +2492,8 @@ async def _chat_completions_impl(
                 duration_ms=int((time.perf_counter() - perf_start) * 1000),
                 input_media=input_media,
             )
+            for trailing_frame in trailing_frames:
+                yield trailing_frame
             await _record_langfuse_output(
                 trace_id=trace_id,
                 answer=answer,
@@ -2336,13 +2511,17 @@ async def _chat_completions_impl(
                 input_messages=safe_messages,
             )
 
+        stream_body = stream_with_bound_session(
+            session_id,
+            stream_with_bound_message_id(client_message_id, _iter_and_capture()),
+        )
         return StreamingResponse(
-            stream_with_bound_session(
-                session_id,
-                stream_with_bound_message_id(client_message_id, _iter_and_capture()),
-            ),
+            stream_body,
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            # See the tools-mode response: close the generator when the request
+            # ends, so a disconnect row never waits for the garbage collector.
+            background=BackgroundTask(_close_stream, stream_body),
         )
 
     # ──────────────────────── Non-streaming branch ──────────────────────────

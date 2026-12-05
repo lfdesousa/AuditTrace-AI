@@ -1,0 +1,6 @@
+Round 6 determinism, the 2 changed test files (tests/test_images_route_real_postgres.py, tests/test_images_route.py; 108 tests):
+run 1 (xdist -n 4): 108 passed in 36.91s
+run 2 (xdist -n 4): 108 passed in 40.09s
+run 3 (xdist -n 4): 108 passed in 38.60s
+shuffled order, seed 20261207, 108 explicit node ids: 108 passed in 132.68s (0:02:12)
+(the script refuses an empty node id list)

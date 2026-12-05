@@ -1,0 +1,149 @@
+{
+ "contract": "audittrace.evidence.v1",
+ "lookup": {
+  "by": "client_message_id",
+  "value": "00000000-0000-4000-8000-00000000000b",
+  "candidates": 1
+ },
+ "interaction": {
+  "id": 3,
+  "trace_id": "00000000000000000000000000000001",
+  "session_id": "00000000-0000-4000-8000-00000000000a",
+  "client_message_id": "00000000-0000-4000-8000-00000000000b",
+  "source": "librechat",
+  "project": "default",
+  "model": "flux",
+  "timestamp": "2026-01-01T00:00:00.000000",
+  "created_at": "2026-01-01T00:00:00.000001+00:00",
+  "duration_ms": 2200,
+  "prompt_tokens": 0,
+  "completion_tokens": 0,
+  "status": "success",
+  "failure_class": null,
+  "error_detail": null,
+  "event_class": "image_gen",
+  "user_id": "00000000-0000-4000-8000-000000000001",
+  "question": "a lighthouse at dusk",
+  "answer": "a lighthouse at dusk, painted",
+  "input_media": null,
+  "output_media": {
+   "images": [
+    {
+     "index": 0,
+     "mime": "image/jpeg",
+     "bytes": 63821,
+     "sha256": "0000000000000000000000000000000000000000000000000000000000000002"
+    }
+   ],
+   "upstream_host": "images.example.test"
+  }
+ },
+ "integrity": {
+  "content_hash": "5ea85cd2fef277cfa5f29874d0f8fffe556cd0904f74f4c4dad32f55cce7425d",
+  "recomputed": "match",
+  "hashed_fields": [
+   "project",
+   "source",
+   "question",
+   "answer",
+   "prompt_tokens",
+   "completion_tokens",
+   "timestamp",
+   "session_id",
+   "model",
+   "user_id",
+   "status",
+   "failure_class",
+   "error_detail",
+   "duration_ms",
+   "trace_id",
+   "event_class",
+   "output_media"
+  ],
+  "hash_inputs": "interaction[hashed_fields] \u2014 every hashed field is served; input_media and output_media are served as objects and are hashed as their STORED TEXT: payload = {k: interaction[k] for k in hashed_fields}; for name in ('input_media', 'output_media'): if interaction.get(name) is not None: payload[name] = json.dumps(interaction[name], sort_keys=True, separators=(',', ':')); recompute = sha256(json.dumps(payload, sort_keys=True, separators=(',', ':'), default=str)). hashed_fields lists 'input_media' and 'output_media' only when they are not null (docs/reference/audittrace/audit-record-integrity.md)."
+ },
+ "tool_calls": [],
+ "sources": {
+  "status": "not_recorded",
+  "items": []
+ },
+ "visibility": {
+  "answer": {
+   "api_readers": [
+    "owner"
+   ],
+   "owner_is_caller": true,
+   "basis": "postgres-rls:tenant_isolation_interactions",
+   "service_readers": [
+    {
+     "role": "audittrace_summariser",
+     "purpose": "session summarisation",
+     "basis": "BYPASSRLS + GRANT SELECT ON public.interactions"
+    }
+   ],
+   "operator_access": "database administrators"
+  }
+ },
+ "rows": [
+  {
+   "interaction": {
+    "id": 3,
+    "trace_id": "00000000000000000000000000000001",
+    "session_id": "00000000-0000-4000-8000-00000000000a",
+    "client_message_id": "00000000-0000-4000-8000-00000000000b",
+    "source": "librechat",
+    "project": "default",
+    "model": "flux",
+    "timestamp": "2026-01-01T00:00:00.000000",
+    "created_at": "2026-01-01T00:00:00.000001+00:00",
+    "duration_ms": 2200,
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "status": "success",
+    "failure_class": null,
+    "error_detail": null,
+    "event_class": "image_gen",
+    "user_id": "00000000-0000-4000-8000-000000000001",
+    "question": "a lighthouse at dusk",
+    "answer": "a lighthouse at dusk, painted",
+    "input_media": null,
+    "output_media": {
+     "images": [
+      {
+       "index": 0,
+       "mime": "image/jpeg",
+       "bytes": 63821,
+       "sha256": "0000000000000000000000000000000000000000000000000000000000000002"
+      }
+     ],
+     "upstream_host": "images.example.test"
+    }
+   },
+   "integrity": {
+    "content_hash": "5ea85cd2fef277cfa5f29874d0f8fffe556cd0904f74f4c4dad32f55cce7425d",
+    "recomputed": "match",
+    "hashed_fields": [
+     "project",
+     "source",
+     "question",
+     "answer",
+     "prompt_tokens",
+     "completion_tokens",
+     "timestamp",
+     "session_id",
+     "model",
+     "user_id",
+     "status",
+     "failure_class",
+     "error_detail",
+     "duration_ms",
+     "trace_id",
+     "event_class",
+     "output_media"
+    ],
+    "hash_inputs": "interaction[hashed_fields] \u2014 every hashed field is served; input_media and output_media are served as objects and are hashed as their STORED TEXT: payload = {k: interaction[k] for k in hashed_fields}; for name in ('input_media', 'output_media'): if interaction.get(name) is not None: payload[name] = json.dumps(interaction[name], sort_keys=True, separators=(',', ':')); recompute = sha256(json.dumps(payload, sort_keys=True, separators=(',', ':'), default=str)). hashed_fields lists 'input_media' and 'output_media' only when they are not null (docs/reference/audittrace/audit-record-integrity.md)."
+   }
+  }
+ ],
+ "rows_truncated": false
+}

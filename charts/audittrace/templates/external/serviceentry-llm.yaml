@@ -1,2 +1,68 @@
-{{- /* ServiceEntry not needed — headless Services + Endpoints handle DNS resolution */ -}}
-{{- /* Kept as placeholder for future cloud deployments where ExternalName is used */ -}}
+{{- /*
+  egress.serviceEntries -- hostname egress under a REGISTRY_ONLY mesh.
+
+  An upstream reached by DNS name (a hosted OpenAI-compatible API, an S3
+  endpoint, observability hosts) is black-holed unless the mesh registry knows
+  it. Each entry renders one ServiceEntry in the release namespace, published
+  to that namespace only (exportTo ["."]): the allow-list never leaks
+  mesh-wide. The ExternalName Services (externalLLM) resolve names; they do not
+  register them with the mesh.
+
+  Validation is fail-closed and names the offending entry: missing name,
+  non-DNS-label or duplicate name, empty hosts, a wildcard host ("*" or
+  "*.x": it would void REGISTRY_ONLY), empty ports, port number outside 1-65535,
+  port name/protocol missing, protocol / location / resolution outside Istio's
+  enums. Default [] renders nothing.
+*/ -}}
+{{- if and .Values.istio.enabled .Values.egress.serviceEntries }}
+{{- $protocols := list "HTTP" "HTTPS" "TLS" "TCP" "GRPC" "HTTP2" }}
+{{- $locations := list "MESH_EXTERNAL" "MESH_INTERNAL" }}
+{{- $resolutions := list "DNS" "NONE" "STATIC" }}
+{{- $seen := dict }}
+{{- range $idx, $e := .Values.egress.serviceEntries }}
+{{- $label := printf "egress.serviceEntries[%d]" $idx }}
+{{- if not $e.name }}{{ fail (printf "%s has no name" $label) }}{{ end }}
+{{- $label = printf "egress.serviceEntries[%d] (%s)" $idx $e.name }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (toString $e.name)) }}{{ fail (printf "%s: name must be a lowercase DNS label" $label) }}{{ end }}
+{{- if hasKey $seen $e.name }}{{ fail (printf "%s: duplicate name" $label) }}{{ end }}
+{{- $_ := set $seen $e.name true }}
+{{- if not $e.hosts }}{{ fail (printf "%s: hosts is empty" $label) }}{{ end }}
+{{- range $e.hosts }}
+{{- if or (not (kindIs "string" .)) (eq . "") (eq . "*") (hasPrefix "*." .) }}{{ fail (printf "%s: host %q must be a non-empty non-wildcard hostname" $label (toString .)) }}{{ end }}
+{{- end }}
+{{- if not $e.ports }}{{ fail (printf "%s: ports is empty" $label) }}{{ end }}
+{{- range $e.ports }}
+{{- if not (or (kindIs "float64" .number) (kindIs "int" .number) (kindIs "int64" .number)) }}{{ fail (printf "%s: port number must be an integer" $label) }}{{ end }}
+{{- if or (lt (int .number) 1) (gt (int .number) 65535) }}{{ fail (printf "%s: port number %v outside 1-65535" $label .number) }}{{ end }}
+{{- if not .name }}{{ fail (printf "%s: port %v has no name" $label .number) }}{{ end }}
+{{- if not (has .protocol $protocols) }}{{ fail (printf "%s: port protocol %q not in %s" $label (toString .protocol) (join ", " $protocols)) }}{{ end }}
+{{- end }}
+{{- $location := default "MESH_EXTERNAL" $e.location }}
+{{- if not (has $location $locations) }}{{ fail (printf "%s: location %q not in %s" $label $location (join ", " $locations)) }}{{ end }}
+{{- $resolution := default "DNS" $e.resolution }}
+{{- if not (has $resolution $resolutions) }}{{ fail (printf "%s: resolution %q not in %s" $label $resolution (join ", " $resolutions)) }}{{ end }}
+---
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: {{ $e.name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "audittrace.labels" $ | nindent 4 }}
+spec:
+  hosts:
+    {{- range $e.hosts }}
+    - {{ . | quote }}
+    {{- end }}
+  exportTo:
+    - "."
+  location: {{ $location }}
+  resolution: {{ $resolution }}
+  ports:
+    {{- range $e.ports }}
+    - number: {{ int .number }}
+      name: {{ .name | quote }}
+      protocol: {{ .protocol }}
+    {{- end }}
+{{- end }}
+{{- end }}

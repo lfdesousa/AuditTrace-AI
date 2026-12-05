@@ -347,6 +347,11 @@ objectStorage:
     # §Deployment-side. Empty string + backend=aws fails the
     # NOTES.txt assertion to keep the error loud.
     bucket: ""
+    # Private-tier bucket (ADR-062: the private tier never shares a bucket
+    # with the shared tier). Required when backend=aws and it must differ from
+    # `bucket`; the memory server refuses to start with it empty. Rendered as
+    # AUDITTRACE_AWS_PRIVATE_BUCKET.
+    privateBucket: ""
     # AWS region the bucket lives in (e.g. "eu-central-2"). Required
     # when backend=aws.
     region: ""
@@ -461,6 +466,21 @@ llmStub:
       cpu: 250m
       memory: 256Mi
 
+# -- Hostname egress under a REGISTRY_ONLY mesh -------------------------------
+# An upstream reached by DNS name (hosted OpenAI-compatible API, S3 endpoint,
+# observability hosts) is black-holed unless registered. Each entry renders one
+# networking.istio.io/v1beta1 ServiceEntry in the release namespace with
+# exportTo ["."] (never mesh-wide). Fail-closed validation: see
+# templates/external/serviceentry-llm.yaml. Default [] renders nothing.
+#   - name: hosted-model-a            # lowercase DNS label, unique
+#     hosts: ["api.example.invalid"]  # no "*" / "*.x"
+#     ports:
+#       - {number: 443, name: https, protocol: TLS}   # HTTP HTTPS TLS TCP GRPC HTTP2
+#     location: MESH_EXTERNAL         # default; or MESH_INTERNAL
+#     resolution: DNS                 # default; or NONE, STATIC
+egress:
+  serviceEntries: []
+
 # -- Istio --------------------------------------------------------------------
 istio:
   enabled: true
@@ -475,6 +495,13 @@ istio:
     # `kubectl get pod -n audittrace -l istio=audittrace-gateway`). Used by
     # the EnvoyFilter below to target the gateway's HTTP connection manager.
     workloadSelectorLabel: audittrace-gateway
+    # Namespace the stream-idle EnvoyFilter is created in. A workloadSelector only
+    # matches pods in the filter's own namespace (or the mesh root namespace), so a
+    # gateway that runs outside the release namespace (for example istio-system)
+    # never receives the filter unless it is created there. "" -> the release
+    # namespace (the in-release gateway). Separate from `istio.gateway.namespace`,
+    # which only the TLS-secret and CA-trust lookups read and keeps its meaning.
+    envoyFilterNamespace: ""
     # Envoy's stream_idle_timeout on the gateway HTTP connection manager.
     # Envoy defaults this to 300s and a VirtualService `timeout:` does NOT
     # override it. The memory tool-loop's non-streaming reasoning turns can
@@ -788,6 +815,13 @@ minio:
 
 keycloak:
   enabled: true
+  # ensure-memory-scopes post-install/upgrade hook Job (F27). Default 290
+  # = measured laptop worst case. MUST stay below the helm --timeout of
+  # whatever runs the upgrade (deploy runner config.timeout default 300;
+  # the Infomaniak install lane uses 600, where ~590 fits). A slower rig
+  # (2x 4 vCPU k3s: ~47 kcadm JVM launches > 290 s) raises it via --set.
+  memoryScopesJob:
+    activeDeadlineSeconds: 290
   image:
     repository: quay.io/keycloak/keycloak
     tag: "24.0"
@@ -1183,6 +1217,12 @@ console:
     # (measured on the fork's built getOpenAIConfig). 1 = one quick retry that
     # rides out a pod restart; 0 = none. Applies to every failure of the endpoint.
     endpointMaxRetries: 1
+    # Model names offered by the AuditTrace custom endpoint (librechat.yaml
+    # `models.default`). The proxy forwards the name unchanged (ADR-024): when the
+    # chat upstream is a hosted API, list that API's model name here. A non-empty
+    # list of non-empty strings; anything else fails the render.
+    models:
+      - "audittrace-chat"
     # M3-WU-D2-4 — timeout for the panel's memory CRUD calls to the BFF
     # (milliseconds). Panel memory CRUD via the BFF is fast; the observed
     # ~150-180s latency belongs to the CHAT recall-tool-loop over `/v1`,
@@ -1641,3 +1681,40 @@ vault:
   ui:
     enabled: true
     serviceType: ClusterIP
+
+# -- Audited image generation (IMAGES-AUDITED) ---------------------------------
+# POST /v1/images/generations through the audited path. Disabled by default: no
+# AUDITTRACE_IMAGES_* / AUDITTRACE_IMAGE_* env is rendered and the server answers an
+# explicit 501 images_not_configured. To enable, set images.enabled=true plus
+# images.url (the default upstream) and/or images.routes, and name the Secret that
+# holds the upstream key(s) in images.apiKey.secretName. The key is read ONLY from
+# that existing Secret (secretKeyRef); there is no literal-key value, so it cannot
+# reach the pod spec or the Helm release record.
+images:
+  enabled: false
+  # Default upstream base URL (OpenAI-compatible images API). Empty with routes set
+  # means only the prefix routes below are served.
+  url: ""
+  # Model-PREFIX routes, first match wins: {"<prefix>": {"base_url": "...", "api_key_env": "<ENV_NAME>"}}.
+  # A named api_key_env must also be listed in routeKeys below, else the route answers 501.
+  routes: {}
+  apiKey:
+    # Name of an operator-created Secret. Empty = no key sent to the default upstream.
+    secretName: ""
+    # Key inside that Secret holding the default upstream's bearer.
+    secretKey: "images-api-key"
+  # ENV_NAME -> key inside apiKey.secretName, one entry per routes.*.api_key_env.
+  routeKeys: {}
+  # Limits mirror the server defaults (src/audittrace/config.py).
+  maxN: 1
+  allowedSizes:
+    - "1024x1024"
+  maxPromptChars: 2000
+  # Strictly below the BFF's 120 s so the server's 504 and its audit row win the race.
+  upstreamTimeoutS: 90
+  maxResponseBytes: 16000000
+  # Console tool defaults (AUDITTRACE_IMAGE_MODEL / _SIZE / _TIMEOUT_MS on the LibreChat pod).
+  # The tool timeout must outlast the BFF's 120 s (the fork's own default is 130 s).
+  model: "flux"
+  size: "1024x1024"
+  toolTimeoutMs: 130000
