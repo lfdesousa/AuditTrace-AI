@@ -1,0 +1,152 @@
+meta {
+  name: POST /v1/chat/completions (stream, client tool audittrace_image)
+  type: http
+  seq: 25
+}
+
+post {
+  url: {{baseUrl}}/v1/chat/completions
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "model": "audittrace-default",
+    "messages": [
+      { "role": "user", "content": "{{toolCallPrompt}}" }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "audittrace_image",
+          "description": "Generate an image from a text description. Create one image per call, and do not repeat the description outside the \"prompt\" field.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "prompt": {
+                "type": "string",
+                "maxLength": 4000,
+                "description": "A detailed text description of the image to generate, in English, up to 4000 characters."
+              }
+            },
+            "required": ["prompt"]
+          }
+        }
+      }
+    ],
+    "tool_choice": "auto",
+    "stream": true,
+    "max_tokens": 1024
+  }
+}
+
+script:pre-request {
+  // Body rebuilt here so a prompt containing quotes cannot break the JSON.
+  // The tool is the LibreChat fork's `audittrace_image` verbatim (fork @ 4a8b093:
+  // packages/api/src/tools/registry/definitions.ts:69 schema, :362 name + description).
+  req.setBody({
+    model: "audittrace-default",
+    messages: [{ role: "user", content: bru.getEnvVar("toolCallPrompt") }],
+    tools: [{
+      type: "function",
+      function: {
+        name: "audittrace_image",
+        description: 'Generate an image from a text description. Create one image per call, and do not repeat the description outside the "prompt" field.',
+        parameters: {
+          type: "object",
+          properties: {
+            prompt: {
+              type: "string",
+              maxLength: 4000,
+              description: "A detailed text description of the image to generate, in English, up to 4000 characters."
+            }
+          },
+          required: ["prompt"]
+        }
+      }
+    }],
+    tool_choice: "auto",
+    stream: true,
+    max_tokens: 1024
+  });
+  // X-Session-Id: the caller's `toolCallSessionId`, else a generated one; stashed so
+  // images/01 forwards the same id and both audit rows share the session.
+  const given = bru.getEnvVar("toolCallSessionId");
+  const sid = given ? given : "bru-tool-call-st-" + Date.now();
+  req.setHeader("X-Session-Id", sid);
+  bru.setVar("toolCallSessionId", sid);
+}
+
+tests {
+  // The delta.tool_calls items of every SSE data frame, in stream order.
+  function toolCallItems(raw) {
+    const items = [];
+    for (const line of raw.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (payload === "" || payload === "[DONE]") continue;
+      let chunk;
+      try { chunk = JSON.parse(payload); } catch (e) { continue; }
+      for (const choice of (chunk.choices || [])) {
+        const calls = choice.delta && choice.delta.tool_calls;
+        if (Array.isArray(calls)) for (const call of calls) items.push(call);
+      }
+    }
+    return items;
+  }
+  // OpenAI client semantics: chunks are merged by `index`; an item without an
+  // integer index has no slot and is dropped (the F32 failure).
+  function mergeByIndex(items) {
+    const slots = {};
+    for (const item of items) {
+      if (!Number.isInteger(item.index)) continue;
+      const slot = slots[item.index] || (slots[item.index] = { name: "", arguments: "" });
+      const fn = item.function || {};
+      if (fn.name) slot.name += fn.name;
+      if (fn.arguments) slot.arguments += fn.arguments;
+    }
+    return Object.values(slots);
+  }
+  test("HTTP 200 on the streaming call", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("the stream carries at least one delta.tool_calls item", function() {
+    expect(toolCallItems(String(res.getBody())).length > 0, "no delta.tool_calls item in the stream").to.equal(true);
+  });
+  test("every delta.tool_calls item carries an integer index", function() {
+    const items = toolCallItems(String(res.getBody()));
+    expect(items.length > 0, "no delta.tool_calls item in the stream").to.equal(true);
+    const bad = items.filter(function(item) { return !Number.isInteger(item.index); });
+    expect(bad.length, "items without an integer index").to.equal(0);
+  });
+  test("merging the chunks by index reconstructs audittrace_image with a non-empty prompt", function() {
+    const calls = mergeByIndex(toolCallItems(String(res.getBody())));
+    const image = calls.filter(function(call) { return call.name === "audittrace_image"; });
+    expect(image.length, "merged calls named audittrace_image").to.equal(1);
+    const args = JSON.parse(image[0].arguments);
+    expect(typeof args.prompt === "string" && args.prompt.trim() !== "", "arguments hold a non-empty prompt").to.equal(true);
+    bru.setVar("toolCallArguments", image[0].arguments);
+  });
+}
+
+docs {
+  F32 API-level proof, part 1. A streamed chat that offers the console's image tool
+  (`audittrace_image`, the fork's own definition) and asks for a picture. The model is
+  expected to call the tool; the proxy streams the call as `delta.tool_calls`. The tests
+  parse the SSE body and require: at least one item, an integer `index` on EVERY item
+  (OpenAI chunk schema; the pre-F32 stream had none), and that merging by index (the
+  OpenAI/LangChain client semantics) gives name `audittrace_image` and arguments that
+  parse as JSON with a non-empty `prompt`. The merged arguments are stashed as
+  `toolCallArguments` for images/01.
+
+  Inputs (env vars, defaults in environments/*.bru): `toolCallPrompt`,
+  `toolCallSessionId` (empty = generated; stashed and forwarded by images/01).
+  Needs scope audittrace:query and memory_mode=tools. Run it in ONE `bru run` with
+  images/01 so the stash reaches it.
+}
