@@ -1,0 +1,156 @@
+meta {
+  name: POST /v1/chat/completions (stream, client cuts the connection after the first content)
+  type: http
+  seq: 23
+}
+
+post {
+  url: {{baseUrl}}/v1/chat/completions
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "model": "audittrace-default",
+    "messages": [
+      { "role": "user", "content": "{{disconnectPrompt}}" }
+    ],
+    "stream": true,
+    "max_tokens": 1024
+  }
+}
+
+script:pre-request {
+  // The cut is made HERE, not by a request setting: Bruno's request timeout is an
+  // idle timeout (a stream that keeps sending is never cut by it). This script
+  // opens the stream through bru.sendRequest (same TLS/proxy settings as the
+  // collection, token from the collection's env bridge, never printed), reads
+  // until the first SSE frame whose delta carries content, destroys the
+  // connection, and skips the request's own HTTP step so no second turn is sent.
+  // Needs `bru run ... --sandbox=developer` (the default safe sandbox cannot hand
+  // a live stream to a script); under safe mode this fails loudly, never silently,
+  // and BEFORE anything is sent (no stray chat turn, no stray audit row).
+  if (typeof bru.isSafeMode !== "function" || bru.isSafeMode()) {
+    throw new Error("chat/23: the safe sandbox cannot hold a live stream; run bru with --sandbox=developer (nothing was sent)");
+  }
+  const given = bru.getEnvVar("disconnectSessionId");
+  const sid = given ? given : "bru-disconnect-" + Date.now();
+  bru.setVar("disconnectSessionId", sid);
+  const maxWaitMs = Number(bru.getEnvVar("disconnectFirstContentMs")) || 120000;
+  let resp;
+  try {
+    resp = await bru.sendRequest({
+      method: "POST",
+      url: bru.getEnvVar("baseUrl") + "/v1/chat/completions",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer " + bru.getEnvVar("accessToken"),
+        "X-Session-Id": sid
+      },
+      data: JSON.stringify({
+        model: "audittrace-default",
+        messages: [{ role: "user", content: bru.getEnvVar("disconnectPrompt") }],
+        stream: true,
+        max_tokens: 1024
+      }),
+      responseType: "stream",
+      timeout: maxWaitMs
+    });
+  } catch (e) {
+    // never print the error object: it carries the request headers (the token)
+    throw new Error("chat/23: stream request failed (status " + (e && e.response ? e.response.status : "none") + ", code " + (e && e.code ? e.code : "none") + "; waited up to disconnectFirstContentMs=" + maxWaitMs + ")");
+  }
+  const stream = resp && resp.data;
+  if (!stream || typeof stream.on !== "function" || typeof stream.destroy !== "function") {
+    throw new Error("chat/23: no live stream available; run bru with --sandbox=developer");
+  }
+  if (resp.status !== 200) {
+    stream.destroy();
+    throw new Error("chat/23: expected status 200 for the stream, got " + resp.status);
+  }
+  const outcome = await new Promise((resolve) => {
+    let buffered = "";
+    let bytes = 0;
+    let frames = 0;
+    let settled = false;
+    const finish = (kind) => {
+      if (settled) { return; }
+      settled = true;
+      clearTimeout(timer);
+      stream.destroy();
+      resolve({ kind: kind, bytes: bytes, frames: frames });
+    };
+    const timer = setTimeout(() => finish("no_content_in_time"), maxWaitMs);
+    stream.on("data", (chunk) => {
+      bytes += chunk.length;
+      buffered += chunk.toString("utf8");
+      const lines = buffered.split("\n");
+      buffered = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith("data:")) { continue; }
+        const payload = line.slice(5).trim();
+        if (payload === "[DONE]") { finish("stream_ended_before_content"); return; }
+        frames += 1;
+        let frame;
+        try { frame = JSON.parse(payload); } catch (err) { continue; }
+        const choice = frame && frame.choices && frame.choices[0];
+        if (choice && choice.delta && typeof choice.delta.content === "string" && choice.delta.content.length > 0) {
+          finish("cut_after_content");
+          return;
+        }
+      }
+    });
+    stream.on("end", () => finish("stream_ended_before_content"));
+    stream.on("error", () => finish("stream_error"));
+  });
+  // What was cut: counts only, never the content.
+  bru.setVar("disconnectCutKind", outcome.kind);
+  bru.setVar("disconnectCutBytes", String(outcome.bytes));
+  bru.setVar("disconnectCutFrames", String(outcome.frames));
+  console.log("chat/23 cut: " + outcome.kind + " after " + outcome.bytes + " bytes, " + outcome.frames + " data frames, session " + sid);
+  if (outcome.kind !== "cut_after_content" || outcome.frames < 1 || outcome.bytes < 1) {
+    throw new Error("chat/23: the cut did not land after content (" + outcome.kind + " after " + outcome.bytes + " bytes, " + outcome.frames + " frames; waited up to disconnectFirstContentMs=" + maxWaitMs + ")");
+  }
+  // The request's own HTTP step is skipped: the turn above IS the request.
+  bru.runner.skipRequest();
+}
+
+docs {
+  #492 live validation: a streamed chat turn whose CLIENT DISCONNECTS AFTER
+  CONTENT HAS ARRIVED. Run it with the developer sandbox:
+
+    bru run chat/23-chat-stream-client-disconnect.bru chat/24-audit-client-disconnect-row.bru --env cluster --sandbox=developer
+
+  Bruno's request `timeout` setting is an idle timeout and cannot cut a stream
+  that keeps sending, so the cut is made by this request's pre-request script:
+  it opens the stream with bru.sendRequest, reads until the first SSE frame
+  whose delta carries content, destroys the connection, records the counts of
+  what it read (bytes and data frames, never the content) in the runtime vars
+  disconnectCutKind / disconnectCutBytes / disconnectCutFrames, and skips the
+  request's own HTTP step (Bruno shows the step as "skipped via pre-request
+  script": that is the pass shape of this step).
+  The script FAILS (error, not a pass) if no content frame arrives within
+  `disconnectFirstContentMs`, if the stream ends before any content, if the
+  status is not 200, or if the sandbox is not `developer`.
+
+  The service must write exactly ONE row for the turn: status `failed`,
+  failure_class `client_disconnected`, the partial answer streamed so far,
+  token counts 0 when the upstream reported none (operator decisions
+  2026-12-03 and 2026-12-04). The assertions are in chat/24, which reads the
+  audit row.
+
+  Inputs (env vars, defaults in environments/*.bru): `disconnectPrompt` (a
+  prompt that asks for a long answer), `disconnectSessionId` (empty =
+  generated and stashed for chat/24), `disconnectFirstContentMs` (how long to
+  wait for the first content frame, default 120000). Needs scope
+  audittrace:query. Order: 23, then 24. A successful turn whose client leaves
+  after the final persist yields one success row (no second row); the
+  specification defines no separate Bruno shape for it, so there is no request
+  for that case.
+}
