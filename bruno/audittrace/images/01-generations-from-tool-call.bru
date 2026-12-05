@@ -1,0 +1,95 @@
+meta {
+  name: POST /v1/images/generations (arguments of the streamed tool call)
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/v1/images/generations
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "model": "{{imagesModel}}",
+    "prompt": "{{imagesFallbackPrompt}}",
+    "n": 1,
+    "size": "1024x1024",
+    "response_format": "b64_json"
+  }
+}
+
+script:pre-request {
+  // Two explicit modes, no "either/or": `upstream-down` (the laptop's dead image upstream)
+  // and `ok` (a live upstream). Anything else is refused before a request is sent.
+  const mode = bru.getEnvVar("imagesExpect");
+  if (mode !== "upstream-down" && mode !== "ok") {
+    throw new Error("imagesExpect must be upstream-down or ok (default in environments/*.bru)");
+  }
+  // The prompt is the one the model produced in chat/25 (stashed as toolCallArguments);
+  // without it (images/01 run alone) the env fallback is used. The body is the request the
+  // fork's audittrace_image tool sends (AuditTraceImage.js `_call`).
+  const stashed = bru.getVar("toolCallArguments");
+  const prompt = stashed ? JSON.parse(stashed).prompt : bru.getEnvVar("imagesFallbackPrompt");
+  req.setBody({
+    model: bru.getEnvVar("imagesModel"),
+    prompt: prompt,
+    n: 1,
+    size: "1024x1024",
+    response_format: "b64_json"
+  });
+  const sid = bru.getVar("toolCallSessionId");
+  if (sid) req.setHeader("X-Session-Id", sid);
+}
+
+tests {
+  const dead = {
+    error: {
+      message: "The image upstream cannot be reached.",
+      type: "api_error",
+      param: null,
+      code: "images_upstream_error",
+      status: 502
+    }
+  };
+  const ok = bru.getEnvVar("imagesExpect") === "ok";
+  test("the call is answered with the exact status of the chosen mode", function() {
+    expect(res.getStatus()).to.equal(ok ? 200 : 502);
+  });
+  test("the body has the exact body of the chosen mode", function() {
+    const body = res.getBody();
+    if (ok) {
+      expect(Array.isArray(body.data) && body.data.length >= 1, "data holds at least one image").to.equal(true);
+      expect(typeof body.data[0].b64_json === "string" && body.data[0].b64_json.length > 0, "data[0].b64_json is a non-empty string").to.equal(true);
+    } else {
+      expect(body).to.deep.equal(dead);
+    }
+  });
+  test("the reply carries X-Trace-Id (stashed as imagesTraceId)", function() {
+    const traceId = res.getHeader("x-trace-id");
+    expect(traceId).to.match(/^[0-9a-f]{32}$/);
+    bru.setVar("imagesTraceId", traceId);
+  });
+}
+
+docs {
+  F32 API-level proof, part 2. Calls the image route with the arguments the model produced
+  in chat/25 (the same call the console's audittrace_image tool makes), so the flow is
+  followed until it fails.
+
+  `imagesExpect=upstream-down` (default): the deliberately dead laptop image upstream. The
+  route classifies a connection failure as `images_upstream_error`, HTTP 502
+  (services/images/upstream.py, `except httpx.HTTPError`); the whole OpenAI-shaped error
+  object is compared. Note: an UNSET `images_url` answers 501 `images_not_configured`, and a
+  slow upstream 504 `images_upstream_timeout`; neither is this mode.
+  `imagesExpect=ok`: a live upstream answers 200 with a non-empty `data[0].b64_json`.
+
+  Inputs (env vars, defaults in environments/*.bru): `imagesExpect`, `imagesModel`,
+  `imagesFallbackPrompt`. Needs scope audittrace:query. `X-Trace-Id` is stashed as
+  `imagesTraceId` for audit/02-list-by-trace-id.bru and Tempo.
+}
