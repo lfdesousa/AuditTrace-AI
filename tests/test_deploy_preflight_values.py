@@ -58,7 +58,12 @@ if tool == "helm":
     sys.exit(0)
 if tool == "kubectl":
     if "apply" in args:
-        sys.stdout.write(os.environ.get("DRYRUN_OUT", ""))
+        out = os.environ.get("DRYRUN_OUT", "")
+        if not out and "yaml" in args:
+            # the injector probe (check-vault-injector.sh, `-o yaml`): a healthy
+            # injector names both sidecars; an empty output is now (correctly) unhealthy.
+            out = "  - name: vault-agent-init\\n  - name: vault-agent\\n"
+        sys.stdout.write(out)
         sys.exit(int(os.environ.get("DRYRUN_RC", "0")))
     if "pods" in args or "version" in args:
         sys.exit(0)
