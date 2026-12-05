@@ -45,8 +45,10 @@ spec:
   # default, config.py). A deadline kill is now a NAMED `signal-term`
   # line (the script's script-wide TERM trap), never silent.
   backoffLimit: 2
-  {{- $deadline := .Values.keycloak.memoryScopesJob.activeDeadlineSeconds | int }}
-  {{- if lt $deadline 1 }}
+  {{- $raw := .Values.keycloak.memoryScopesJob.activeDeadlineSeconds }}
+  {{- $deadline := $raw | int }}
+  {{- /* a bool is refused outright: helm's int cast turns true into 1 */}}
+  {{- if or (kindIs "bool" $raw) (lt $deadline 1) }}
   {{- fail (printf "keycloak.memoryScopesJob.activeDeadlineSeconds must be a positive integer, got %v" .Values.keycloak.memoryScopesJob.activeDeadlineSeconds) }}
   {{- end }}
   activeDeadlineSeconds: {{ $deadline }}

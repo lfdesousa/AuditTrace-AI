@@ -7,6 +7,7 @@ into the system entry. These tests assert that pass-through holds for
 regression that triggered ADR-024.
 """
 
+import copy
 import json
 import os
 from datetime import date
@@ -2096,6 +2097,114 @@ class TestToolsModeIntegration:
             c.get("choices") and c["choices"][0].get("finish_reason") == "tool_calls"
             for c in chunks
         )
+
+    @pytest.mark.parametrize("n_calls", [1, 2])
+    def test_tools_mode_streamed_external_tool_calls_carry_index(
+        self, client, _tools_mode, n_calls
+    ):
+        """F32: every item of the streamed external ``delta.tool_calls`` carries
+        ``index`` == its position (OpenAI chunk schema). A consumer that merges
+        tool-call chunks by index (LibreChat/LangChain agents) drops an
+        index-less call, so the tool never runs. The merge helper below is the
+        OpenAI client semantics; it reconstructs name + arguments only if the
+        index is present."""
+        calls = [
+            ("read_file", '{"path": "/etc/hosts"}', "call_a"),
+            ("audittrace_image", '{"prompt": "a cat"}', "call_b"),
+        ][:n_calls]
+        lines = [
+            _sse_line(
+                {
+                    "id": "cmpl-s",
+                    "created": 1,
+                    "model": "qwen3.5-35b",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": i,
+                                        "id": cid,
+                                        "type": "function",
+                                        "function": {"name": name, "arguments": args},
+                                    }
+                                ]
+                            },
+                        }
+                    ],
+                }
+            )
+            for i, (name, args, cid) in enumerate(calls)
+        ] + [
+            _sse_line(
+                {
+                    "id": "cmpl-s",
+                    "created": 1,
+                    "model": "qwen3.5-35b",
+                    "choices": [
+                        {"index": 0, "delta": {}, "finish_reason": "tool_calls"}
+                    ],
+                }
+            ),
+            "data: [DONE]",
+        ]
+        fake = _SequencedStreamClient([lines])
+        with _patch_tool_loop_client(fake), _patch_async_client(fake):
+            response = client.post(
+                "/v1/chat/completions",
+                json={
+                    "model": "qwen3.5-35b",
+                    "messages": [{"role": "user", "content": "do it"}],
+                    "stream": True,
+                },
+            )
+        assert response.status_code == 200
+        chunks = _parse_sse_deltas(response.content.decode())
+        forwarded = [
+            tc
+            for c in chunks
+            if c.get("choices")
+            for tc in (c["choices"][0].get("delta", {}).get("tool_calls") or [])
+        ]
+        assert len(forwarded) == n_calls
+        assert [tc["index"] for tc in forwarded] == list(range(n_calls))
+        merged: dict[int, dict[str, str]] = {}
+        for tc in forwarded:  # OpenAI client semantics: merge BY index
+            slot = merged.setdefault(tc["index"], {"name": "", "arguments": ""})
+            slot["name"] += tc["function"]["name"]
+            slot["arguments"] += tc["function"]["arguments"]
+        assert [(m["name"], m["arguments"]) for m in merged.values()] == [
+            (n, a) for n, a, _ in calls
+        ]
+
+    def test_sse_tool_calls_frame_index_is_positional_and_non_mutating(self):
+        """F32: ``index`` comes from list position, never trusted from the
+        input (a wrong/duplicate input index is overwritten); other keys are
+        unchanged; the caller's list and dicts are not mutated."""
+        from audittrace.routes.chat import _sse_tool_calls_frame
+
+        original = [
+            {
+                "id": "a",
+                "type": "function",
+                "function": {"name": "x", "arguments": "{}"},
+            },
+            {
+                "index": 7,
+                "id": "b",
+                "type": "function",
+                "function": {"name": "y", "arguments": "{}"},
+            },
+        ]
+        snapshot = copy.deepcopy(original)
+        frame = _sse_tool_calls_frame("rid", 1, "m", original).decode()
+        out = _parse_sse_deltas(frame)[0]["choices"][0]["delta"]["tool_calls"]
+        assert [tc["index"] for tc in out] == [0, 1]
+        assert [{k: v for k, v in tc.items() if k != "index"} for tc in out] == [
+            {k: v for k, v in tc.items() if k != "index"} for tc in snapshot
+        ]
+        assert original == snapshot
 
     def test_tools_mode_streaming_tool_parse_500_falls_back(self, client, _tools_mode):
         """Resilience port: a tool-parse 500 on the streamed turn falls back
