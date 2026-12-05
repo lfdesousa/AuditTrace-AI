@@ -92,8 +92,11 @@ mutated=$(echo "$manifest" \
 # The injector adds an init container named "vault-agent-init" and a
 # sidecar named "vault-agent". If both appear in the mutated spec the
 # injector is healthy.
-if echo "$mutated" | grep -q "name: vault-agent-init" \
-   && echo "$mutated" | grep -q "name: vault-agent"; then
+# Read through here-strings, never `echo | grep -q`: under pipefail a large
+# output makes echo take SIGPIPE (status 141) when grep -q exits early. The
+# sidecar name is matched whole-line so `vault-agent-init` alone does not pass.
+if grep -q "name: vault-agent-init" <<<"$mutated" \
+   && grep -Eq '(^|[[:space:]-])name: vault-agent[[:space:]]*$' <<<"$mutated"; then
     echo "[check-vault-injector] OK — injector mutated synthetic pod with both"
     echo "[check-vault-injector]      vault-agent-init + vault-agent containers."
     exit 0
@@ -104,7 +107,7 @@ echo "[check-vault-injector]        sidecar injection. A real deploy would" >&2
 echo "[check-vault-injector]        produce CrashLoopBackOff pods." >&2
 echo "[check-vault-injector]" >&2
 echo "[check-vault-injector] Mutated containers found:" >&2
-echo "$mutated" | grep -E "^\s+- name:|^\s+name:" | sed 's/^/  /' >&2
+{ grep -E "^\s+- name:|^\s+name:" <<<"$mutated" || true; } | sed 's/^/  /' >&2
 echo "[check-vault-injector]" >&2
 echo "[check-vault-injector] Diagnose injector:" >&2
 echo "[check-vault-injector]   kubectl logs -n $NAMESPACE \\" >&2
