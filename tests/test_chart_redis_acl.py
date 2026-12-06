@@ -310,3 +310,20 @@ def test_memory_server_username_requires_the_acl_overlay() -> None:
 
 def test_default_username_is_refused_for_the_memory_server() -> None:
     _refused((*CONSOLE, "memoryServer.redis.username=default"), (OVERLAY_A,), "default")
+
+
+# ---- coupling with F38a: SCHEDULES_SINGLE_PROCESS only without Redis --------
+
+
+def test_schedules_single_process_not_rendered_when_console_uses_redis() -> None:
+    docs = _docs(CONSOLE_ON, (OVERLAY_A,))
+    env = _env(_one(docs, "Deployment", "audittrace-librechat"), "librechat")
+    assert env["USE_REDIS"]["value"] == "true"
+    assert "SCHEDULES_SINGLE_PROCESS" not in env
+
+
+def test_schedules_single_process_still_rendered_for_one_replica_without_redis() -> (
+    None
+):
+    env = _env(_one(_docs(CONSOLE), "Deployment", "audittrace-librechat"), "librechat")
+    assert env["SCHEDULES_SINGLE_PROCESS"]["value"] == "true"

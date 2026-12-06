@@ -176,7 +176,9 @@ spec:
               value: "https://{{ .Values.console.librechat.host }}"
             {{- /* F38(a): upstream refuses to arm its scheduler without Redis unless told this
                  is the only process. True only for exactly one replica; never render it for more. */}}
-            {{- if eq (int .Values.console.librechat.replicaCount) 1 }}
+            {{- /* F39: with Redis on (console.librechat.redis.enabled) the scheduler has its
+                 shared store, so the single-process flag must not be set. */}}
+            {{- if and (eq (int .Values.console.librechat.replicaCount) 1) (ne (include "audittrace.console.redisEnabled" .) "true") }}
             - name: SCHEDULES_SINGLE_PROCESS
               value: "true"
             {{- end }}
