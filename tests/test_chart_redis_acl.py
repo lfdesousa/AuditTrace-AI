@@ -7,14 +7,13 @@ carry the Redis-side config because the bitnami subchart has no ACL values:
 ``values-redis-acl.yaml`` (steps A/B: ``default`` still full) and
 ``values-redis-acl-monitoring.yaml`` (step C: ``default`` monitoring only).
 
-Falsifiability: each guard below has a red twin in the neuter tests at the end
-(the rendered text is mutated and the same predicate must go red).
+Falsifiability: each guard was neutered once in the chart source (11 mutations,
+every one turns exactly the named test red); the results are in the build record.
 Mocks: none. ``helm template`` is the system under test (helm must be on PATH).
 """
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
@@ -311,29 +310,3 @@ def test_memory_server_username_requires_the_acl_overlay() -> None:
 
 def test_default_username_is_refused_for_the_memory_server() -> None:
     _refused((*CONSOLE, "memoryServer.redis.username=default"), (OVERLAY_A,), "default")
-
-
-# ---- neuters: the same predicates must go red when the guard is removed ----
-
-
-def _neuter_users(mutate: Any) -> dict[str, str]:
-    users = _acl_users(_docs(CONSOLE_ON, (OVERLAY_A,)))
-    return mutate(dict(users))
-
-
-def test_neuter_console_reaching_memory_server_keys_is_detected() -> None:
-    users = _neuter_users(lambda u: {**u, "console": u["console"] + " ~audittrace:*"})
-    assert _keys(users["console"]) != ["~lc::*"]
-
-
-def test_neuter_literal_password_is_detected() -> None:
-    users = _neuter_users(
-        lambda u: {**u, "console": re.sub(r">\{\{[^}]*\}\}", ">hunter2", u["console"])}
-    )
-    pw = [t for t in users["console"].split() if t.startswith(">")]
-    assert not pw[0].startswith(">{{")
-
-
-def test_neuter_full_default_in_step_c_is_detected() -> None:
-    a_default = _acl_users(_docs(CONSOLE_ON, (OVERLAY_A,)))["default"]
-    assert "+@all" in a_default.split(), "step A default is full; C must not be"

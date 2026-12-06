@@ -1,3 +1,4 @@
+{{- include "audittrace.redisAcl.validate" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -126,6 +127,10 @@ spec:
               value: "http://{{ .Release.Name }}-chromadb:8000"
             - name: AUDITTRACE_REDIS_URL
               value: "redis://{{ .Release.Name }}-redis-master:6379/0"
+            {{- if .Values.memoryServer.redis.username }}
+            - name: AUDITTRACE_REDIS_USERNAME
+              value: {{ .Values.memoryServer.redis.username | quote }}
+            {{- end }}
             # ── Object storage (ADR-006) — backend selector + per-backend envs ──
             - name: AUDITTRACE_OBJECT_STORAGE_BACKEND
               value: {{ include "audittrace.objectStorageBackend" . | quote }}

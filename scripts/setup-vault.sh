@@ -264,6 +264,14 @@ seed_kv postgres/superuser password=postgres_password.txt
 seed_kv postgres/app password=postgres_password.txt
 seed_kv summariser/db password=postgres_password.txt
 seed_kv redis/main password=redis_password.txt
+# F39 -- the two Redis ACL users' passwords (values-redis-acl*.yaml). Host files
+# the operator generates (hex only: the console's is embedded in a redis:// URI):
+#   openssl rand -hex 24 > secrets/redis_memory_server_password.txt   (mode 0600)
+#   openssl rand -hex 24 > secrets/redis_console_password.txt          (mode 0600)
+# redis/main stays the `default` user's password (synced from the bitnami Secret
+# below). A missing file skips the seed (seed_kv), as for every other path.
+seed_kv redis/memory-server password=redis_memory_server_password.txt
+seed_kv redis/console password=redis_console_password.txt
 seed_kv chromadb/main token=chroma_token.txt
 seed_kv minio/root secret_key=minio_secret_key.txt kms_master_key=minio_kms_key.txt
 # LC-5 / M3-WU-4 -- the shared llama API key (the host key file every llama

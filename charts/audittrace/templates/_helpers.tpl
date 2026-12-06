@@ -260,7 +260,11 @@ vault.hashicorp.com/agent-inject-template-env: |
   {{ "{{ with secret \"kv/data/audittrace/summariser/db\" }}" }}
   export AUDITTRACE_SUMMARIZER_POSTGRES_URL='postgresql+psycopg2://{{ .Values.memoryServer.summariser.roleName }}:{{ "{{ .Data.data.password }}" }}@{{ .Release.Name }}-postgresql:5432/{{ .Values.postgresql.auth.database }}'
   {{ "{{ end }}" }}
+  {{- if .Values.memoryServer.redis.username }}
+  {{ "{{ with secret \"kv/data/audittrace/redis/memory-server\" }}" }}
+  {{- else }}
   {{ "{{ with secret \"kv/data/audittrace/redis/main\" }}" }}
+  {{- end }}
   export AUDITTRACE_REDIS_PASSWORD='{{ "{{ .Data.data.password }}" }}'
   {{ "{{ end }}" }}
   {{ "{{ with secret \"kv/data/audittrace/chromadb/main\" }}" }}
@@ -614,3 +618,61 @@ blank name would render a config the console cannot use).
 {{- end -}}
 {{- $models | toJson -}}
 {{- end -}}
+
+{{/*
+F39 -- template-time refusals for the Redis ACL wiring (fail closed). Included
+once from the memory-server Deployment, which always renders.
+*/}}
+{{- define "audittrace.redisAcl.validate" -}}
+{{- $acl := .Values.redisAcl.enabled -}}
+{{- $user := .Values.memoryServer.redis.username -}}
+{{- $lc := .Values.console.librechat.redis -}}
+{{- if and $user (not $acl) -}}
+{{- fail "memoryServer.redis.username needs redisAcl.enabled=true (pass values-redis-acl.yaml): the user does not exist on Redis otherwise" -}}
+{{- end -}}
+{{- if and $user (eq (toString $user) "default") -}}
+{{- fail "memoryServer.redis.username must be a dedicated ACL user, not 'default'" -}}
+{{- end -}}
+{{- if and $user (not .Values.vault.enabled) -}}
+{{- fail "memoryServer.redis.username needs vault.enabled=true: the ACL password comes from Vault only" -}}
+{{- end -}}
+{{- if and .Values.console.enabled $lc.enabled -}}
+{{- if not $acl -}}
+{{- fail "console.librechat.redis.enabled needs redisAcl.enabled=true (pass values-redis-acl.yaml): the console must not use the full-power default user" -}}
+{{- end -}}
+{{- if not .Values.vault.enabled -}}
+{{- fail "console.librechat.redis.enabled needs vault.enabled=true: the console ACL password comes from Vault only" -}}
+{{- end -}}
+{{- if eq (int $lc.db) 0 -}}
+{{- fail "console.librechat.redis.db must not be 0: db 0 is the memory-server's (use 1 or higher)" -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+F39 -- the console runs on Redis (true only when the console AND its redis
+switch are on). One definition so the Deployment, the AuthorizationPolicy and
+the Vault policy/role cannot drift.
+*/}}
+{{- define "audittrace.console.redisEnabled" -}}
+{{- if and .Values.console.enabled .Values.console.librechat.redis.enabled -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+F39 -- Vault Agent Injector annotations for the console LibreChat pod: exports
+REDIS_URI (user + password + db in the URI; the fork's ioredis and node-redis
+clients both parse it) from kv/audittrace/redis/console. The password alphabet
+is hex (generated), so it needs no URL-encoding.
+*/}}
+{{- define "audittrace.vaultAnnotations.librechatRedis" -}}
+vault.hashicorp.com/agent-inject: "true"
+vault.hashicorp.com/role: "librechat"
+vault.hashicorp.com/agent-inject-status: "update"
+vault.hashicorp.com/agent-inject-secret-env: "kv/data/audittrace/redis/console"
+vault.hashicorp.com/agent-inject-template-env: |
+  {{ "{{ with secret \"kv/data/audittrace/redis/console\" }}" }}
+  export REDIS_URI='redis://console:{{ "{{ .Data.data.password }}" }}@{{ .Release.Name }}-redis-master:6379/{{ int .Values.console.librechat.redis.db }}'
+  {{ "{{ end }}" }}
+{{- end }}

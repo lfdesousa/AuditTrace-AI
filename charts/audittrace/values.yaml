@@ -51,6 +51,13 @@ global:
 
 # -- Memory Server (our app) -------------------------------------------------
 memoryServer:
+  # F39 -- the Redis ACL user the memory-server authenticates as. Empty (the
+  # default) = the Redis `default` user, byte-identical to before. Set to
+  # `memory-server` (step B) only together with an ACL overlay
+  # (values-redis-acl*.yaml, which sets redisAcl.enabled) and vault.enabled:
+  # the password then comes from Vault kv/audittrace/redis/memory-server.
+  redis:
+    username: ""
   # LC-5 / M3-WU-4 (llama endpoint isolation locks) -- deliver the ONE shared
   # llama API key (Vault kv/audittrace/llm/api-key, key `api_key`) to the
   # memory-server as AUDITTRACE_LLAMA_API_KEY / _EMBED_API_KEY /
@@ -663,6 +670,14 @@ postgresql:
   metrics:
     image:
       repository: bitnamilegacy/postgres-exporter
+
+# -- F39 Redis ACL users (set by values-redis-acl*.yaml, never by hand) -------
+# The bitnami redis subchart has no ACL values, so the Redis-side config (an
+# aclfile rendered by Vault Agent) lives in two overlays; this flag only tells
+# the parent templates that the overlay is on (Vault policy + role for the
+# Redis pod, and the template-time refusals). Default off.
+redisAcl:
+  enabled: false
 
 redis:
   enabled: true
@@ -1315,6 +1330,16 @@ console:
     # TLS certificate validation outright (`NODE_TLS_REJECT_UNAUTHORIZED=0`)
     # — never set true against anything but a throwaway/dev cluster.
     insecureTLS: false
+    # F39 -- console sessions (and the other USE_REDIS features: caches, rate
+    # limiters, resumable streams, leader election) in the SHARED cluster Redis
+    # on a DEDICATED DB, as the ACL user `console` (~<keyPrefix>::* only).
+    # Requires redisAcl.enabled (overlay) and vault.enabled; db 0 is the
+    # memory-server's and is refused. keyPrefix MUST match the console user's
+    # ACL pattern in values-redis-acl*.yaml (pinned by a chart test).
+    redis:
+      enabled: false
+      db: 1
+      keyPrefix: "lc"
     # M3-WU-D2-5H (2026-09-02) — bounds for the OIDC discovery readiness
     # gate (the `wait-for-oidc-discovery` initContainer in
     # deployment-librechat.yaml). LibreChat's own `openid` passport
