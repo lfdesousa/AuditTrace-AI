@@ -24,6 +24,7 @@ from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import NoOpTracer, StatusCode
+from sqlalchemy import select
 
 from audittrace.routes import chat as chat_mod
 from tests.test_chat_proxy import (
@@ -221,3 +222,95 @@ class TestStreamedLoopGenerations:
 
 def _strip_ids(raw: bytes) -> list[str]:
     return [ln for ln in raw.decode().splitlines() if ln.startswith("data: ")]
+
+
+def _usage_block_lines(usage: dict[str, Any]) -> list[str]:
+    """A plain answer whose final chunk carries the given (possibly malformed) usage."""
+    lines = _no_usage_lines()[:-2]
+    lines.append(
+        _sse_line(
+            {
+                "id": "cmpl-s",
+                "created": 1,
+                "model": "qwen3.5-35b",
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "usage": usage,
+            }
+        )
+    )
+    lines.append("data: [DONE]")
+    return lines
+
+
+async def _last_audit_row() -> tuple[Any, ...]:
+    from audittrace.db.models import InteractionRecord
+    from audittrace.dependencies import get_postgres_factory
+
+    pg = get_postgres_factory()
+    async with pg.get_session_factory()() as db:
+        rows = (await db.execute(select(InteractionRecord))).scalars().all()
+    latest = max(rows, key=lambda r: r.id)
+    return (latest.status, latest.prompt_tokens, latest.completion_tokens)
+
+
+# (usage block, expected input attr or None=absent, expected output attr or None=absent).
+# string-prompt / null-completion: the PARENT already fails these shapes in _build_synthetic_usage_chunk
+# (str + int), so the audit status is "failed" with or without telemetry; the test
+# pins that telemetry changes nothing and writes no usage key for it.
+_MALFORMED = [
+    pytest.param(
+        {"prompt_tokens": None, "completion_tokens": 5}, None, 5, id="null-prompt"
+    ),
+    pytest.param(
+        {"prompt_tokens": "5", "completion_tokens": 5}, None, 5, id="string-prompt"
+    ),
+    pytest.param(
+        {"prompt_tokens": 7, "completion_tokens": None}, 7, None, id="null-completion"
+    ),
+    pytest.param(
+        {"prompt_tokens": True, "completion_tokens": 5}, None, 5, id="bool-prompt"
+    ),
+    pytest.param({"total_tokens": 9}, None, None, id="total-only"),
+    pytest.param(
+        {"prompt_tokens": 7, "total_tokens": 9},
+        7,
+        None,
+        id="prompt-only-no-fabricated-output",
+    ),
+]
+
+
+class TestMalformedUsageIsAbsentNeverACrash:
+    """Review r1 B1 + B2: telemetry must not change the stream or the audit row."""
+
+    @pytest.mark.parametrize(("usage", "exp_in", "exp_out"), _MALFORMED)
+    async def test_stream_and_audit_row_equal_the_no_op_tracer_run(
+        self, client, _tools_mode, exporter, monkeypatch, usage, exp_in, exp_out
+    ) -> None:
+        with_tracer = _stream(
+            client, _SequencedStreamClient([_usage_block_lines(usage)])
+        )
+        row_with = await _last_audit_row()
+        gens = _generations(exporter)
+        exporter.clear()
+        monkeypatch.setattr(chat_mod, "_tracer", NoOpTracer())
+        without = _stream(client, _SequencedStreamClient([_usage_block_lines(usage)]))
+        row_without = await _last_audit_row()
+
+        # shapes the parent's _build_synthetic_usage_chunk already cannot sum
+        parent_fails = isinstance(usage.get("prompt_tokens"), str) or (
+            "completion_tokens" in usage and usage["completion_tokens"] is None
+        )
+        if not parent_fails:
+            assert b"internal_error" not in with_tracer
+            assert with_tracer.endswith(b"data: [DONE]\n\n")
+        assert _strip_ids(with_tracer) == _strip_ids(without)
+        assert row_with[0] == ("failed" if parent_fails else "success")
+        assert row_with == row_without
+
+        assert len(gens) == 1
+        attrs = gens[0].attributes or {}
+        assert attrs.get("gen_ai.usage.input_tokens") == exp_in
+        assert attrs.get("gen_ai.usage.output_tokens") == exp_out
+        assert ("gen_ai.usage.input_tokens" in attrs) == (exp_in is not None)
+        assert ("gen_ai.usage.output_tokens" in attrs) == (exp_out is not None)

@@ -158,9 +158,10 @@ class _StreamState:
     created: int | None = None
     finish_reason: str | None = None
     done_seen: bool = False
-    # True once the upstream reported usage (a ``usage`` block or llama.cpp
-    # ``timings``): lets telemetry tell "no usage reported" from a real 0.
-    usage_seen: bool = False
+    # True once the upstream reported THAT count (a ``usage`` key or llama.cpp
+    # ``timings``): lets telemetry tell "not reported" from a real 0, per count.
+    prompt_reported: bool = False
+    completion_reported: bool = False
 
 
 def _accumulate_chunk(state: _StreamState, chunk: dict[str, Any]) -> None:
@@ -203,14 +204,17 @@ def _accumulate_chunk(state: _StreamState, chunk: dict[str, Any]) -> None:
                 entry["function"]["arguments"] += fn["arguments"]
     usage = chunk.get("usage") or {}
     if usage:
-        state.usage_seen = True
+        state.prompt_reported = state.prompt_reported or "prompt_tokens" in usage
+        state.completion_reported = (
+            state.completion_reported or "completion_tokens" in usage
+        )
         state.prompt_tokens = usage.get("prompt_tokens", state.prompt_tokens)
         state.completion_tokens = usage.get(
             "completion_tokens", state.completion_tokens
         )
     timings = chunk.get("timings") or {}
     if timings:
-        state.usage_seen = True
+        state.prompt_reported = state.completion_reported = True
         cache_n = int(timings.get("cache_n", 0) or 0)
         prompt_n = int(timings.get("prompt_n", 0) or 0)
         predicted_n = int(timings.get("predicted_n", 0) or 0)
@@ -1360,13 +1364,23 @@ def _record_stream_generation_usage(span: Span, turn: _StreamState) -> None:
     """Attach the turn's response model and token usage to its generation span.
 
     Langfuse reads ``gen_ai.usage.input_tokens`` / ``output_tokens`` as usage.
-    Absent usage (no usage chunk, no timings) is left absent -- never a fabricated 0.
+    Each count is written independently and only when the upstream reported it as a
+    real int (bool excluded): absent or malformed (null, string, bool) is left absent --
+    never a fabricated 0, and never an exception into the stream generator (the audit
+    row and the SSE bytes must not depend on telemetry).
     """
     if turn.model:
         span.set_attribute("gen_ai.response.model", turn.model)
-    if turn.usage_seen:
-        span.set_attribute("gen_ai.usage.input_tokens", int(turn.prompt_tokens))
-        span.set_attribute("gen_ai.usage.output_tokens", int(turn.completion_tokens))
+    for attr, reported, value in (
+        ("gen_ai.usage.input_tokens", turn.prompt_reported, turn.prompt_tokens),
+        (
+            "gen_ai.usage.output_tokens",
+            turn.completion_reported,
+            turn.completion_tokens,
+        ),
+    ):
+        if reported and type(value) is int:
+            span.set_attribute(attr, value)
 
 
 async def _stream_memory_tool_loop(
