@@ -147,6 +147,12 @@ spec:
               value: "https://{{ .Values.console.librechat.host }}"
             - name: DOMAIN_SERVER
               value: "https://{{ .Values.console.librechat.host }}"
+            {{- /* F38(a): upstream refuses to arm its scheduler without Redis unless told this
+                 is the only process. True only for exactly one replica; never render it for more. */}}
+            {{- if eq (int .Values.console.librechat.replicaCount) 1 }}
+            - name: SCHEDULES_SINGLE_PROCESS
+              value: "true"
+            {{- end }}
             # B4 — only the AuditTrace custom endpoint is exposed.
             {{- /* With images.enabled the `agents` endpoint is added too: the fork's
                  audittrace_image tool is `agentsOnly` (manifest.json) and can only be attached

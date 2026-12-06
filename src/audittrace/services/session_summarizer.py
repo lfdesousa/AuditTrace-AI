@@ -209,9 +209,29 @@ _COLLISION_CANDIDATES_SQL = text(
 )
 
 
-# Strict-JSON system prompt. llama.cpp honours response_format via
-# grammar-constrained decoding so the schema is enforced at decode
-# time; the system prompt is mostly redundant safety.
+# JSON-schema response format (F35). Some providers reject the legacy
+# ``{"type": "json_object"}`` with HTTP 400 ("use json_schema"); the OpenAI
+# ``json_schema`` type is accepted by them and by llama.cpp, which enforces it
+# via grammar-constrained decoding.
+_SUMMARY_RESPONSE_FORMAT: dict[str, Any] = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "session_summary",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "summary": {"type": "string"},
+                "key_points": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["summary", "key_points"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+# Strict-JSON system prompt; the schema is enforced via response_format, the
+# system prompt is mostly redundant safety.
 _SYSTEM_PROMPT = (
     "You are summarising a chat session for an audit archive. "
     "Output ONLY valid JSON matching the schema. "
@@ -835,9 +855,11 @@ class SessionSummarizer:
     async def _call_llm(self, transcript: str) -> str:
         """POST to the summariser endpoint and return the raw content.
 
-        Uses ``response_format={"type": "json_object"}`` which llama.cpp
-        enforces via grammar-constrained decoding — malformed JSON is
-        essentially impossible, but ``_parse_llm_response`` still
+        Uses ``response_format`` type ``json_schema`` (the summary schema,
+        ``_SUMMARY_RESPONSE_FORMAT``); ``json_object`` is refused by some
+        providers (F35). llama.cpp enforces the schema via
+        grammar-constrained decoding — malformed JSON is essentially
+        impossible, but ``_parse_llm_response`` still
         tolerates a malformed body because other OpenAI-compatible
         backends may treat the hint as advisory.
         """
@@ -851,7 +873,7 @@ class SessionSummarizer:
             ],
             "temperature": 0.2,
             "max_tokens": 600,
-            "response_format": {"type": "json_object"},
+            "response_format": _SUMMARY_RESPONSE_FORMAT,
             "stream": False,
         }
         response = await client.post(

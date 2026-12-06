@@ -64,6 +64,7 @@ FORK_TOOL = {
 }
 
 ENV_DEFAULTS = {
+    "chatModel": "audittrace-default",
     "toolCallPrompt": "Generate an image of a mountain lake at sunrise.",
     "imagesExpect": "upstream-down",
     "imagesFallbackPrompt": "A mountain lake at sunrise, photograph.",
@@ -210,6 +211,7 @@ def test_the_env_vars_the_requests_read_are_exactly_the_documented_ones() -> Non
     images = _strip_comments(_block(IMAGES_REQ.read_text(), "script:pre-request"))
     images += _strip_comments(_block(IMAGES_REQ.read_text(), "tests"))
     assert set(re.findall(r'bru\.getEnvVar\("(\w+)"\)', chat)) == {
+        "chatModel",
         "toolCallPrompt",
         "toolCallSessionId",
     }
@@ -246,20 +248,28 @@ def test_the_json_body_template_offers_exactly_the_forks_tool() -> None:
     assert body["tools"] == [FORK_TOOL]
     assert body["tool_choice"] == "auto"
     assert body["stream"] is True
-    assert body["model"] == "audittrace-default"
+    assert (
+        body["model"] == "x"
+    )  # the template holds {{chatModel}}, rendered to "x" above
+    assert '"model": "{{chatModel}}"' in _block(CHAT_REQ.read_text(), "body:json")
 
 
 def test_the_pre_request_script_sends_exactly_the_forks_tool() -> None:
     out = _run(
         "script:pre-request",
         CHAT_REQ,
-        {"status": 0, "body": "", "env": {"toolCallPrompt": "p"}, "vars": {}},
+        {
+            "status": 0,
+            "body": "",
+            "env": {"toolCallPrompt": "p", "chatModel": "rig-route"},
+            "vars": {},
+        },
     )
     sent = out["sent"]["body"]
     assert sent["tools"] == [FORK_TOOL]
     assert sent["tool_choice"] == "auto"
     assert sent["stream"] is True
-    assert sent["model"] == "audittrace-default"
+    assert sent["model"] == "rig-route"
     assert sent["messages"] == [{"role": "user", "content": "p"}]
 
 
@@ -285,6 +295,7 @@ def test_the_session_id_is_the_callers_else_generated_and_stashed() -> None:
 CHAT_TESTS = {
     "status": "HTTP 200",
     "present": "at least one delta.tool_calls item",
+    "role": "the delta.tool_calls frame carries role assistant",
     "index": "every delta.tool_calls item carries an integer index",
     "merge": "merging the chunks by index reconstructs",
 }
@@ -296,7 +307,9 @@ def _chat_run(sse: str, status: int = 200) -> tuple[dict[str, str], dict[str, An
 
 
 def test_a_stream_with_indexed_whole_call_is_green_and_stashes_the_arguments() -> None:
-    results, vars_ = _chat_run(_sse({"role": "assistant"}, {"tool_calls": [WHOLE]}))
+    results, vars_ = _chat_run(
+        _sse({"role": "assistant"}, {"role": "assistant", "tool_calls": [WHOLE]})
+    )
     assert set(results) == set(
         k for k in results if any(f in k for f in CHAT_TESTS.values())
     )
@@ -314,6 +327,31 @@ def test_the_same_stream_without_index_is_red_on_index_and_on_the_merge() -> Non
     assert _only(results, CHAT_TESTS["index"]).startswith("fail:")
     assert _only(results, CHAT_TESTS["merge"]).startswith("fail:")
     assert "toolCallArguments" not in vars_
+
+
+def test_a_role_less_tool_calls_frame_is_red_on_the_role_only() -> None:
+    """The neuter of the F32 part-2 guard: the pre-fix proxy stream (indexed, role-less)."""
+    results, _ = _chat_run(_sse({"tool_calls": [WHOLE]}))
+    assert _only(results, CHAT_TESTS["role"]).startswith("fail:")
+    assert _only(results, CHAT_TESTS["index"]) == "pass"
+    assert _only(results, CHAT_TESTS["merge"]) == "pass"
+
+
+@pytest.mark.parametrize("role", ["user", "", None])
+def test_a_wrong_role_on_the_tool_calls_frame_is_red(role: Any) -> None:
+    results, _ = _chat_run(_sse({"role": role, "tool_calls": [WHOLE]}))
+    assert _only(results, CHAT_TESTS["role"]).startswith("fail:")
+
+
+def test_one_role_less_tool_calls_frame_among_good_ones_is_red() -> None:
+    other = _item(1, name="read_file", arguments="{}")
+    results, _ = _chat_run(
+        _sse(
+            {"role": "assistant", "tool_calls": [WHOLE]},
+            {"tool_calls": [other]},
+        )
+    )
+    assert _only(results, CHAT_TESTS["role"]).startswith("fail:")
 
 
 @pytest.mark.parametrize("bad", ["0", 0.5, None, True])
