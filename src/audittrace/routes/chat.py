@@ -1158,13 +1158,18 @@ def _render_tool_calls_text(tool_calls_acc: dict[int, dict[str, Any]]) -> str:
 def _sse_content_frame(
     rid: str | None, created: int | None, model: str, content: str
 ) -> bytes:
-    """One OpenAI ``chat.completion.chunk`` carrying a content delta."""
+    """One OpenAI ``chat.completion.chunk`` carrying a content delta.
+
+    F32: the delta carries ``"role": "assistant"``. In tools mode no upstream
+    chunk is passed through, so the client would otherwise never see a role and
+    ``@langchain/openai`` builds a ``ChatMessageChunk`` (no tool_call_chunks, no
+    usage). Every synthesised delta frame below carries it."""
     chunk = {
         "id": rid or "chatcmpl-sovereign",
         "object": "chat.completion.chunk",
         "created": created or 0,
         "model": model,
-        "choices": [{"index": 0, "delta": {"content": content}}],
+        "choices": [{"index": 0, "delta": {"role": "assistant", "content": content}}],
     }
     return ("data: " + json.dumps(chunk) + "\n\n").encode()
 
@@ -1187,7 +1192,9 @@ def _sse_tool_calls_frame(
         "object": "chat.completion.chunk",
         "created": created or 0,
         "model": model,
-        "choices": [{"index": 0, "delta": {"tool_calls": indexed}}],
+        "choices": [
+            {"index": 0, "delta": {"role": "assistant", "tool_calls": indexed}}
+        ],
     }
     return ("data: " + json.dumps(chunk) + "\n\n").encode()
 
@@ -1195,13 +1202,20 @@ def _sse_tool_calls_frame(
 def _sse_finish_frame(
     rid: str | None, created: int | None, model: str, finish_reason: str
 ) -> bytes:
-    """Terminal chunk carrying ``finish_reason`` and an empty delta."""
+    """Terminal chunk carrying ``finish_reason``; the delta holds only the
+    F32 ``"role": "assistant"``."""
     chunk = {
         "id": rid or "chatcmpl-sovereign",
         "object": "chat.completion.chunk",
         "created": created or 0,
         "model": model,
-        "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}],
+        "choices": [
+            {
+                "index": 0,
+                "delta": {"role": "assistant"},
+                "finish_reason": finish_reason,
+            }
+        ],
     }
     return ("data: " + json.dumps(chunk) + "\n\n").encode()
 

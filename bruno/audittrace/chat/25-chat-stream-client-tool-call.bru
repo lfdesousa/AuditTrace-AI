@@ -16,7 +16,7 @@ auth:bearer {
 
 body:json {
   {
-    "model": "audittrace-default",
+    "model": "{{chatModel}}",
     "messages": [
       { "role": "user", "content": "{{toolCallPrompt}}" }
     ],
@@ -51,7 +51,7 @@ script:pre-request {
   // The tool is the LibreChat fork's `audittrace_image` verbatim (fork @ 4a8b093:
   // packages/api/src/tools/registry/definitions.ts:69 schema, :362 name + description).
   req.setBody({
-    model: "audittrace-default",
+    model: bru.getEnvVar("chatModel"),
     messages: [{ role: "user", content: bru.getEnvVar("toolCallPrompt") }],
     tools: [{
       type: "function",
@@ -100,6 +100,22 @@ tests {
     }
     return items;
   }
+  // The `role` of the delta of every frame that carries delta.tool_calls (F32 part 2:
+  // @langchain/openai builds a ChatMessageChunk from a role-less delta and loses the call).
+  function toolCallDeltaRoles(raw) {
+    const roles = [];
+    for (const line of raw.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (payload === "" || payload === "[DONE]") continue;
+      let chunk;
+      try { chunk = JSON.parse(payload); } catch (e) { continue; }
+      for (const choice of (chunk.choices || [])) {
+        if (choice.delta && Array.isArray(choice.delta.tool_calls)) roles.push(choice.delta.role);
+      }
+    }
+    return roles;
+  }
   // OpenAI client semantics: chunks are merged by `index`; an item without an
   // integer index has no slot and is dropped (the F32 failure).
   function mergeByIndex(items) {
@@ -125,6 +141,11 @@ tests {
     const bad = items.filter(function(item) { return !Number.isInteger(item.index); });
     expect(bad.length, "items without an integer index").to.equal(0);
   });
+  test("the delta.tool_calls frame carries role assistant (a role-less delta becomes a ChatMessageChunk in LangChain and drops the call)", function() {
+    const roles = toolCallDeltaRoles(String(res.getBody()));
+    expect(roles.length > 0, "no delta.tool_calls frame in the stream").to.equal(true);
+    expect(roles.filter(function(role) { return role !== "assistant"; }).length, "tool_calls frames without role assistant").to.equal(0);
+  });
   test("merging the chunks by index reconstructs audittrace_image with a non-empty prompt", function() {
     const calls = mergeByIndex(toolCallItems(String(res.getBody())));
     const image = calls.filter(function(call) { return call.name === "audittrace_image"; });
@@ -145,7 +166,13 @@ docs {
   parse as JSON with a non-empty `prompt`. The merged arguments are stashed as
   `toolCallArguments` for images/01.
 
-  Inputs (env vars, defaults in environments/*.bru): `toolCallPrompt`,
+  A frame carrying `delta.tool_calls` must also carry `role: "assistant"` (F32 part 2: a
+  role-less delta makes @langchain/openai build a ChatMessageChunk, which drops the call and
+  the usage).
+
+  Inputs (env vars, defaults in environments/*.bru): `chatModel` (the chat route name,
+  `audittrace-default` on the laptop; pass `--env-var chatModel=<route>` on a rig whose
+  route differs), `toolCallPrompt`,
   `toolCallSessionId` (empty = generated; stashed and forwarded by images/01).
   Needs scope audittrace:query and memory_mode=tools. Run it in ONE `bru run` with
   images/01 so the stash reaches it.
