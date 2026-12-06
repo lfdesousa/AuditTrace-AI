@@ -192,6 +192,7 @@ def get_layer_cache() -> LayerCacheStore:
     client = Redis.from_url(
         settings.redis_url,
         password=settings.redis_password,
+        username=settings.redis_username,
         decode_responses=True,
     )
     _layer_cache = RedisLayerCacheStore(client)
