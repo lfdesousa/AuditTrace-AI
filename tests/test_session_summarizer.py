@@ -13,6 +13,7 @@ import asyncio
 import json
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -2731,3 +2732,59 @@ class TestLlamaAuthHeaderPerRequest:
             assert "authorization" not in client.headers
         finally:
             await client.aclose()
+
+
+class TestResponseFormatJsonSchema:
+    """F35: the summariser endpoint refuses ``response_format`` type
+    ``json_object`` (HTTP 400, "use json_schema"). ``_call_llm`` must send a
+    strict ``json_schema`` carrying the summary shape and never ``json_object``.
+    Real ``httpx`` + ``MockTransport`` capturing the outbound JSON body."""
+
+    @staticmethod
+    async def _captured_payload() -> dict[str, Any]:
+        seen: list[dict[str, Any]] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            seen.append(json.loads(request.content))
+            return httpx.Response(
+                200, json={"choices": [{"message": {"content": "{}"}}]}
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as client:
+            summariser = SessionSummarizer(
+                settings=_settings(),
+                session_factory=MagicMock(),
+                http_client=client,
+            )
+            await summariser._call_llm("hello")
+        assert len(seen) == 1
+        return seen[0]
+
+    @pytest.mark.asyncio
+    async def test_sends_json_schema_with_summary_schema(self):
+        payload = await self._captured_payload()
+        assert payload["response_format"] == {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "session_summary",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "summary": {"type": "string"},
+                        "key_points": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                        },
+                    },
+                    "required": ["summary", "key_points"],
+                    "additionalProperties": False,
+                },
+            },
+        }
+
+    @pytest.mark.asyncio
+    async def test_never_sends_json_object(self):
+        payload = await self._captured_payload()
+        assert payload["response_format"]["type"] != "json_object"
+        assert "json_object" not in json.dumps(payload["response_format"])
