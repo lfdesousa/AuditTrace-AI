@@ -33,6 +33,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Security
 from fastapi.responses import StreamingResponse
 from opentelemetry import trace
+from opentelemetry.trace import Span
 from starlette.background import BackgroundTask
 
 # Side-effect import so the four @register_memory_tool decorators run at
@@ -157,6 +158,9 @@ class _StreamState:
     created: int | None = None
     finish_reason: str | None = None
     done_seen: bool = False
+    # True once the upstream reported usage (a ``usage`` block or llama.cpp
+    # ``timings``): lets telemetry tell "no usage reported" from a real 0.
+    usage_seen: bool = False
 
 
 def _accumulate_chunk(state: _StreamState, chunk: dict[str, Any]) -> None:
@@ -199,12 +203,14 @@ def _accumulate_chunk(state: _StreamState, chunk: dict[str, Any]) -> None:
                 entry["function"]["arguments"] += fn["arguments"]
     usage = chunk.get("usage") or {}
     if usage:
+        state.usage_seen = True
         state.prompt_tokens = usage.get("prompt_tokens", state.prompt_tokens)
         state.completion_tokens = usage.get(
             "completion_tokens", state.completion_tokens
         )
     timings = chunk.get("timings") or {}
     if timings:
+        state.usage_seen = True
         cache_n = int(timings.get("cache_n", 0) or 0)
         prompt_n = int(timings.get("prompt_n", 0) or 0)
         predicted_n = int(timings.get("predicted_n", 0) or 0)
@@ -1326,6 +1332,43 @@ async def _resolve_turn_buffered(
     return frames, False
 
 
+_STREAM_GENERATION_SPAN = "llm.chat.completions"
+
+
+def _tag_stream_generation(
+    span: Span,
+    user: UserContext,
+    model: str,
+    iteration: int,
+    llama_url: str,
+) -> None:
+    """Mark *span* as a Langfuse generation for one streamed upstream turn (F41).
+
+    Same contract as the non-streamed loop (``_memory_tool_loop``): additive
+    telemetry only, no prompt/completion payload (the audit rows hold those).
+    """
+    span.set_attribute("langfuse.observation.type", "generation")
+    span.set_attribute("openinference.span.kind", "LLM")
+    span.set_attribute("gen_ai.request.model", model)
+    span.set_attribute("langfuse.user.id", user.user_id)
+    span.set_attribute("user.id", user.user_id)
+    span.set_attribute("gen_ai.iteration", iteration)
+    span.set_attribute("audittrace.upstream.host", upstream_host(llama_url))
+
+
+def _record_stream_generation_usage(span: Span, turn: _StreamState) -> None:
+    """Attach the turn's response model and token usage to its generation span.
+
+    Langfuse reads ``gen_ai.usage.input_tokens`` / ``output_tokens`` as usage.
+    Absent usage (no usage chunk, no timings) is left absent -- never a fabricated 0.
+    """
+    if turn.model:
+        span.set_attribute("gen_ai.response.model", turn.model)
+    if turn.usage_seen:
+        span.set_attribute("gen_ai.usage.input_tokens", int(turn.prompt_tokens))
+        span.set_attribute("gen_ai.usage.output_tokens", int(turn.completion_tokens))
+
+
 async def _stream_memory_tool_loop(
     *,
     llama_url: str,
@@ -1362,84 +1405,91 @@ async def _stream_memory_tool_loop(
         headers=llama_auth_headers(settings.llama_api_key),
     ) as client:
         for iteration in range(max_iterations):
-            turn_payload = dict(loop_payload)
-            turn_payload["messages"] = messages
-            turn_payload["stream"] = True
-            turn = _StreamState()
+            # F41: one Langfuse generation per upstream turn. ``start_span`` (not
+            # ``start_as_current_span``): no ContextVar attach/detach across the
+            # yields of this async generator; the span still ends on every exit
+            # path (return, continue, upstream error, client disconnect).
+            with _tracer.start_span(_STREAM_GENERATION_SPAN) as gen_span:
+                _tag_stream_generation(gen_span, user, model_hint, iteration, llama_url)
+                turn_payload = dict(loop_payload)
+                turn_payload["messages"] = messages
+                turn_payload["stream"] = True
+                turn = _StreamState()
 
-            resp: httpx.Response | None = None
-            async for item in _stream_upstream_with_keepalive_from_t0(
-                client, llama_url, turn_payload, keepalive
-            ):
-                if isinstance(item, bytes):
-                    yield item
-                    continue
-                resp = item
-                break
-            if resp is None:  # pragma: no cover - unreachable
-                raise RuntimeError(
-                    "keep-alive race helper exhausted without an upstream response"
-                )
-            async with contextlib.aclosing(resp):
-                if resp.status_code >= 400:
-                    await resp.aread()
-                    if _is_tool_parse_error_500(resp):
-                        frames, terminal = await _resolve_turn_buffered(
-                            client,
-                            llama_url,
-                            turn_payload,
-                            messages,
-                            user,
-                            session_id,
-                            result,
-                        )
-                        for f in frames:
-                            yield f
-                        if terminal:
-                            return
-                        continue
-                    # Any other upstream error → let the caller shape the
-                    # SSE error frame + failed audit row.
-                    resp.raise_for_status()
-
-                check = StreamReplyCheck(resp)
-                async for line in _iter_with_idle_timeout(
-                    resp, chunk_timeout, keepalive
+                resp: httpx.Response | None = None
+                async for item in _stream_upstream_with_keepalive_from_t0(
+                    client, llama_url, turn_payload, keepalive
                 ):
-                    if line is None:
-                        yield b": keep-alive\n\n"
+                    if isinstance(item, bytes):
+                        yield item
                         continue
-                    check.feed(line)
-                    stripped = line.strip()
-                    if not stripped.startswith("data: "):
-                        continue
-                    payload_str = stripped[6:]
-                    if payload_str == "[DONE]":
-                        continue
-                    try:
-                        chunk = json.loads(payload_str)
-                    except json.JSONDecodeError:
-                        continue
-                    _accumulate_chunk(turn, chunk)
-                    if result.resp_id is None and turn.id:
-                        result.resp_id = turn.id
-                    if result.created is None and turn.created:
-                        result.created = turn.created
-                    # Forward content deltas LIVE. tool_call fragments are
-                    # held back — we don't yet know if they're memory
-                    # (swallow) or external (forward at turn end).
-                    choices = chunk.get("choices") or []
-                    if choices:
-                        piece = (choices[0].get("delta") or {}).get("content")
-                        if piece:
-                            result.inflight_text += piece
-                            yield _sse_content_frame(
-                                turn.id or result.resp_id,
-                                turn.created or result.created,
-                                turn.model or model_hint,
-                                piece,
+                    resp = item
+                    break
+                if resp is None:  # pragma: no cover - unreachable
+                    raise RuntimeError(
+                        "keep-alive race helper exhausted without an upstream response"
+                    )
+                async with contextlib.aclosing(resp):
+                    if resp.status_code >= 400:
+                        await resp.aread()
+                        if _is_tool_parse_error_500(resp):
+                            frames, terminal = await _resolve_turn_buffered(
+                                client,
+                                llama_url,
+                                turn_payload,
+                                messages,
+                                user,
+                                session_id,
+                                result,
                             )
-                check.raise_unless_complete()
+                            for f in frames:
+                                yield f
+                            if terminal:
+                                return
+                            continue
+                        # Any other upstream error → let the caller shape the
+                        # SSE error frame + failed audit row.
+                        resp.raise_for_status()
+
+                    check = StreamReplyCheck(resp)
+                    async for line in _iter_with_idle_timeout(
+                        resp, chunk_timeout, keepalive
+                    ):
+                        if line is None:
+                            yield b": keep-alive\n\n"
+                            continue
+                        check.feed(line)
+                        stripped = line.strip()
+                        if not stripped.startswith("data: "):
+                            continue
+                        payload_str = stripped[6:]
+                        if payload_str == "[DONE]":
+                            continue
+                        try:
+                            chunk = json.loads(payload_str)
+                        except json.JSONDecodeError:
+                            continue
+                        _accumulate_chunk(turn, chunk)
+                        if result.resp_id is None and turn.id:
+                            result.resp_id = turn.id
+                        if result.created is None and turn.created:
+                            result.created = turn.created
+                        # Forward content deltas LIVE. tool_call fragments are
+                        # held back — we don't yet know if they're memory
+                        # (swallow) or external (forward at turn end).
+                        choices = chunk.get("choices") or []
+                        if choices:
+                            piece = (choices[0].get("delta") or {}).get("content")
+                            if piece:
+                                result.inflight_text += piece
+                                yield _sse_content_frame(
+                                    turn.id or result.resp_id,
+                                    turn.created or result.created,
+                                    turn.model or model_hint,
+                                    piece,
+                                )
+                    check.raise_unless_complete()
+                _record_stream_generation_usage(gen_span, turn)
 
             # ── turn complete: accumulate usage + answer, decide disposition ──
             if turn.prompt_tokens:
