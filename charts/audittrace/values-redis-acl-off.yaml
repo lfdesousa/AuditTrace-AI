@@ -1,0 +1,31 @@
+# F39 -- REVERT overlay for values-redis-acl.yaml / values-redis-acl-monitoring.yaml.
+#
+# Helm overlays are STICKY under `helm upgrade --reset-then-reuse-values`
+# (scripts/deploy/runner/helm.py): dropping `-f values-redis-acl.yaml` from a
+# later upgrade does NOT revert what it set. To roll the Redis side back, pass
+# THIS file (after the ACL overlay is gone from the command line) together with
+# the explicit client reverts:
+#   --set console.librechat.redis.enabled=false --set memoryServer.redis.username=""
+# It restores the bitnami default commonConfiguration (no aclfile) and nulls the
+# Vault Agent annotations the ACL overlay added: `agent-inject: "false"` is a
+# valid ParseBool value the injector skips on, the others are emptied (a Helm
+# null inside a subchart's podAnnotations renders `key: null`, so it is not used).
+# Rendering with this file after an ACL overlay equals rendering with neither
+# (pinned by tests/test_chart_f39_round2.py).
+redisAcl:
+  enabled: false
+
+redis:
+  commonConfiguration: |-
+    # Enable AOF https://redis.io/topics/persistence#append-only-file
+    appendonly yes
+    # Disable RDB persistence, AOF persistence already enabled.
+    save ""
+  master:
+    podAnnotations:
+      vault.hashicorp.com/agent-inject: "false"
+      vault.hashicorp.com/role: ""
+      vault.hashicorp.com/agent-init-first: ""
+      vault.hashicorp.com/agent-pre-populate-only: ""
+      vault.hashicorp.com/agent-inject-secret-users.acl: ""
+      vault.hashicorp.com/agent-inject-template-users.acl: ""
