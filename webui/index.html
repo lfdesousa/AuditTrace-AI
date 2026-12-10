@@ -3,34 +3,102 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <LINK rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20width%3D%22512%22%20height%3D%22512%22%20viewBox%3D%220%200%20512%20512%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Crect%20width%3D%22512%22%20height%3D%22512%22%20fill%3D%22%23050505%22%2F%3E%3Cg%20transform%3D%22translate%28256%2C%20256%29%20scale%280.8%29%22%3E%3Ccircle%20cx%3D%220%22%20cy%3D%220%22%20r%3D%2260%22%20fill%3D%22%23F59E0B%22%2F%3E%3Ccircle%20cx%3D%220%22%20cy%3D%22-180%22%20r%3D%2240%22%20fill%3D%22%23F59E0B%22%2F%3E%3Ccircle%20cx%3D%22156%22%20cy%3D%22-90%22%20r%3D%2240%22%20fill%3D%22%23F59E0B%22%2F%3E%3Ccircle%20cx%3D%22156%22%20cy%3D%2290%22%20r%3D%2240%22%20fill%3D%22%23F59E0B%22%2F%3E%3Ccircle%20cx%3D%220%22%20cy%3D%22180%22%20r%3D%2240%22%20fill%3D%22%23F59E0B%22%2F%3E%3Ccircle%20cx%3D%22-156%22%20cy%3D%2290%22%20r%3D%2240%22%20fill%3D%22%23F59E0B%22%2F%3E%3Ccircle%20cx%3D%22-156%22%20cy%3D%22-90%22%20r%3D%2240%22%20fill%3D%22%23F59E0B%22%2F%3E%3Cpath%20d%3D%22M0%20-60%20L0%20-180%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2220%22%2F%3E%3Cpath%20d%3D%22M52%20-30%20L156%20-90%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2220%22%2F%3E%3Cpath%20d%3D%22M52%2030%20L156%2090%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2220%22%2F%3E%3Cpath%20d%3D%22M0%2060%20L0%20180%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2220%22%2F%3E%3Cpath%20d%3D%22M-52%2030%20L-156%2090%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2220%22%2F%3E%3Cpath%20d%3D%22M-52%20-30%20L-156%20-90%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2220%22%2F%3E%3Cpath%20d%3D%22M0%20-180%20L156%20-90%20L156%2090%20L0%20180%20L-156%2090%20L-156%20-90%20Z%22%20fill%3D%22none%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2210%22%20opacity%3D%220.5%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
   <title>AuditTrace WebUI — minimalist OIDC + chat probe + memory backoffice</title>
   <style>
     :root {
-      --bg: #0e1116;
-      --fg: #d8e1ec;
-      --muted: #8b96a3;
-      --accent: #6cb1ff;
-      --ok: #5cd180;
-      --err: #ff7a8a;
-      --panel: #1a1f29;
-      --border: #2c3340;
+      --amber-300: 252 211 77;
+      --amber-50: 255 251 235;
+      --amber-700: 180 83 9;
+      --amber-950: 69 26 3;
+      --gray-100: 236 236 236;
+      --gray-200: 227 227 227;
+      --gray-300: 205 205 205;
+      --gray-400: 153 150 150;
+      --gray-50: 247 247 248;
+      --gray-500: 89 89 89;
+      --gray-600: 66 66 66;
+      --gray-650: 57 57 57;
+      --gray-700: 47 47 47;
+      --gray-800: 33 33 33;
+      --gray-850: 23 23 23;
+      --gray-875: 18 18 18;
+      --gray-900: 13 13 13;
+      --green-300: 110 231 183;
+      --green-50: 236 253 245;
+      --green-700: 4 120 87;
+      --green-950: 2 44 34;
+      --red-300: 252 165 165;
+      --red-50: 254 242 242;
+      --red-700: 185 28 28;
+      --red-800: 153 27 27;
+      --red-950: 69 10 10;
+      --white: 255 255 255;
+      --border-light: var(--gray-200);
+      --border-medium: var(--gray-300);
+      --status-error: var(--red-700);
+      --status-error-subtle: var(--red-50);
+      --status-neutral: var(--gray-600);
+      --status-neutral-subtle: var(--gray-100);
+      --status-success: var(--green-700);
+      --status-success-subtle: var(--green-50);
+      --status-warning: var(--amber-700);
+      --status-warning-subtle: var(--amber-50);
+      --surface-destructive: var(--red-700);
+      --surface-dialog: var(--white);
+      --surface-hover: var(--gray-200);
+      --surface-overlay: var(--gray-500);
+      --surface-primary: var(--white);
+      --surface-primary-alt: var(--gray-50);
+      --surface-secondary: var(--gray-50);
+      --surface-submit: var(--green-700);
+      --text-on-status: var(--white);
+      --text-primary: var(--gray-800);
+      --text-secondary: var(--gray-600);
+      --text-tertiary: var(--gray-500);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --border-light: var(--gray-700);
+        --border-medium: var(--gray-600);
+        --status-error: var(--red-300);
+        --status-error-subtle: var(--red-950);
+        --status-neutral: var(--gray-300);
+        --status-neutral-subtle: var(--gray-800);
+        --status-success: var(--green-300);
+        --status-success-subtle: var(--green-950);
+        --status-warning: var(--amber-300);
+        --status-warning-subtle: var(--amber-950);
+        --surface-destructive: var(--red-800);
+        --surface-dialog: var(--gray-875);
+        --surface-hover: var(--gray-650);
+        --surface-overlay: 0 0 0;
+        --surface-primary: var(--gray-900);
+        --surface-primary-alt: var(--gray-850);
+        --surface-secondary: var(--gray-800);
+        --surface-submit: var(--green-700);
+        --text-on-status: var(--white);
+        --text-primary: var(--gray-100);
+        --text-secondary: var(--gray-300);
+        --text-tertiary: var(--gray-400);
+      }
     }
     body {
-      background: var(--bg);
-      color: var(--fg);
-      font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", sans-serif;
+      background: rgb(var(--surface-primary));
+      color: rgb(var(--text-primary));
+      font: 14px/1.45 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       margin: 0;
       padding: 24px;
       max-width: 1100px;
       margin-inline: auto;
     }
-    h1 { margin: 0 0 4px; font-size: 22px; }
-    h2 { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin: 28px 0 8px; }
-    .subtitle { color: var(--muted); margin: 0 0 24px; font-size: 13px; }
-    .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; }
+    h2 { font-size: 14px; color: rgb(var(--text-secondary)); text-transform: uppercase; letter-spacing: 0.05em; margin: 28px 0 8px; }
+    .subtitle { color: rgb(var(--text-secondary)); margin: 0 0 24px; font-size: 13px; }
+    .panel { background: rgb(var(--surface-primary-alt)); border: 1px solid rgb(var(--border-light)); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
     button {
-      background: var(--accent);
-      color: #061018;
+      background: rgb(var(--surface-submit));
+      color: rgb(var(--text-on-status));
       border: 0;
       border-radius: 6px;
       padding: 10px 16px;
@@ -41,14 +109,14 @@
     }
     button:hover { filter: brightness(1.1); }
     button[disabled] { opacity: 0.5; cursor: not-allowed; }
-    button.secondary { background: var(--panel); color: var(--fg); border: 1px solid var(--border); }
-    button.danger { background: #b34553; color: #fff; }
+    button.secondary { background: rgb(var(--surface-primary-alt)); color: rgb(var(--text-primary)); border: 1px solid rgb(var(--border-medium)); }
+    button.danger { background: rgb(var(--surface-destructive)); color: rgb(var(--text-on-status)); }
     button.small { padding: 5px 10px; font-size: 12px; }
-    label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
+    label { display: block; font-size: 12px; color: rgb(var(--text-secondary)); margin: 8px 0 4px; }
     input, textarea, select {
-      background: #0a0d12;
-      color: var(--fg);
-      border: 1px solid var(--border);
+      background: rgb(var(--surface-secondary));
+      color: rgb(var(--text-primary));
+      border: 1px solid rgb(var(--border-medium));
       border-radius: 4px;
       padding: 8px 10px;
       width: 100%;
@@ -59,8 +127,8 @@
     }
     textarea { min-height: 110px; resize: vertical; }
     pre {
-      background: #0a0d12;
-      border: 1px solid var(--border);
+      background: rgb(var(--surface-secondary));
+      border: 1px solid rgb(var(--border-medium));
       border-radius: 4px;
       padding: 12px;
       font-family: ui-monospace, "SF Mono", Menlo, monospace;
@@ -70,32 +138,32 @@
       word-break: break-all;
       margin: 0;
     }
-    .ok { color: var(--ok); }
-    .err { color: var(--err); }
+    .ok { color: rgb(var(--status-success)); }
+    .err { color: rgb(var(--status-error)); }
     .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
     @media (max-width: 720px) { .row { grid-template-columns: 1fr; } }
     .chip {
       display: inline-block;
       padding: 2px 8px;
       border-radius: 10px;
-      background: #2c3340;
-      color: var(--fg);
+      background: rgb(var(--status-neutral-subtle));
+      color: rgb(var(--status-neutral));
       font-size: 11px;
       margin-right: 6px;
     }
-    .chip.ok { background: #1f3a26; color: var(--ok); }
-    .chip.err { background: #3a1f25; color: var(--err); }
-    .chip.warn { background: #3a311f; color: #e0c067; }
+    .chip.ok { background: rgb(var(--status-success-subtle)); color: rgb(var(--status-success)); }
+    .chip.err { background: rgb(var(--status-error-subtle)); color: rgb(var(--status-error)); }
+    .chip.warn { background: rgb(var(--status-warning-subtle)); color: rgb(var(--status-warning)); }
     /* signature_status chips — distinct hue per audit class so a
        quick scroll surfaces the cluster of expired/untrusted/etc.
        Mirrors the 10-class taxonomy (ADR-052 §1 + ADR-054 §1 + #460). */
-    .chip.sig-valid { background: #1f3a26; color: var(--ok); }
-    .chip.sig-invalid { background: #3a1f25; color: var(--err); }
-    .chip.sig-tampered { background: #4a1f25; color: #ff5e72; font-weight: 600; }
-    .chip.sig-untrusted { background: #2a2e35; color: #b0b8c4; }
-    .chip.sig-expired { background: #3a311f; color: #e0c067; }
-    .chip.sig-none { background: #2a2e35; color: var(--muted); }
-    .chip.sig-runtime { background: #2a2e35; color: var(--muted); font-style: italic; }
+    .chip.sig-valid { background: rgb(var(--status-success-subtle)); color: rgb(var(--status-success)); }
+    .chip.sig-invalid { background: rgb(var(--status-error-subtle)); color: rgb(var(--status-error)); }
+    .chip.sig-tampered { background: rgb(var(--surface-destructive)); color: rgb(var(--text-on-status)); font-weight: 600; }
+    .chip.sig-untrusted { background: rgb(var(--status-neutral-subtle)); color: rgb(var(--status-neutral)); }
+    .chip.sig-expired { background: rgb(var(--status-warning-subtle)); color: rgb(var(--status-warning)); }
+    .chip.sig-none { background: rgb(var(--status-neutral-subtle)); color: rgb(var(--text-tertiary)); }
+    .chip.sig-runtime { background: rgb(var(--status-neutral-subtle)); color: rgb(var(--text-tertiary)); font-style: italic; }
     /* scan_status chips — closed-set per ADR-048 migration 012.
        Mirrors the 6-class taxonomy memory_items.scan_status pins:
          pending_scan / scanning  → in-flight (warn yellow)
@@ -104,18 +172,18 @@
          scan_failed              → warn (yellow, distinct from pending)
          scan_unrecoverable       → err (red, no retry path)
     */
-    .chip.scan-pending      { background: #3a311f; color: #e0c067; }
-    .chip.scan-scanning     { background: #3a311f; color: #e0c067; }
-    .chip.scan-clean        { background: #1f3a26; color: var(--ok); }
-    .chip.scan-rejected     { background: #4a1f25; color: #ff5e72; font-weight: 600; }
-    .chip.scan-failed       { background: #3a311f; color: #e0c067; font-style: italic; }
-    .chip.scan-unrecoverable { background: #4a1f25; color: #ff5e72; }
+    .chip.scan-pending      { background: rgb(var(--status-warning-subtle)); color: rgb(var(--status-warning)); }
+    .chip.scan-scanning     { background: rgb(var(--status-warning-subtle)); color: rgb(var(--status-warning)); }
+    .chip.scan-clean        { background: rgb(var(--status-success-subtle)); color: rgb(var(--status-success)); }
+    .chip.scan-rejected     { background: rgb(var(--surface-destructive)); color: rgb(var(--text-on-status)); font-weight: 600; }
+    .chip.scan-failed       { background: rgb(var(--status-warning-subtle)); color: rgb(var(--status-warning)); font-style: italic; }
+    .chip.scan-unrecoverable { background: rgb(var(--surface-destructive)); color: rgb(var(--text-on-status)); }
 
     /* Top-level tabs (Chat / Memory) */
-    .tabs { display: flex; gap: 0; border-bottom: 1px solid var(--border); margin: 0 0 16px; }
+    .tabs { display: flex; gap: 0; border-bottom: 1px solid rgb(var(--border-light)); margin: 0 0 16px; }
     .tabs button {
       background: transparent;
-      color: var(--muted);
+      color: rgb(var(--text-secondary));
       border: 0;
       border-bottom: 2px solid transparent;
       border-radius: 0;
@@ -124,17 +192,17 @@
       margin: 0;
     }
     .tabs button.active {
-      color: var(--accent);
-      border-bottom-color: var(--accent);
+      color: rgb(var(--text-primary));
+      border-bottom-color: rgb(var(--surface-submit));
     }
-    .tabs button:hover:not(.active) { color: var(--fg); }
+    .tabs button:hover:not(.active) { color: rgb(var(--text-primary)); }
     .hidden { display: none !important; }
 
     /* Layer pill selector inside Memory tab */
-    .pills { display: inline-flex; gap: 0; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+    .pills { display: inline-flex; gap: 0; border: 1px solid rgb(var(--border-light)); border-radius: 6px; overflow: hidden; }
     .pills button {
       background: transparent;
-      color: var(--muted);
+      color: rgb(var(--text-secondary));
       border: 0;
       border-radius: 0;
       padding: 8px 14px;
@@ -142,18 +210,18 @@
       margin: 0;
       font-size: 13px;
     }
-    .pills button.active { background: var(--accent); color: #061018; }
-    .pills button:hover:not(.active) { background: #232a36; color: var(--fg); }
+    .pills button.active { background: rgb(var(--surface-submit)); color: rgb(var(--text-on-status)); }
+    .pills button:hover:not(.active) { background: rgb(var(--surface-hover)); color: rgb(var(--text-primary)); }
 
     /* Memory list table */
     table.memory-list { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
     table.memory-list th, table.memory-list td {
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid rgb(var(--border-light));
       padding: 8px 10px;
       text-align: left;
       vertical-align: top;
     }
-    table.memory-list th { color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
+    table.memory-list th { color: rgb(var(--text-secondary)); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
     table.memory-list td.key { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; word-break: break-all; }
     table.memory-list td.actions { white-space: nowrap; }
     table.memory-list tr.deleted { opacity: 0.55; }
@@ -168,20 +236,29 @@
 
     /* Modal for new/edit */
     .modal-bg {
-      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6);
+      position: fixed; inset: 0; background: rgb(var(--surface-overlay) / 0.6);
       display: flex; align-items: center; justify-content: center;
       z-index: 100;
     }
     .modal {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+      background: rgb(var(--surface-dialog)); border: 1px solid rgb(var(--border-medium)); border-radius: 8px;
       padding: 20px; width: min(720px, 92vw); max-height: 85vh; overflow-y: auto;
     }
-    .modal h3 { margin-top: 0; font-size: 16px; }
+    .modal h3 { margin-top: 0; font-size: 16px; font-weight: 600; }
     .modal .actions { margin-top: 16px; }
+    /* Spacing and size helpers (were inline style attributes) */
+    .logo { width: 32px; height: 32px; vertical-align: middle; margin-right: 8px; border-radius: 6px; }
+    .mt-12 { margin-top: 12px; }
+    .mt-14 { margin-top: 14px; }
+    .mt-18 { margin-top: 18px; }
+    .float-right { float: right; }
+    .min-h-60 { min-height: 60px; }
+    .min-h-220 { min-height: 220px; }
+    code.scan-id { font-size: 11px; }
   </style>
 </head>
 <body>
-  <h1>AuditTrace WebUI <span class="chip">minimalist</span></h1>
+  <h1><svg class="logo" aria-hidden="true" width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg"><rect width="512" height="512" fill="#050505"/><g transform="translate(256, 256) scale(0.8)"><circle cx="0" cy="0" r="60" fill="#F59E0B"/><circle cx="0" cy="-180" r="40" fill="#F59E0B"/><circle cx="156" cy="-90" r="40" fill="#F59E0B"/><circle cx="156" cy="90" r="40" fill="#F59E0B"/><circle cx="0" cy="180" r="40" fill="#F59E0B"/><circle cx="-156" cy="90" r="40" fill="#F59E0B"/><circle cx="-156" cy="-90" r="40" fill="#F59E0B"/><path d="M0 -60 L0 -180" stroke="#F59E0B" stroke-width="20"/><path d="M52 -30 L156 -90" stroke="#F59E0B" stroke-width="20"/><path d="M52 30 L156 90" stroke="#F59E0B" stroke-width="20"/><path d="M0 60 L0 180" stroke="#F59E0B" stroke-width="20"/><path d="M-52 30 L-156 90" stroke="#F59E0B" stroke-width="20"/><path d="M-52 -30 L-156 -90" stroke="#F59E0B" stroke-width="20"/><path d="M0 -180 L156 -90 L156 90 L0 180 L-156 90 L-156 -90 Z" fill="none" stroke="#F59E0B" stroke-width="10" opacity="0.5"/></g></svg> AuditTrace WebUI <span class="chip">minimalist</span></h1>
   <p class="subtitle">OIDC Authorization Code + PKCE → JWT → <code>/v1/chat/completions</code> probe + memory-layer backoffice (PR A endpoints).
     See <code>webui/README.md</code>.</p>
 
@@ -201,13 +278,13 @@
     <input id="apiBase" value="https://audittrace.allaboutdata.eu:30952">
     <label>Max output tokens (max_tokens — bump for summarisation prompts)</label>
     <input id="maxTokens" type="number" min="1" max="32768" value="4096">
-    <p style="margin-top: 12px;">
+    <p class="mt-12">
       <button id="loginBtn">Sign in</button>
       <button id="logoutBtn" class="secondary">Clear session</button>
     </p>
   </div>
 
-  <div class="panel" id="tokenPanel" style="display:none;">
+  <div class="panel hidden" id="tokenPanel">
     <h2>Tokens <span id="tokenStatus" class="chip ok">received</span> <span id="userChip" class="chip"></span></h2>
     <label>Access token (JWT)</label>
     <textarea id="accessToken" readonly></textarea>
@@ -216,21 +293,21 @@
   </div>
 
   <!-- Top-level tab nav -->
-  <div class="tabs" id="topTabs" style="display:none;">
+  <div class="tabs hidden" id="topTabs">
     <button data-tab="chat" class="active">Chat</button>
     <button data-tab="memory">Memory</button>
   </div>
 
   <!-- ── Chat tab ─────────────────────────────────────────────────────── -->
   <div id="tab-chat" class="tab-panel">
-    <div class="panel" id="chatPanel" style="display:none;">
+    <div class="panel hidden" id="chatPanel">
       <h2>Chat probe</h2>
       <label>Prompt</label>
       <textarea id="prompt">Reply with the single word: federated</textarea>
       <p>
         <button id="chatBtn">Send /v1/chat/completions</button>
       </p>
-      <h2 style="margin-top: 18px;">Response</h2>
+      <h2 class="mt-18">Response</h2>
       <pre id="chatResponse">—</pre>
     </div>
   </div>
@@ -249,7 +326,7 @@
         <button id="memNewBtn">+ New</button>
         <button id="memRefreshBtn" class="secondary">Refresh</button>
         <label><input type="checkbox" id="memShowDeleted"> Include soft-deleted</label>
-        <span id="semanticCollectionWrap" style="display:none;">
+        <span class="hidden" id="semanticCollectionWrap">
           <label>Collection: <input type="text" id="semanticCollection" value="audittrace"></label>
         </span>
         <span class="grow"></span>
@@ -268,13 +345,13 @@
         </thead>
         <tbody></tbody>
       </table>
-      <p id="memEmpty" class="subtitle" style="display:none;">No items.</p>
+      <p id="memEmpty" class="subtitle hidden">No items.</p>
     </div>
 
-    <div class="panel" id="memDetailPanel" style="display:none;">
-      <h2>Item detail <button id="memDetailClose" class="secondary small" style="float:right;">Close</button></h2>
+    <div class="panel hidden" id="memDetailPanel">
+      <h2>Item detail <button id="memDetailClose" class="secondary small float-right">Close</button></h2>
       <pre id="memDetailContent">—</pre>
-      <h2 style="margin-top:14px;">Manifest</h2>
+      <h2 class="mt-14">Manifest</h2>
       <pre id="memDetailManifest">—</pre>
     </div>
 
@@ -300,7 +377,7 @@
           <button id="pdfUploadBtn">Upload</button>
         </div>
       </div>
-      <table class="memory-list" id="pdfUploadList" style="margin-top:12px;">
+      <table class="memory-list mt-12" id="pdfUploadList">
         <thead>
           <tr>
             <th>Filename</th>
@@ -325,7 +402,7 @@
           <label>Filename (e.g. <code>ADR-007.md</code>)</label>
           <input type="text" id="memFormFilename" required>
         </div>
-        <div id="memFormSemanticKeyWrap" style="display:none;">
+        <div class="hidden" id="memFormSemanticKeyWrap">
           <div class="row">
             <div>
               <label>Collection</label>
@@ -340,14 +417,14 @@
         <label>Title (optional)</label>
         <input type="text" id="memFormTitle">
         <label id="memFormContentLabel">Content (markdown)</label>
-        <textarea id="memFormContent" style="min-height: 220px;"></textarea>
-        <label id="memFormMetadataLabel" style="display:none;">Metadata (optional JSON)</label>
-        <textarea id="memFormMetadata" style="display:none; min-height: 60px;"></textarea>
+        <textarea class="min-h-220" id="memFormContent"></textarea>
+        <label class="hidden" id="memFormMetadataLabel">Metadata (optional JSON)</label>
+        <textarea class="hidden min-h-60" id="memFormMetadata"></textarea>
         <p class="actions">
           <button type="submit" id="memFormSubmit">Save</button>
           <button type="button" id="memFormCancel" class="secondary">Cancel</button>
         </p>
-        <p id="memFormError" class="err" style="display:none;"></p>
+        <p id="memFormError" class="err hidden"></p>
       </form>
     </div>
   </div>
@@ -528,9 +605,9 @@ async function handleCallback() {
 
 // ── Phase 3: show + decode token ────────────────────────────────────────────
 function showToken(token) {
-  $('tokenPanel').style.display = '';
-  $('chatPanel').style.display = '';
-  $('topTabs').style.display = '';
+  $('tokenPanel').classList.remove('hidden');
+  $('chatPanel').classList.remove('hidden');
+  $('topTabs').classList.remove('hidden');
   $('accessToken').value = token;
   const claims = decodeJwt(token);
   $('decodedClaims').textContent = JSON.stringify(claims, null, 2);
@@ -581,9 +658,9 @@ $('chatBtn').addEventListener('click', async () => {
 // ── Logout / clear ───────────────────────────────────────────────────────────
 $('logoutBtn').addEventListener('click', () => {
   SS_clear();
-  $('tokenPanel').style.display = 'none';
-  $('chatPanel').style.display = 'none';
-  $('topTabs').style.display = 'none';
+  $('tokenPanel').classList.add('hidden');
+  $('chatPanel').classList.add('hidden');
+  $('topTabs').classList.add('hidden');
   log('info', 'session cleared');
 });
 
@@ -653,14 +730,12 @@ $('layerPills').addEventListener('click', (e) => {
   for (const b of $('layerPills').querySelectorAll('button')) {
     b.classList.toggle('active', b === btn);
   }
-  $('semanticCollectionWrap').style.display =
-    memCurrentLayer === 'semantic' ? '' : 'none';
+  $('semanticCollectionWrap').classList.toggle('hidden', !(memCurrentLayer === 'semantic'));
   // The conversational layer is RLS-scoped, read-only, and uses a
   // different table shape (sessions, not key/title/bytes). Hide the
   // include-deleted toggle since soft-delete doesn't apply to chat
   // history.
-  $('memShowDeleted').parentElement.style.display =
-    memCurrentLayer === 'conversational' ? 'none' : '';
+  $('memShowDeleted').parentElement.classList.toggle('hidden', !!(memCurrentLayer === 'conversational'));
   applyScopeGuards();
   memoryRefresh();
 });
@@ -685,7 +760,7 @@ async function memoryRefresh() {
   }
   log('info', `GET ${path}`);
   $('memList').querySelector('tbody').innerHTML = '';
-  $('memEmpty').style.display = 'none';
+  $('memEmpty').classList.add('hidden');
   try {
     const data = await memApi('GET', path);
     memCurrentItems = data.items || [];
@@ -728,10 +803,10 @@ function renderList(items) {
   }
 
   if (!items.length) {
-    $('memEmpty').style.display = '';
+    $('memEmpty').classList.remove('hidden');
     return;
   }
-  $('memEmpty').style.display = 'none';
+  $('memEmpty').classList.add('hidden');
 
   if (memCurrentLayer === 'conversational') {
     for (const it of items) {
@@ -828,7 +903,7 @@ async function memoryView(key) {
   log('info', `GET ${path}`);
   try {
     const data = await memApi('GET', path);
-    $('memDetailPanel').style.display = '';
+    $('memDetailPanel').classList.remove('hidden');
     if (memCurrentLayer === 'conversational') {
       // Conversational read returns {session, interactions}; render
       // the chat as a chronological log so it's immediately useful
@@ -870,7 +945,7 @@ async function memoryView(key) {
 }
 
 $('memDetailClose').addEventListener('click', () => {
-  $('memDetailPanel').style.display = 'none';
+  $('memDetailPanel').classList.add('hidden');
 });
 
 async function memoryDelete(key) {
@@ -899,15 +974,15 @@ function memoryOpenForm(mode, key) {
   $('memModalTitle').textContent = mode === 'new'
     ? `New ${memCurrentLayer} item`
     : `Edit ${memCurrentLayer}: ${key}`;
-  $('memFormError').style.display = 'none';
+  $('memFormError').classList.add('hidden');
 
   // Layer-specific form shape: episodic + procedural use a filename;
   // semantic uses (collection, document_id) and exposes a metadata box.
   const isSemantic = memCurrentLayer === 'semantic';
-  $('memFormFilenameWrap').style.display = isSemantic ? 'none' : '';
-  $('memFormSemanticKeyWrap').style.display = isSemantic ? '' : 'none';
-  $('memFormMetadataLabel').style.display = isSemantic ? '' : 'none';
-  $('memFormMetadata').style.display = isSemantic ? '' : 'none';
+  $('memFormFilenameWrap').classList.toggle('hidden', !!(isSemantic));
+  $('memFormSemanticKeyWrap').classList.toggle('hidden', !(isSemantic));
+  $('memFormMetadataLabel').classList.toggle('hidden', !(isSemantic));
+  $('memFormMetadata').classList.toggle('hidden', !(isSemantic));
   $('memFormContentLabel').textContent = isSemantic ? 'Text' : 'Content (markdown)';
 
   if (mode === 'new') {
@@ -990,7 +1065,7 @@ $('memForm').addEventListener('submit', async (e) => {
     $('memModalBg').classList.add('hidden');
     memoryRefresh();
   } catch (err) {
-    $('memFormError').style.display = '';
+    $('memFormError').classList.remove('hidden');
     $('memFormError').textContent = err.message;
     log('err', `form submit failed`, String(err));
   }
@@ -1020,12 +1095,12 @@ function renderScanChip(status) {
 function renderPdfUploadList() {
   const tbody = document.querySelector('#pdfUploadList tbody');
   tbody.innerHTML = '';
-  $('pdfUploadEmpty').style.display = pdfUploads.length ? 'none' : '';
+  $('pdfUploadEmpty').classList.toggle('hidden', !!(pdfUploads.length));
   for (const item of pdfUploads) {
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td><code>${item.filename}</code></td>
-      <td><code style="font-size:11px;">${item.scan_id}</code></td>
+      <td><code class="scan-id">${item.scan_id}</code></td>
       <td>${renderScanChip(item.status)}</td>
       <td>${item.size_bytes ?? '—'}</td>
       <td><button class="secondary small" data-poll="${item.scan_id}">Poll</button></td>
