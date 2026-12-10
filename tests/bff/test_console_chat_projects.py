@@ -150,7 +150,7 @@ class TestExactScopePair:
         )
         assert len(backend.exchange_request_bodies) == 1
         parsed = parse_qs(backend.exchange_request_bodies[0])
-        assert parsed["scope"] == [CONSOLE_CHAT_PROJECTS_SCOPE_STRING]
+        assert parsed["scope"] == [f"{CONSOLE_CHAT_PROJECTS_SCOPE_STRING} openid"]
         assert parsed["scope"] != [MEMORY_SCOPE_STRING]
 
     def test_scope_pair_has_no_admin_no_corpus(
@@ -166,6 +166,7 @@ class TestExactScopePair:
         assert set(requested_scopes) == {
             "memory:chat_projects:read-own",
             "memory:chat_projects:write",
+            "openid",
         }
         assert "audittrace:admin" not in requested_scopes
         assert not any(s.startswith("memory:corpus:") for s in requested_scopes)

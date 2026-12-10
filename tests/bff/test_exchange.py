@@ -143,7 +143,9 @@ class TestRequestedScopeParameter:
             requested_scope=requested,
         )
         parsed = parse_qs(captured["body"])
-        assert parsed["scope"] == [requested]
+        # The login audience also asks for ``openid`` (WU-B); see
+        # tests/bff/test_exchange_keeps_openid.py for the pin.
+        assert parsed["scope"] == [f"{requested} openid"]
 
     async def test_empty_string_scope_treated_as_omitted(self) -> None:
         """An empty string is falsy — same as ``None``, no ``scope=``

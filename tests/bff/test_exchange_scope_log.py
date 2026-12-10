@@ -77,7 +77,7 @@ class TestExchangeScopeLog:
         assert rec.levelno == logging.WARNING
         text = rec.getMessage()
         assert text.startswith(
-            "token_exchange.scopes_missing missing=memory:files:write "
+            "token_exchange.scopes_missing missing=memory:files:write,openid "
         )
         assert "granted=audittrace:query,memory:files:read-own" in text
         assert minted not in caplog.text
@@ -87,14 +87,14 @@ class TestExchangeScopeLog:
     ) -> None:
         caplog.set_level(logging.INFO, logger="bff.exchange")
         minted = await _exchange(
-            "memory:files:read-own memory:files:write",
+            "memory:files:read-own memory:files:write openid",
             "memory:files:read-own memory:files:write",
         )
         records = _scope_records(caplog)
         assert len(records) == 1
         assert records[0].levelno == logging.INFO
         assert records[0].getMessage() == (
-            "token_exchange.scopes granted=memory:files:read-own,memory:files:write"
+            "token_exchange.scopes granted=memory:files:read-own,memory:files:write,openid"
         )
         assert "missing" not in caplog.text
         assert minted not in caplog.text
