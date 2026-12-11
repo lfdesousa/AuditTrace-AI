@@ -134,6 +134,22 @@ class TestPublishSource:
         } == {"corpus"}
 
 
+class TestPublishTombstoneFollowsTheSource:
+    def test_tombstone_is_checked_on_the_private_source(
+        self, client: TestClient
+    ) -> None:
+        """Neuter: pass the TARGET tier -> the corpus row is consulted for a private source."""
+        spy = AsyncMock(return_value=False)
+        with (
+            _caller("memory:episodic:write memory:corpus:decisions:write"),
+            patch("audittrace.routes.memory.source_is_tombstoned", spy),
+        ):
+            response = client.post("/memory/index", params=PUBLISH, headers=BEARER)
+        assert response.status_code == 200, response.text
+        assert spy.await_args is not None
+        assert spy.await_args.args[-1] == "private"
+
+
 class TestRefusedPublishIsAudited:
     def test_403_names_the_scope_and_leaves_an_audit_row(
         self, client: TestClient
