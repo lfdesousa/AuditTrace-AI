@@ -113,3 +113,19 @@ def test_the_page_must_hold_exactly_one_script_and_one_style(
     with pytest.raises(ValueError, match="exactly one inline script"):
         sync.main(["--page", str(src), "--chart-files", str(tmp_path / "out")])
     assert not (tmp_path / "out").exists()
+
+
+def test_the_script_is_read_with_the_shared_case_insensitive_pattern(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hash source comes from ``_SCRIPT_BLOCK`` (case-insensitive, attributes allowed).
+
+    Neuter: read the script with the exact-shape ``<script>(.*?)</script>`` regex -> RED.
+    """
+    assert sync._SCRIPT_BLOCK.flags & re.IGNORECASE
+    assert sync._SCRIPT_BLOCK.findall('<SCRIPT type="x">a</SCRIPT >') == ["a"]
+    page = "<script>real</script><style>s{}</style>"
+    assert sync.csp_hashes(page)["script"] == sync.source_hash("real")
+    # A stand-in pattern proves the read goes through the shared constant.
+    monkeypatch.setattr(sync, "_SCRIPT_BLOCK", re.compile(r"<script>(r)eal</script>"))
+    assert sync.csp_hashes(page)["script"] == sync.source_hash("r")

@@ -115,6 +115,12 @@ def test_page_is_the_repo_page_byte_for_byte(on: str) -> None:
     assert page.encode() == (REPO / "webui" / "index.html").read_bytes()
 
 
+# One case-insensitive pattern for every script block, whatever its attributes.
+_SCRIPT_BLOCK = re.compile(
+    r"<script\b[^>]*>(.*?)</script[^>]*>", re.DOTALL | re.IGNORECASE
+)
+
+
 def _source_hash(text: str) -> str:
     return (
         "'sha256-"
@@ -125,7 +131,7 @@ def _source_hash(text: str) -> str:
 
 def expected_csp(page: str) -> dict[str, list[str]]:
     """The policy of base R5 for THIS page: one inline script, one style block, nothing else inline."""
-    (script,) = re.findall(r"<script>(.*?)</script>", page, re.S)
+    (script,) = _SCRIPT_BLOCK.findall(page)
     (style,) = re.findall(r"<style>(.*?)</style>", page, re.S)
     return {
         "default-src": ["'none'"],

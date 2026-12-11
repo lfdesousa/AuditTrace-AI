@@ -38,6 +38,9 @@ def source_hash(text: str) -> str:
 # CSP hash can never silently miss a block the browser would still execute.
 _SCRIPT_OPEN = re.compile(r"<script\b", re.IGNORECASE)
 _SCRIPT_CLOSE = re.compile(r"</script\b", re.IGNORECASE)
+_SCRIPT_BLOCK = re.compile(
+    r"<script\b[^>]*>(.*?)</script[^>]*>", re.DOTALL | re.IGNORECASE
+)
 
 
 def csp_hashes(page: str) -> dict[str, str]:
@@ -58,7 +61,7 @@ def csp_hashes(page: str) -> dict[str, str]:
             "the page must hold exactly one inline script, a bare <script> block, and no "
             f"other script tag; found {opens} opening and {closes} closing script tags of any shape"
         )
-    scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
+    scripts = _SCRIPT_BLOCK.findall(page)
     styles = re.findall(r"<style>(.*?)</style>", page, re.S)
     if len(scripts) != 1 or len(styles) != 1:
         raise ValueError(
