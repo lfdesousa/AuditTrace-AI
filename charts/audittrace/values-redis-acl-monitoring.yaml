@@ -1,0 +1,46 @@
+# F39 -- Redis ACL users on the shared Redis (bitnami redis 19.6.4 has no ACL
+# values, so the Redis side is this overlay). STEP C: `default` is MONITORING ONLY (read-only key view, no writes, no scripts, no ACL) -- enough for the bitnami probes and the redis_exporter sidecar, which log in as `default`.
+#
+# Vault Agent renders /vault/secrets/users.acl BEFORE Redis starts
+# (agent-init-first + pre-populate-only: no sidecar, the file is read once at
+# start) from three KV paths; Redis loads it with `aclfile`. Measured locally
+# (bitnamilegacy/redis:7.2.5-debian-12-r4): with aclfile the file's `default`
+# password REPLACES requirepass, so `default` is rendered from redis/main, the
+# same value the bitnami Secret and the probes/exporter already use
+# (setup-vault.sh keeps them aligned).
+#
+# Users (passwords are Vault references, never literals):
+#   default       -- monitoring only (ping/info/config get/client list/slowlog/latency/memory/dbsize/scan/xinfo/type/pttl/llen/xlen)
+#   memory-server -- ~audittrace:* only, explicit command list, no @dangerous
+#   console       -- ~lc::* only (the keyPrefix), pub/sub &stream:* only,
+#                    no @dangerous, no flushall/flushdb/keys
+# The two overlays differ ONLY in the `user default` line (pinned by a test).
+# Overlays are sticky: pass this file on EVERY helm upgrade.
+redisAcl:
+  enabled: true
+
+redis:
+  commonConfiguration: |-
+    # Enable AOF https://redis.io/topics/persistence#append-only-file
+    appendonly yes
+    # Disable RDB persistence, AOF persistence already enabled.
+    save ""
+    aclfile /vault/secrets/users.acl
+  master:
+    podAnnotations:
+      traffic.sidecar.istio.io/excludeInboundPorts: "9121"
+      vault.hashicorp.com/agent-inject: "true"
+      vault.hashicorp.com/role: "redis"
+      vault.hashicorp.com/agent-init-first: "true"
+      vault.hashicorp.com/agent-pre-populate-only: "true"
+      vault.hashicorp.com/agent-inject-secret-users.acl: "kv/data/audittrace/redis/main"
+      vault.hashicorp.com/agent-inject-template-users.acl: |
+        {{ "{{ with secret \"kv/data/audittrace/redis/main\" }}" }}
+        user default on >{{ "{{ .Data.data.password }}" }} %R~* -@all +ping +info +config|get +client|list +client|setinfo +client|setname +hello +select +slowlog +latency +memory +dbsize +scan +xinfo +type +pttl +llen +xlen
+        {{ "{{ end }}" }}
+        {{ "{{ with secret \"kv/data/audittrace/redis/memory-server\" }}" }}
+        user memory-server on >{{ "{{ .Data.data.password }}" }} ~audittrace:* -@all +get +set +setex +del +scan +expire +ttl +xadd +xgroup +xreadgroup +xclaim +xack +xpending +xlen +xrange +xautoclaim +xinfo +ping +hello +select +client|setinfo +client|setname
+        {{ "{{ end }}" }}
+        {{ "{{ with secret \"kv/data/audittrace/redis/console\" }}" }}
+        user console on >{{ "{{ .Data.data.password }}" }} ~lc::* &stream:* -@all +@read +@write +@stream +@pubsub +@scripting +@list +@set +@hash +@sortedset +@keyspace +@connection -@dangerous
+        {{ "{{ end }}" }}

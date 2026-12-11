@@ -491,7 +491,7 @@ class TestModuleSingletons:
         # Avoid hitting real Redis: monkeypatch from_url.
         called = {}
 
-        def fake_from_url(url, password=None, decode_responses=None):
+        def fake_from_url(url, password=None, username=None, decode_responses=None):
             called["url"] = url
             called["pw"] = password
             return MagicMock(name="async-redis-stub")

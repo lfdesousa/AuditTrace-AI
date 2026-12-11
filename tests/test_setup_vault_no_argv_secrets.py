@@ -45,6 +45,8 @@ SEEDS: dict[str, dict[str, str]] = {
     "postgres/app": {"password": "postgres_password.txt"},
     "summariser/db": {"password": "postgres_password.txt"},
     "redis/main": {"password": "redis_password.txt"},
+    "redis/memory-server": {"password": "redis_memory_server_password.txt"},
+    "redis/console": {"password": "redis_console_password.txt"},
     "chromadb/main": {"token": "chroma_token.txt"},
     "minio/root": {
         "secret_key": "minio_secret_key.txt",

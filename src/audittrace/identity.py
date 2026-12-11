@@ -505,6 +505,7 @@ def get_token_cache() -> TokenCache:
     _redis_client = Redis.from_url(
         settings.redis_url,
         password=settings.redis_password,
+        username=settings.redis_username,
         decode_responses=True,
     )
     _token_cache = TokenCache(

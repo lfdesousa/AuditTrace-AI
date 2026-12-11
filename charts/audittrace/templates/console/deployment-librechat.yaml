@@ -43,6 +43,10 @@ spec:
         {{- include "audittrace.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: librechat
         sidecar.istio.io/inject: "true"
+      {{- if eq (include "audittrace.console.redisEnabled" .) "true" }}
+      annotations:
+        {{- include "audittrace.vaultAnnotations.librechatRedis" . | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ .Release.Name }}-librechat
       # M3-WU-D2-5E (2026-09-02) — the static `hostAliases` pin to the
@@ -132,11 +136,34 @@ spec:
         - name: librechat
           image: "{{ .Values.console.librechat.image.repository }}:{{ .Values.console.librechat.image.tag }}{{ if .Values.console.librechat.image.digest }}@{{ .Values.console.librechat.image.digest }}{{ end }}"
           imagePullPolicy: IfNotPresent
+          {{- if eq (include "audittrace.console.redisEnabled" .) "true" }}
+          # F39 -- source the Vault Agent-rendered REDIS_URI (user + password
+          # + db) before starting the fork's own CMD (`npm run backend`,
+          # Dockerfile CMD of the fork at 2b4dd8d4f). Same fail-fast guard
+          # (exit 79) as every other Vault-consuming workload in this chart.
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              {{ include "audittrace.vaultSecretFileGuard" . | nindent 14 }}
+              set -a
+              . /vault/secrets/env
+              set +a
+              exec npm run backend
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.console.librechat.port }}
               protocol: TCP
           env:
+            {{- if eq (include "audittrace.console.redisEnabled" .) "true" }}
+            # F39 -- the OpenID session store (and the fork's other USE_REDIS
+            # features) on Redis. REDIS_URI itself is NOT here: it carries the
+            # password and arrives via /vault/secrets/env (see command above).
+            - name: USE_REDIS
+              value: "true"
+            - name: REDIS_KEY_PREFIX
+              value: {{ .Values.console.librechat.redis.keyPrefix | quote }}
+            {{- end }}
             - name: HOST
               value: "0.0.0.0"
             - name: PORT
@@ -149,7 +176,9 @@ spec:
               value: "https://{{ .Values.console.librechat.host }}"
             {{- /* F38(a): upstream refuses to arm its scheduler without Redis unless told this
                  is the only process. True only for exactly one replica; never render it for more. */}}
-            {{- if eq (int .Values.console.librechat.replicaCount) 1 }}
+            {{- /* F39: with Redis on (console.librechat.redis.enabled) the scheduler has its
+                 shared store, so the single-process flag must not be set. */}}
+            {{- if and (eq (int .Values.console.librechat.replicaCount) 1) (ne (include "audittrace.console.redisEnabled" .) "true") }}
             - name: SCHEDULES_SINGLE_PROCESS
               value: "true"
             {{- end }}

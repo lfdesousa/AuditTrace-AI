@@ -22,9 +22,16 @@
 #   Keycloak :8080 (bff)        AUDITTRACE_BFF_KEYCLOAK_*
 #   MongoDB :27017 (librechat)  MONGO_URI
 #   istiod :15012 (both)        the three Istio sidecars' xDS/CA
-#   Vault :8200 (bff)           ONLY when the BFF renders with the Vault agent
+#   Vault :8200 (bff)           (F39: the librechat pod's own Vault Agent also needs
+#                               it when the console uses Redis; it is covered only
+#                               because this rule is a union over both pods)
+#                               ONLY when the BFF renders with the Vault agent
 #                               (audittrace.console.bff.useVault); dormant
 #                               under console.bff.secretSource=values
+#   Redis :6379 (librechat)     ONLY when the console uses Redis
+#                               (audittrace.console.redisEnabled, F39): the
+#                               session store and caches; peer = the Redis
+#                               master pods (the subchart's own labels)
 #   front door :443 (librechat) OIDC discovery/token/JWKS via https://<front door>.
 #                               Two-hop, DNAT'd: allow BOTH the k3s svclb pods
 #                               (:443) and the istio ingressgateway pods
@@ -113,6 +120,18 @@ spec:
       ports:
         - protocol: TCP
           port: 15012
+{{- if eq (include "audittrace.console.redisEnabled" .) "true" }}
+    # Redis :6379 (LibreChat sessions + caches, F39) -- only when console redis is on
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/name: redis
+              app.kubernetes.io/component: master
+      ports:
+        - protocol: TCP
+          port: 6379
+{{- end }}
 {{- if eq (include "audittrace.console.bff.useVault" .) "true" }}
     # Vault :8200 (the BFF's agent sidecar) -- only under useVault
     - to:

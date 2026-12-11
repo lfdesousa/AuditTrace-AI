@@ -122,6 +122,22 @@ data:
       capabilities = ["read"]
     }
 
+  {{- if .Values.redisAcl.enabled }}
+  redis-server.hcl: |
+    # F39 -- the Redis pod's Vault Agent renders the ACL file (all three users'
+    # passwords) before Redis starts. Read-only on the redis/ subtree.
+    path "{{ .Values.vault.audittrace.kvMount }}/data/{{ .Values.vault.audittrace.pathPrefix }}/redis/*" {
+      capabilities = ["read"]
+    }
+  {{- end }}
+  {{- if eq (include "audittrace.console.redisEnabled" .) "true" }}
+  librechat.hcl: |
+    # F39 -- the console LibreChat reads ONLY its own Redis ACL user's password.
+    path "{{ .Values.vault.audittrace.kvMount }}/data/{{ .Values.vault.audittrace.pathPrefix }}/redis/console" {
+      capabilities = ["read"]
+    }
+  {{- end }}
+
   # ----- Role bindings (Kubernetes auth) -------------------------------
   # Each role maps "ServiceAccount in namespace" → policy. Consumed by
   # scripts/setup-vault.sh which calls `vault write auth/kubernetes/role/<name>`.
@@ -176,6 +192,22 @@ data:
     ttl=24h
     audience=https://kubernetes.default.svc.cluster.local
 
+  {{- if .Values.redisAcl.enabled }}
+  role-redis.env: |
+    bound_service_account_names={{ .Release.Name }}-redis-master
+    bound_service_account_namespaces={{ .Release.Namespace }}
+    policies=redis-server
+    ttl=24h
+    audience=https://kubernetes.default.svc.cluster.local
+  {{- end }}
+  {{- if eq (include "audittrace.console.redisEnabled" .) "true" }}
+  role-librechat.env: |
+    bound_service_account_names={{ .Release.Name }}-librechat
+    bound_service_account_namespaces={{ .Release.Namespace }}
+    policies=librechat
+    ttl=24h
+    audience=https://kubernetes.default.svc.cluster.local
+  {{- end }}
   {{- if .Values.console.enabled }}
   role-librechat-bff.env: |
     bound_service_account_names={{ .Values.console.bff.serviceAccount.name }}

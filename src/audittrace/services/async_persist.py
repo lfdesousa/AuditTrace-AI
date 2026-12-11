@@ -498,6 +498,7 @@ def get_async_persist_redis() -> AsyncRedis[str]:
         _async_persist_redis = AsyncRedis.from_url(
             s.redis_url,
             password=s.redis_password,
+            username=s.redis_username,
             decode_responses=True,
         )
     return _async_persist_redis
