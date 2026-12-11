@@ -487,6 +487,14 @@ and does not recreate it. If you skip this, your next login or refresh carries n
 `audittrace:admin` until the role is given. No person's identity is written into the
 chart or the realm file.
 
+**Give `corpus-curator` to ONE named user.** The shared corpus is fed by one curator, so
+grant the role to exactly one person, by name, after the upgrade (the hook has created
+the role by then). In the admin console, open the user, then Role mapping, then assign
+`corpus-curator`; or with `kcadm.sh` (log in as a realm admin first):
+`kcadm.sh add-roles -r audittrace --uusername <curator-username> --rolename corpus-curator`.
+Replace `<curator-username>` with that person's login. Nothing in the chart or the
+realm file names a person; the grant lives only in your Keycloak.
+
 **Tokens issued before the gate keep the scope until they expire.** An access token
 issued before the upgrade still carries `audittrace:admin`, for up to 86400 s (the
 realm's default access-token lifetime, unchanged). Removing a role, logging a user

@@ -11,8 +11,10 @@ to exact scope sets when absent, has its redirect fields SET when present, and i
 (with an empty read-back) when disabled; every failure is a named line and never a pass.
 
 What it does NOT prove: that real Keycloak behaves like the stub (``kcadm`` output shapes, whether a
-role mapping reaches a token). Those are proven by the throwaway-Keycloak legs recorded in the build
-record and by the live legs L9-L12.
+role mapping reaches a token). Those are proven by the throwaway-Keycloak A7 run (Keycloak 24.0.5) that the round-1 reviewer ran
+and recorded (``rv/kc/a7.json``: plain user not granted, role holder and the admin-client service
+account granted, mapping read-back ``['audittrace-admin']``), and by the live legs L9-L12, which are
+not yet run.
 """
 
 from __future__ import annotations
@@ -71,10 +73,12 @@ FAKE_KCADM = textwrap.dedent(
     args = sys.argv[1:]
     with open(LOG, "a") as fh:
         fh.write(" ".join(args) + "\\n")
-    state = json.load(open(STATE))
+    with open(STATE) as fh:
+        state = json.load(fh)
 
     def save():
-        json.dump(state, open(STATE, "w"))
+        with open(STATE, "w") as out:
+            json.dump(state, out)
 
     def flag(name):
         return args[args.index(name) + 1] if name in args else None
@@ -443,6 +447,28 @@ class TestCuratorClient:
         proc = run.go(state, enabled="false")
         assert proc.returncode != 0 and "code=ambiguous-match" in proc.stdout
         assert not [c for c in run.calls() if c.startswith("delete")]
+
+    def test_a_lookup_that_returns_another_client_id_refuses_to_delete(
+        self, run: Run
+    ) -> None:
+        """The clientId check is the destructive-delete guard: ONE row whose clientId is
+        not the curator's must never be deleted. Neuter: delete the ``sunset-wrong-client-id``
+        check from the hook (both sites) -> RED."""
+        state = _fresh_state(lookup_returns_all=True)
+        state["clients"] = [
+            {
+                "id": "uuid-other",
+                "clientId": "audittrace-librechat",
+                "body": {},
+                "default": [],
+                "optional": [],
+                "updates": [],
+            }
+        ]
+        proc = run.go(state, enabled="false")
+        assert proc.returncode != 0 and "code=sunset-wrong-client-id" in proc.stdout
+        assert not [c for c in run.calls() if c.startswith("delete")]
+        assert _client(run.state(), "audittrace-librechat") is not None
 
     def test_a_failed_lookup_is_not_treated_as_absent(self, run: Run) -> None:
         proc = run.go(_fresh_state(fail_lookup=True))

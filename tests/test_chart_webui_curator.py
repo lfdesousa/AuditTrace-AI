@@ -194,6 +194,9 @@ def test_only_the_gateway_reaches_the_pod(on: str) -> None:
     assert [r["from"][0]["source"]["principals"] for r in spec["rules"]] == [
         [GATEWAY_SA]
     ]
+    # The port restriction: the gateway may reach only the pod's one listening port.
+    # Neuter: drop ``to.operation.ports`` from the policy template -> RED.
+    assert [r["to"] for r in spec["rules"]] == [[{"operation": {"ports": ["8080"]}}]]
 
 
 def _client(realm: dict, client_id: str) -> dict | None:
@@ -228,6 +231,16 @@ def test_webui_client_has_no_dead_https_redirect(on: str, off: str) -> None:
         client = _client(_realm(rendered), "audittrace-webui")
         assert [u for u in client["redirectUris"] if u.startswith("https://")] == []
         assert not any("*" in u for u in client["redirectUris"])
+
+
+def test_compose_realm_webui_client_has_no_dead_https_redirect() -> None:
+    """R6 in the plain Compose realm too: the file is imported as is on a fresh Compose
+    install. Neuter: re-add ``https://audittrace.local/oauth2/callback`` to
+    ``audittrace-webui`` in ``keycloak/realm-audittrace.json`` -> RED."""
+    realm = json.loads((REPO / "keycloak" / "realm-audittrace.json").read_text())
+    client = _client(realm, "audittrace-webui")
+    assert [u for u in client["redirectUris"] if u.startswith("https://")] == []
+    assert not any("*" in u for u in client["redirectUris"])
 
 
 def test_corpus_write_holders_are_exactly_these_clients(on: str, off: str) -> None:
