@@ -90,8 +90,20 @@ def test_check_reports_a_missing_hash_file(chart_copy: Path) -> None:
         "<style>a{}</style>",
         "<script>1</script><style>a{}</style><script>2</script>",
         "<script>1</script><style>a{}</style><style>b{}</style>",
+        "<script>1</script><SCRIPT>2</SCRIPT><style>a{}</style>",
+        '<script>1</script><script type="module">2</script><style>a{}</style>',
+        "<SCRIPT>1</SCRIPT><style>a{}</style>",
+        '<script src="x.js"></script><script>1</script><style>a{}</style>',
     ],
-    ids=["no-script", "two-scripts", "two-styles"],
+    ids=[
+        "no-script",
+        "two-scripts",
+        "two-styles",
+        "upper-case-second-script",
+        "module-second-script",
+        "only-an-upper-case-script",
+        "external-script-beside-bare",
+    ],
 )
 def test_the_page_must_hold_exactly_one_script_and_one_style(
     page: str, tmp_path: Path

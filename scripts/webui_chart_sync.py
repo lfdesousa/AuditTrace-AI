@@ -34,8 +34,30 @@ def source_hash(text: str) -> str:
     return "sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode()
 
 
+# One case-insensitive pattern for every script tag, whatever its attributes, so the
+# CSP hash can never silently miss a block the browser would still execute.
+_SCRIPT_OPEN = re.compile(r"<script\b", re.IGNORECASE)
+_SCRIPT_CLOSE = re.compile(r"</script\b", re.IGNORECASE)
+
+
 def csp_hashes(page: str) -> dict[str, str]:
-    """Hashes of the page's single inline script and single style block; refuse anything else."""
+    """Hashes of the page's single inline script and single style block; refuse anything else.
+
+    The script must be exactly one bare ``<script>`` ... ``</script>`` pair: any other
+    opening or closing script tag (upper case, with attributes) is refused.
+    """
+    opens = len(_SCRIPT_OPEN.findall(page))
+    closes = len(_SCRIPT_CLOSE.findall(page))
+    if (
+        opens != 1
+        or closes != 1
+        or page.count("<script>") != 1
+        or page.count("</script>") != 1
+    ):
+        raise ValueError(
+            "the page must hold exactly one inline script, a bare <script> block, and no "
+            f"other script tag; found {opens} opening and {closes} closing script tags of any shape"
+        )
     scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
     styles = re.findall(r"<style>(.*?)</style>", page, re.S)
     if len(scripts) != 1 or len(styles) != 1:
