@@ -14,11 +14,6 @@ auth:bearer {
   token: {{accessToken}}
 }
 
-headers {
-  X-Agent-Role: {{agentRole}}
-  X-Source: {{agentSource}}
-}
-
 query {
   include_deleted: false
   collection: {{exampleCollection}}
@@ -40,8 +35,8 @@ tests {
 }
 
 docs {
-  Same as 01b-list-paged.bru plus the fleet attribution
-  headers that scripts/deploy/memory.py::_fleet_headers used to send, so
-  audittrace_recall_total{source="fleet"} keeps counting fleet recalls after
-  the move to Bruno. Pass limit=300 (limit counts DOCUMENTS).
+  Same as 01b-list-paged.bru. Fleet attribution (X-Agent-Role / X-Source) is
+  sent by the collection pre-request script when agentRole / agentSource are
+  set (bru_memory.py does), so audittrace_recall_total{source="fleet"} keeps
+  counting fleet recalls. Pass limit=300 (limit counts DOCUMENTS).
 }

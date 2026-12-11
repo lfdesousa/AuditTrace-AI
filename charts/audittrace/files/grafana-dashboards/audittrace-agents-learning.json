@@ -330,7 +330,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(audittrace_recall_total{cache=\"hit\"}[24h])) / sum(increase(audittrace_recall_total{cache=~\"hit|miss\"}[24h])) * 100",
+          "expr": "(sum(increase(audittrace_recall_total{cache=\"hit\"}[24h])) or vector(0)) / sum(increase(audittrace_recall_total{cache=~\"hit|miss\"}[24h])) * 100",
           "legendFormat": "cache-hit share %"
         }
       ],
@@ -470,7 +470,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum(increase(audittrace_recall_total{source=\"fleet\"}[24h]))",
+          "expr": "sum(increase(audittrace_recall_total{source=\"fleet\"}[24h])) or on() (sum(increase(audittrace_recall_total[24h])) * 0)",
           "legendFormat": "fleet recalls (denominator)"
         }
       ],
@@ -710,5 +710,5 @@
   "timezone": "browser",
   "title": "AuditTrace-AI \u2014 Agents Learning (v2)",
   "uid": "audittrace-agents-learning",
-  "version": 5
+  "version": 6
 }

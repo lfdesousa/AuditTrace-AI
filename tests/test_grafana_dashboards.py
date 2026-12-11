@@ -154,6 +154,11 @@ _PROMQL_ALLOWED_LOWER = frozenset(
         "increase",
         "rate",
         "by",
+        # GRAFANA-RECALL-PANELS: set operators / functions of the zero-not-empty
+        # fallbacks on panels 113 and 115 (``or vector(0)``, ``or on() (... * 0)``).
+        "or",
+        "on",
+        "vector",
         "le",
         "collection",
         "source",
@@ -981,3 +986,38 @@ class TestLogsDashboardMissingTraceIdPanel:
         """A5. Reads ~100 % until the first deploy that carries LOG-TRACE-ID."""
         desc = self._panel().get("description", "")
         assert "~100 %" in desc and "deploy" in desc and "LOG-TRACE-ID" in desc
+
+
+# GRAFANA-RECALL-PANELS WU-3: equality pins on the two formerly-empty recall panels.
+_CACHE_SHARE = (
+    '(sum(increase(audittrace_recall_total{cache="hit"}[24h])) or vector(0))'
+    ' / sum(increase(audittrace_recall_total{cache=~"hit|miss"}[24h])) * 100'
+)
+_FLEET_RATE = (
+    'sum(increase(audittrace_recall_total{source="fleet", hit="true"}[24h]))'
+    ' / sum(increase(audittrace_recall_total{source="fleet"}[24h])) * 100'
+)
+_FLEET_COUNT = (
+    'sum(increase(audittrace_recall_total{source="fleet"}[24h]))'
+    " or on() (sum(increase(audittrace_recall_total[24h])) * 0)"
+)
+
+
+def _panel_exprs(panel_id: int) -> dict[str, str]:
+    panels = _load(AGENTS_LEARNING_FILE)["panels"]
+    (panel,) = [p for p in panels if p.get("id") == panel_id]
+    return {t["refId"]: t["expr"] for t in panel["targets"]}
+
+
+def test_cache_hit_share_is_zero_not_empty_when_only_misses() -> None:
+    """Neuter: restore the old 113 expression -> RED."""
+    assert _panel_exprs(113) == {"A": _CACHE_SHARE}
+
+
+def test_fleet_panel_rate_unchanged_and_count_is_zero_not_empty() -> None:
+    """Neuter: restore the old 115 B expression -> RED."""
+    assert _panel_exprs(115) == {"A": _FLEET_RATE, "B": _FLEET_COUNT}
+
+
+def test_agents_learning_dashboard_version_bumped() -> None:
+    assert _load(AGENTS_LEARNING_FILE)["version"] == 6

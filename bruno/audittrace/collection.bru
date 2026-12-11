@@ -24,4 +24,15 @@ script:pre-request {
   // accessToken pair stays the operator).
   bridge("tokenUserA");
   bridge("tokenUserB");
+  // Fleet attribution (GRAFANA-RECALL-PANELS): when the caller declares a role / source
+  // (bru_memory.py passes agentRole / agentSource), send them as X-Agent-Role / X-Source on
+  // every request. Absent vars send nothing, so a hand-run request stays unattributed.
+  const attribute = (envName, header) => {
+    const v = bru.getEnvVar(envName);
+    if (v) {
+      req.setHeader(header, v);
+    }
+  };
+  attribute("agentRole", "X-Agent-Role");
+  attribute("agentSource", "X-Source");
 }
