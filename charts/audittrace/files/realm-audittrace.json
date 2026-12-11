@@ -159,6 +159,20 @@
       }
     },
     {
+      "name": "memory:corpus:ai_research_papers:read",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
+      "name": "memory:corpus:ai_research_papers:write",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
       "name": "memory:upload:write",
       "protocol": "openid-connect",
       "attributes": {
@@ -475,7 +489,9 @@
         "memory:corpus:skills:read",
         "memory:corpus:skills:write",
         "memory:corpus:semantic:read",
-        "memory:corpus:semantic:write"
+        "memory:corpus:semantic:write",
+        "memory:corpus:ai_research_papers:read",
+        "memory:corpus:ai_research_papers:write"
       ]
     },
     {

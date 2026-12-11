@@ -151,6 +151,19 @@ ALL_SCOPES: dict[str, str] = {
         "``semantic`` collection (Layer 5, ADR-062 §4). Operator/"
         "curator-tier; never granted by default."
     ),
+    # Fourth collection (operator Q1, 2026-12-10; ADR-062 section 4 amended):
+    # PDFs are indexed into ``ai_research_papers``, so a curator who publishes
+    # one needs its own read/write pair, role-gated like the other three.
+    "memory:corpus:ai_research_papers:read": (
+        "Read the shared-corpus ``ai_research_papers`` collection (Layer 5, "
+        "ADR-062 §4) — indexed PDFs; distinct from the per-user "
+        "memory:semantic:read."
+    ),
+    "memory:corpus:ai_research_papers:write": (
+        "Create/update/delete documents in the shared-corpus "
+        "``ai_research_papers`` collection (Layer 5, ADR-062 §4). "
+        "Operator/curator-tier; never granted by default."
+    ),
     "memory:conversational:read-own": (
         "Read your own past conversations from the conversational layer"
     ),

@@ -270,6 +270,15 @@ Services read/write **both** tiers and merge on recall:
 - Layer 5 is the **home of the Memory Curator's output** (SDLC-ADR-002): the
   Curator curates the corpus by its recall collections; it never touches
   per-user tiers.
+- **Amendment 2026-12-11 (operator decision Q1, 2026-12-10): the set of three
+  becomes four.** `<collection>` ∈ `{decisions, skills, semantic,
+  ai_research_papers}`: a curator who publishes an indexed PDF needs
+  `memory:corpus:ai_research_papers:read` / `:write`, role-gated like the
+  other three and never granted to an end-user client or to SC-09. The
+  publish itself is `POST /memory/index?file=<own private key>&promote=corpus`:
+  the source is always the caller's own object, every target collection needs
+  its write scope (403 naming it otherwise, and the refusal is audited), and
+  the chunks, the manifest row and the audit row carry `tier=corpus`.
 
 ### §5. Audit every memory access as a first-class event
 

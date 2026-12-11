@@ -348,6 +348,8 @@ CORPUS_SCOPES=(
   "memory:corpus:skills:write"
   "memory:corpus:semantic:read"
   "memory:corpus:semantic:write"
+  "memory:corpus:ai_research_papers:read"
+  "memory:corpus:ai_research_papers:write"
 )
 
 # M3-WU-D2-1 (2026-08-30) — the Souvenirs panel's memory-proxy write
