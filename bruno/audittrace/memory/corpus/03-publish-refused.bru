@@ -1,0 +1,41 @@
+meta {
+  name: POST /memory/index?file=...&promote=corpus — refused without the corpus scope (403)
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/memory/index?file={{publishFileKey}}&promote=corpus
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+query {
+  file: {{publishFileKey}}
+  promote: corpus
+}
+
+tests {
+  test("returns exactly 403", function() {
+    expect(res.getStatus()).to.equal(403);
+  });
+  test("the detail names the missing corpus scope", function() {
+    expect(res.getBody().detail).to.match(/memory:corpus:[a-z_]+:write/);
+  });
+  test("nothing was published: the answer carries no tier and no chunk count", function() {
+    const body = res.getBody();
+    expect(body.tier).to.equal(undefined);
+    expect(body.total_chunks).to.equal(undefined);
+  });
+}
+
+docs {
+  The negative control of 02-publish.bru, for a user WITHOUT the curator role (live leg L2):
+  the same call, the same client, the refusal. Run with
+  `--env-var publishFileKey=<that user's own stored key>`. A refused publish also writes an
+  audit row with `outcome=failed` (read it with an `audittrace:audit` token).
+}
