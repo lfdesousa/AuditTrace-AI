@@ -336,7 +336,26 @@ CLOSED_INTERPOLATIONS = {
     "pollHidden",
     "entry.cls",
     "cls",
+    "memCurrentLayer",
+    "discoveredChip",
+    "deletedChip",
+    "tierChip(it.tier)",
+    "signatureChip(it.signature_status)",
+    "fmtUtcMs(it.modified_at_ms)",
+    "it.modified_by_user_id ? '…' : ''",
+    "it.summarized_at ? '<span class=\"chip ok\">summarised</span>'"
+    " : '<span class=\"chip\">live</span>'",
+    "it.size_bytes != null ? escapeHtml(it.size_bytes) : ''",
+    "editable ? '' : 'disabled'",
+    "editable && !it.discovered ? '' : 'disabled'",
 }
+ESCAPE_REPLACEMENTS = [
+    ("&", "&amp;"),
+    ("<", "&lt;"),
+    (">", "&gt;"),
+    ('"', "&quot;"),
+    ("'", "&#39;"),
+]
 
 
 def test_tier_switch_sends_corpus_only_when_checked(webui_source: str) -> None:
@@ -432,23 +451,135 @@ def test_chat_tab_is_hidden_without_the_chat_scope(webui_source: str) -> None:
     assert "if (!canChat) activateTab('memory');" in body
 
 
-def test_upload_rows_escape_server_and_user_text(webui_source: str) -> None:
-    """Every interpolation in the upload rows is escaped or a closed expression."""
+def _interpolations(body: str) -> list[str]:
+    """The expression of every ``${...}`` in ``body`` (braces matched, nesting kept)."""
+    found: list[str] = []
+    at = 0
+    while (start := body.find("${", at)) != -1:
+        depth, end = 1, start + 2
+        while depth:
+            depth += (body[end] == "{") - (body[end] == "}")
+            end += 1
+        found.append(body[start + 2 : end - 1])
+        at = end
+    return found
+
+
+def _escaped_or_closed(expr: str) -> bool:
+    return expr.startswith(("escapeHtml(", "escapeAttr(")) or expr in (
+        CLOSED_INTERPOLATIONS
+    )
+
+
+def test_escape_helper_replaces_the_five_html_characters(webui_source: str) -> None:
+    """``escapeHtml`` really escapes (a no-op helper must redden), ``escapeAttr`` is it."""
+    body = _function_lines(webui_source, "function escapeHtml(s) {")
+    pairs = re.findall(r"\.replace\(/(.+?)/g, '([^']+)'\)", " ".join(body))
+    assert pairs == ESCAPE_REPLACEMENTS, (
+        f"escapeHtml does not apply the five replacements in order: {pairs}"
+    )
+    probe = "<img src=x onerror=\"a&b\" title='t'>"
+    out = probe
+    for old, new in pairs:
+        out = out.replace(old, new)
+    assert out == ("&lt;img src=x onerror=&quot;a&amp;b&quot; title=&#39;t&#39;&gt;"), (
+        out
+    )
+    assert "return String(s == null ? '' : s)" in " ".join(body)
+    assert "function escapeAttr(s) { return escapeHtml(s); }" in _script_lines(
+        webui_source
+    )
+
+
+def test_every_row_interpolation_is_escaped_or_closed(webui_source: str) -> None:
+    """Each ``${...}`` in a row, chip or cell builder is escaped or a closed expression."""
     for header in (
+        "function renderList(items) {",
         "function renderUploadList() {",
         "function renderScanChip(status) {",
         "function renderResultChip(result) {",
     ):
         body = "\n".join(_function_lines(webui_source, header))
-        expressions = re.findall(r"\$\{([^{}]*(?:\([^()]*\))?[^{}]*)\}", body)
-        assert expressions, f"{header}: no interpolation found, the pin sees nothing"
-        loose = [
-            expr
-            for expr in expressions
-            if not expr.startswith(("escapeHtml(", "escapeAttr("))
-            and expr not in CLOSED_INTERPOLATIONS
-        ]
+        expressions = _interpolations(body)
+        assert len(expressions) >= 2, f"{header}: the pin sees nothing"
+        loose = [expr for expr in expressions if not _escaped_or_closed(expr)]
         assert loose == [], f"{header}: unescaped interpolation {loose}"
+
+
+def test_chips_built_by_concatenation_escape_what_they_add(webui_source: str) -> None:
+    """``tierChip`` and ``signatureChip`` add server text only through ``escapeHtml``."""
+    for header, minimum in (
+        ("function tierChip(tier) {", 1),
+        ("function signatureChip(status) {", 2),
+    ):
+        body = " ".join(_function_lines(webui_source, header))
+        operands = re.findall(r"'\s*\+\s*([^+;']+?)\s*\+\s*'", body)
+        assert len(operands) >= minimum, f"{header}: the pin sees nothing"
+        assert all(op.startswith("escapeHtml(") for op in operands), (
+            f"{header}: unescaped concatenation {operands}"
+        )
+
+
+def test_every_refusal_shows_the_server_detail(webui_source: str) -> None:
+    """A refusal reaches the curator as the server's own ``detail`` text, never a fixed one."""
+    script = _script_lines(webui_source)
+    mem_api = _function_lines(
+        webui_source, "async function memApi(method, path, body) {"
+    )
+    assert (
+        "const msg = (data && (data.detail || data.error?.message)) || "
+        "`HTTP ${r.status}`;"
+    ) in mem_api
+    assert "throw new Error(msg);" in mem_api
+    index_upload = _function_lines(
+        webui_source, "async function indexUpload(id, publish) {"
+    )
+    assert "item.result = { ok: false, text: err.message };" in index_upload
+    upload = _function_lines(webui_source, "async function uploadDocument() {")
+    assert (
+        "const detail = (body && (body.detail || JSON.stringify(body))) || "
+        "`HTTP ${r.status}`;"
+    ) in upload
+    assert "setUploadMessage(`Upload refused (HTTP ${r.status}): ${detail}`);" in upload
+    assert script.count("throw new Error(msg);") == 1
+
+
+def test_busy_row_blocks_a_second_request(webui_source: str) -> None:
+    """The in-flight flag is set before the request and blocks publishing again."""
+    index_upload = _function_lines(
+        webui_source, "async function indexUpload(id, publish) {"
+    )
+    assert index_upload.index("item.busy = true;") < index_upload.index(
+        "const res = await memApi('POST', target);"
+    )
+    assert "item.busy = false;" in index_upload
+    assert any(
+        line.startswith("return Boolean(item.key) && !item.busy")
+        for line in _function_lines(webui_source, "function indexableUpload(item) {")
+    )
+
+
+def test_page_has_no_inline_event_handlers(webui_source: str) -> None:
+    """No ``on...=`` attribute anywhere: a hash-only CSP would block it."""
+    assert re.findall(r"\son[a-z]+\s*=\s*[\"']", webui_source) == []
+
+
+def test_raw_token_never_reaches_the_visible_log(webui_source: str) -> None:
+    """No ``log(...)`` call names the token value or its storage key."""
+    calls = [
+        line
+        for line in _script_lines(webui_source)
+        if line.startswith("log(") or " log(" in line
+    ]
+    assert len(calls) >= 10, "the pin sees too few log calls"
+    holders = ("access_token", "accessToken", "${token}", "SS_get(")
+    leaking = [
+        line
+        for line in calls
+        if any(h in line[line.index("log(") :] for h in holders)
+        and "oidc_state" not in line
+    ]
+    assert leaking == [], f"a log call may carry the token: {leaking}"
 
 
 def test_storage_keys_stay_the_login_keys(webui_source: str) -> None:

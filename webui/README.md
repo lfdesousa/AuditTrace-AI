@@ -119,14 +119,24 @@ live leg that proves it is L13 of the spec.
 
 ## Trust model + scope
 
-- **Localhost-only.** `serve.py` binds 127.0.0.1, never `0.0.0.0`.
-  The page is for the operator running the live-evidence test, not
-  for LAN users.
-- **No service worker. No persistence beyond sessionStorage.** Closing
-  the tab clears the token.
+- **Two ways to run it.** Locally, `serve.py` binds 127.0.0.1, never
+  `0.0.0.0`; the page is for the operator running the live-evidence
+  test, not for LAN users. Hosted (any other origin: the page served
+  behind the front door at `/curator/`), the page is same-origin with
+  Keycloak and the API, uses the `audittrace-curator` client, and never
+  renders the raw access token (the Access token textarea is hidden and
+  not filled; the decoded claims stay visible). Nothing else about the
+  trust model differs between the two.
+- **Storage: `localStorage`, not `sessionStorage`.** The page keeps four
+  keys under the `audittrace-webui:` prefix: `access_token`, `cfg`,
+  `oidc_state` and `pkce_verifier`. They survive a tab close and a reload
+  (the OIDC redirect needs that), so the access token stays in the
+  browser until it expires (the page drops an expired token at start-up)
+  or you press "Clear session". There is no refresh token, no cookie and
+  no service worker, and nothing diagnostic is written to storage.
 - **No build step. No external CDN.** Everything inline. Audit-friendly.
 - **Default `state` + PKCE.** The page rejects code returns whose
-  `state` doesn't match what was put in `sessionStorage`.
+  `state` doesn't match what was put in `localStorage` before the redirect.
 
 The redirect URI `http://localhost:8765/*` MUST be registered on the
 `audittrace-webui` client. The Keycloak realm JSON
