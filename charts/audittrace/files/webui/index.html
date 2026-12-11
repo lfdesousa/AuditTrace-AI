@@ -1,0 +1,1366 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20width%3D%22512%22%20height%3D%22512%22%20viewBox%3D%220%200%20512%20512%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Crect%20width%3D%22512%22%20height%3D%22512%22%20fill%3D%22%23050505%22%2F%3E%3Cg%20transform%3D%22translate%28256%2C%20256%29%20scale%280.8%29%22%3E%3Ccircle%20cx%3D%220%22%20cy%3D%220%22%20r%3D%2260%22%20fill%3D%22%23F59E0B%22%2F%3E%3Ccircle%20cx%3D%220%22%20cy%3D%22-180%22%20r%3D%2240%22%20fill%3D%22%23F59E0B%22%2F%3E%3Ccircle%20cx%3D%22156%22%20cy%3D%22-90%22%20r%3D%2240%22%20fill%3D%22%23F59E0B%22%2F%3E%3Ccircle%20cx%3D%22156%22%20cy%3D%2290%22%20r%3D%2240%22%20fill%3D%22%23F59E0B%22%2F%3E%3Ccircle%20cx%3D%220%22%20cy%3D%22180%22%20r%3D%2240%22%20fill%3D%22%23F59E0B%22%2F%3E%3Ccircle%20cx%3D%22-156%22%20cy%3D%2290%22%20r%3D%2240%22%20fill%3D%22%23F59E0B%22%2F%3E%3Ccircle%20cx%3D%22-156%22%20cy%3D%22-90%22%20r%3D%2240%22%20fill%3D%22%23F59E0B%22%2F%3E%3Cpath%20d%3D%22M0%20-60%20L0%20-180%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2220%22%2F%3E%3Cpath%20d%3D%22M52%20-30%20L156%20-90%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2220%22%2F%3E%3Cpath%20d%3D%22M52%2030%20L156%2090%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2220%22%2F%3E%3Cpath%20d%3D%22M0%2060%20L0%20180%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2220%22%2F%3E%3Cpath%20d%3D%22M-52%2030%20L-156%2090%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2220%22%2F%3E%3Cpath%20d%3D%22M-52%20-30%20L-156%20-90%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2220%22%2F%3E%3Cpath%20d%3D%22M0%20-180%20L156%20-90%20L156%2090%20L0%20180%20L-156%2090%20L-156%20-90%20Z%22%20fill%3D%22none%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2210%22%20opacity%3D%220.5%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
+  <title>AuditTrace WebUI — minimalist OIDC + chat probe + memory backoffice</title>
+  <style>
+    :root {
+      --amber-300: 252 211 77;
+      --amber-50: 255 251 235;
+      --amber-700: 180 83 9;
+      --amber-950: 69 26 3;
+      --gray-100: 236 236 236;
+      --gray-200: 227 227 227;
+      --gray-300: 205 205 205;
+      --gray-400: 153 150 150;
+      --gray-50: 247 247 248;
+      --gray-500: 89 89 89;
+      --gray-600: 66 66 66;
+      --gray-650: 57 57 57;
+      --gray-700: 47 47 47;
+      --gray-800: 33 33 33;
+      --gray-850: 23 23 23;
+      --gray-875: 18 18 18;
+      --gray-900: 13 13 13;
+      --green-300: 110 231 183;
+      --green-50: 236 253 245;
+      --green-700: 4 120 87;
+      --green-950: 2 44 34;
+      --red-300: 252 165 165;
+      --red-50: 254 242 242;
+      --red-700: 185 28 28;
+      --red-800: 153 27 27;
+      --red-950: 69 10 10;
+      --white: 255 255 255;
+      --border-light: var(--gray-200);
+      --border-medium: var(--gray-300);
+      --status-error: var(--red-700);
+      --status-error-subtle: var(--red-50);
+      --status-neutral: var(--gray-600);
+      --status-neutral-subtle: var(--gray-100);
+      --status-success: var(--green-700);
+      --status-success-subtle: var(--green-50);
+      --status-warning: var(--amber-700);
+      --status-warning-subtle: var(--amber-50);
+      --surface-destructive: var(--red-700);
+      --surface-dialog: var(--white);
+      --surface-hover: var(--gray-200);
+      --surface-overlay: var(--gray-500);
+      --surface-primary: var(--white);
+      --surface-primary-alt: var(--gray-50);
+      --surface-secondary: var(--gray-50);
+      --surface-submit: var(--green-700);
+      --text-on-status: var(--white);
+      --text-primary: var(--gray-800);
+      --text-secondary: var(--gray-600);
+      --text-tertiary: var(--gray-500);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --border-light: var(--gray-700);
+        --border-medium: var(--gray-600);
+        --status-error: var(--red-300);
+        --status-error-subtle: var(--red-950);
+        --status-neutral: var(--gray-300);
+        --status-neutral-subtle: var(--gray-800);
+        --status-success: var(--green-300);
+        --status-success-subtle: var(--green-950);
+        --status-warning: var(--amber-300);
+        --status-warning-subtle: var(--amber-950);
+        --surface-destructive: var(--red-800);
+        --surface-dialog: var(--gray-875);
+        --surface-hover: var(--gray-650);
+        --surface-overlay: 0 0 0;
+        --surface-primary: var(--gray-900);
+        --surface-primary-alt: var(--gray-850);
+        --surface-secondary: var(--gray-800);
+        --surface-submit: var(--green-700);
+        --text-on-status: var(--white);
+        --text-primary: var(--gray-100);
+        --text-secondary: var(--gray-300);
+        --text-tertiary: var(--gray-400);
+      }
+    }
+    body {
+      background: rgb(var(--surface-primary));
+      color: rgb(var(--text-primary));
+      font: 14px/1.45 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      margin: 0;
+      padding: 24px;
+      max-width: 1100px;
+      margin-inline: auto;
+    }
+    h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; }
+    h2 { font-size: 14px; color: rgb(var(--text-secondary)); text-transform: uppercase; letter-spacing: 0.05em; margin: 28px 0 8px; }
+    .subtitle { color: rgb(var(--text-secondary)); margin: 0 0 24px; font-size: 13px; }
+    .panel { background: rgb(var(--surface-primary-alt)); border: 1px solid rgb(var(--border-light)); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    button {
+      background: rgb(var(--surface-submit));
+      color: rgb(var(--text-on-status));
+      border: 0;
+      border-radius: 6px;
+      padding: 10px 16px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 14px;
+      margin-right: 8px;
+    }
+    button:hover { filter: brightness(1.1); }
+    button[disabled] { opacity: 0.5; cursor: not-allowed; }
+    button.secondary { background: rgb(var(--surface-primary-alt)); color: rgb(var(--text-primary)); border: 1px solid rgb(var(--border-medium)); }
+    button.danger { background: rgb(var(--surface-destructive)); color: rgb(var(--text-on-status)); }
+    button.small { padding: 5px 10px; font-size: 12px; }
+    label { display: block; font-size: 12px; color: rgb(var(--text-secondary)); margin: 8px 0 4px; }
+    input, textarea, select {
+      background: rgb(var(--surface-secondary));
+      color: rgb(var(--text-primary));
+      border: 1px solid rgb(var(--border-medium));
+      border-radius: 4px;
+      padding: 8px 10px;
+      width: 100%;
+      box-sizing: border-box;
+      font: inherit;
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 12px;
+    }
+    textarea { min-height: 110px; resize: vertical; }
+    pre {
+      background: rgb(var(--surface-secondary));
+      border: 1px solid rgb(var(--border-medium));
+      border-radius: 4px;
+      padding: 12px;
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 12px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+      margin: 0;
+    }
+    .ok { color: rgb(var(--status-success)); }
+    .err { color: rgb(var(--status-error)); }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 720px) { .row { grid-template-columns: 1fr; } }
+    .chip {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 10px;
+      background: rgb(var(--status-neutral-subtle));
+      color: rgb(var(--status-neutral));
+      font-size: 11px;
+      margin-right: 6px;
+    }
+    .chip.ok { background: rgb(var(--status-success-subtle)); color: rgb(var(--status-success)); }
+    .chip.err { background: rgb(var(--status-error-subtle)); color: rgb(var(--status-error)); }
+    .chip.warn { background: rgb(var(--status-warning-subtle)); color: rgb(var(--status-warning)); }
+    /* signature_status chips — distinct hue per audit class so a
+       quick scroll surfaces the cluster of expired/untrusted/etc.
+       Mirrors the 10-class taxonomy (ADR-052 §1 + ADR-054 §1 + #460). */
+    .chip.sig-valid { background: rgb(var(--status-success-subtle)); color: rgb(var(--status-success)); }
+    .chip.sig-invalid { background: rgb(var(--status-error-subtle)); color: rgb(var(--status-error)); }
+    .chip.sig-tampered { background: rgb(var(--surface-destructive)); color: rgb(var(--text-on-status)); font-weight: 600; }
+    .chip.sig-untrusted { background: rgb(var(--status-neutral-subtle)); color: rgb(var(--status-neutral)); }
+    .chip.sig-expired { background: rgb(var(--status-warning-subtle)); color: rgb(var(--status-warning)); }
+    .chip.sig-none { background: rgb(var(--status-neutral-subtle)); color: rgb(var(--text-tertiary)); }
+    .chip.sig-runtime { background: rgb(var(--status-neutral-subtle)); color: rgb(var(--text-tertiary)); font-style: italic; }
+    /* scan_status chips — closed-set per ADR-048 migration 012.
+       Mirrors the 6-class taxonomy memory_items.scan_status pins:
+         pending_scan / scanning  → in-flight (warn yellow)
+         scanned_clean            → ok (green)
+         rejected_malware         → err (red, bold for SOC eyes)
+         scan_failed              → warn (yellow, distinct from pending)
+         scan_unrecoverable       → err (red, no retry path)
+    */
+    .chip.scan-pending      { background: rgb(var(--status-warning-subtle)); color: rgb(var(--status-warning)); }
+    .chip.scan-scanning     { background: rgb(var(--status-warning-subtle)); color: rgb(var(--status-warning)); }
+    .chip.scan-clean        { background: rgb(var(--status-success-subtle)); color: rgb(var(--status-success)); }
+    .chip.scan-rejected     { background: rgb(var(--surface-destructive)); color: rgb(var(--text-on-status)); font-weight: 600; }
+    .chip.scan-failed       { background: rgb(var(--status-warning-subtle)); color: rgb(var(--status-warning)); font-style: italic; }
+    .chip.scan-unrecoverable { background: rgb(var(--surface-destructive)); color: rgb(var(--text-on-status)); }
+
+    /* Top-level tabs (Chat / Memory) */
+    .tabs { display: flex; gap: 0; border-bottom: 1px solid rgb(var(--border-light)); margin: 0 0 16px; }
+    .tabs button {
+      background: transparent;
+      color: rgb(var(--text-secondary));
+      border: 0;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      padding: 12px 20px;
+      font-weight: 500;
+      margin: 0;
+    }
+    .tabs button.active {
+      color: rgb(var(--text-primary));
+      border-bottom-color: rgb(var(--surface-submit));
+    }
+    .tabs button:hover:not(.active) { color: rgb(var(--text-primary)); }
+    .hidden { display: none !important; }
+
+    /* Layer pill selector inside Memory tab */
+    .pills { display: inline-flex; gap: 0; border: 1px solid rgb(var(--border-light)); border-radius: 6px; overflow: hidden; }
+    .pills button {
+      background: transparent;
+      color: rgb(var(--text-secondary));
+      border: 0;
+      border-radius: 0;
+      padding: 8px 14px;
+      font-weight: 500;
+      margin: 0;
+      font-size: 13px;
+    }
+    .pills button.active { background: rgb(var(--surface-submit)); color: rgb(var(--text-on-status)); }
+    .pills button:hover:not(.active) { background: rgb(var(--surface-hover)); color: rgb(var(--text-primary)); }
+
+    /* Memory list table */
+    table.memory-list { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+    table.memory-list th, table.memory-list td {
+      border-bottom: 1px solid rgb(var(--border-light));
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    table.memory-list th { color: rgb(var(--text-secondary)); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
+    table.memory-list td.key { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; word-break: break-all; }
+    table.memory-list td.actions { white-space: nowrap; }
+    table.memory-list tr.deleted { opacity: 0.55; }
+    table.memory-list tr.deleted td.key { text-decoration: line-through; }
+
+    /* Toolbar inside Memory tab */
+    .mem-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+    .mem-toolbar .grow { flex: 1; }
+    .mem-toolbar label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+    .mem-toolbar input[type="checkbox"] { width: auto; }
+    .mem-toolbar input[type="text"] { width: 200px; }
+
+    /* Modal for new/edit */
+    .modal-bg {
+      position: fixed; inset: 0; background: rgb(var(--surface-overlay) / 0.6);
+      display: flex; align-items: center; justify-content: center;
+      z-index: 100;
+    }
+    .modal {
+      background: rgb(var(--surface-dialog)); border: 1px solid rgb(var(--border-medium)); border-radius: 8px;
+      padding: 20px; width: min(720px, 92vw); max-height: 85vh; overflow-y: auto;
+    }
+    .modal h3 { margin-top: 0; font-size: 16px; font-weight: 600; }
+    .modal .actions { margin-top: 16px; }
+    /* Spacing and size helpers (were inline style attributes) */
+    .logo { width: 32px; height: 32px; vertical-align: middle; margin-right: 8px; border-radius: 6px; }
+    .mt-12 { margin-top: 12px; }
+    .mt-14 { margin-top: 14px; }
+    .mt-18 { margin-top: 18px; }
+    .float-right { float: right; }
+    .min-h-60 { min-height: 60px; }
+    .min-h-220 { min-height: 220px; }
+    code.scan-id { font-size: 11px; }
+    .modal input[type="checkbox"], table.memory-list input[type="checkbox"] { width: auto; }
+    .tier-note { color: rgb(var(--text-tertiary)); margin: 4px 0 0; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1><svg class="logo" aria-hidden="true" width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg"><rect width="512" height="512" fill="#050505"/><g transform="translate(256, 256) scale(0.8)"><circle cx="0" cy="0" r="60" fill="#F59E0B"/><circle cx="0" cy="-180" r="40" fill="#F59E0B"/><circle cx="156" cy="-90" r="40" fill="#F59E0B"/><circle cx="156" cy="90" r="40" fill="#F59E0B"/><circle cx="0" cy="180" r="40" fill="#F59E0B"/><circle cx="-156" cy="90" r="40" fill="#F59E0B"/><circle cx="-156" cy="-90" r="40" fill="#F59E0B"/><path d="M0 -60 L0 -180" stroke="#F59E0B" stroke-width="20"/><path d="M52 -30 L156 -90" stroke="#F59E0B" stroke-width="20"/><path d="M52 30 L156 90" stroke="#F59E0B" stroke-width="20"/><path d="M0 60 L0 180" stroke="#F59E0B" stroke-width="20"/><path d="M-52 30 L-156 90" stroke="#F59E0B" stroke-width="20"/><path d="M-52 -30 L-156 -90" stroke="#F59E0B" stroke-width="20"/><path d="M0 -180 L156 -90 L156 90 L0 180 L-156 90 L-156 -90 Z" fill="none" stroke="#F59E0B" stroke-width="10" opacity="0.5"/></g></svg> AuditTrace WebUI <span class="chip">minimalist</span></h1>
+  <p class="subtitle">OIDC Authorization Code + PKCE → JWT → <code>/v1/chat/completions</code> probe + memory-layer backoffice (PR A endpoints).
+    See <code>webui/README.md</code>.</p>
+
+  <div class="panel">
+    <h2>Configuration</h2>
+    <label>Issuer (Keycloak realm base URL — without trailing slash)</label>
+    <input id="issuer" value="https://audittrace.allaboutdata.eu:30952/realms/audittrace">
+    <label>Client ID</label>
+    <input id="clientId" value="audittrace-webui">
+    <label>Redirect URI</label>
+    <input id="redirectUri" value="http://localhost:8765/">
+    <label>Scopes (space-separated). Add <code>memory:&lt;layer&gt;:write</code> to operate the Memory tab.</label>
+    <input id="scopes" value="openid audittrace:query audittrace:audit memory:episodic:read memory:procedural:read memory:conversational:read-own memory:semantic:read memory:episodic:write memory:procedural:write memory:semantic:write">
+    <label>Identity provider hint (Keycloak <code>kc_idp_hint</code> — pre-selects an IdP at login). Leave blank to show Keycloak's chooser.</label>
+    <input id="idpHint" value="" placeholder="e.g. google-test, entra-acme">
+    <label>Memory-server base URL (where /v1/chat/completions and /memory/* live)</label>
+    <input id="apiBase" value="https://audittrace.allaboutdata.eu:30952">
+    <label>Max output tokens (max_tokens — bump for summarisation prompts)</label>
+    <input id="maxTokens" type="number" min="1" max="32768" value="4096">
+    <p class="mt-12">
+      <button id="loginBtn">Sign in</button>
+      <button id="logoutBtn" class="secondary">Clear session</button>
+    </p>
+  </div>
+
+  <div class="panel hidden" id="tokenPanel">
+    <h2>Tokens <span id="tokenStatus" class="chip ok">received</span> <span id="userChip" class="chip"></span></h2>
+    <div id="accessTokenWrap">
+      <label>Access token (JWT)</label>
+      <textarea id="accessToken" readonly></textarea>
+    </div>
+    <label>Decoded claims</label>
+    <pre id="decodedClaims">—</pre>
+  </div>
+
+  <!-- Top-level tab nav -->
+  <div class="tabs hidden" id="topTabs">
+    <button data-tab="chat" class="active" id="tabChatBtn">Chat</button>
+    <button data-tab="memory">Memory</button>
+  </div>
+
+  <!-- ── Chat tab ─────────────────────────────────────────────────────── -->
+  <div id="tab-chat" class="tab-panel">
+    <div class="panel hidden" id="chatPanel">
+      <h2>Chat probe</h2>
+      <label>Prompt</label>
+      <textarea id="prompt">Reply with the single word: federated</textarea>
+      <p>
+        <button id="chatBtn">Send /v1/chat/completions</button>
+      </p>
+      <h2 class="mt-18">Response</h2>
+      <pre id="chatResponse">—</pre>
+    </div>
+  </div>
+
+  <!-- ── Memory tab ────────────────────────────────────────────────────── -->
+  <div id="tab-memory" class="tab-panel hidden">
+    <div class="panel">
+      <h2>Memory layer</h2>
+      <div class="pills" id="layerPills">
+        <button data-layer="episodic" class="active">Episodic (ADRs)</button>
+        <button data-layer="procedural">Procedural (SKILLs)</button>
+        <button data-layer="semantic">Semantic (vectors)</button>
+        <button data-layer="conversational">Conversational (your sessions)</button>
+      </div>
+      <div class="mem-toolbar">
+        <button id="memNewBtn">+ New</button>
+        <button id="memRefreshBtn" class="secondary">Refresh</button>
+        <label><input type="checkbox" id="memShowDeleted"> Include soft-deleted</label>
+        <span class="hidden" id="semanticCollectionWrap">
+          <label>Collection: <input type="text" id="semanticCollection" value=""></label>
+        </span>
+        <span class="grow"></span>
+        <span id="memCounts" class="chip"></span>
+      </div>
+      <table class="memory-list" id="memList">
+        <thead>
+          <tr>
+            <th>Key</th>
+            <th>Title</th>
+            <th>Modified (UTC)</th>
+            <th>By</th>
+            <th>Bytes</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <p id="memEmpty" class="subtitle hidden">No items.</p>
+    </div>
+
+    <div class="panel hidden" id="memDetailPanel">
+      <h2>Item detail <button id="memDetailClose" class="secondary small float-right">Close</button></h2>
+      <pre id="memDetailContent">—</pre>
+      <h2 class="mt-14">Manifest</h2>
+      <pre id="memDetailManifest">—</pre>
+    </div>
+
+    <!-- ── Upload, index, publish (ADR-048 PR-B5; SPEC webui corpus curator R4) ── -->
+    <!-- PDFs land in the quarantine prefix and return HTTP 202 with
+         a scan_id. Markdown goes through the synchronous path (HTTP 200,
+         stored in the caller's private tier). Each stored document can
+         then be indexed privately or published to the shared corpus. -->
+    <div class="panel" id="memPdfUploadPanel">
+      <h2>Upload, index and publish a document</h2>
+      <p class="subtitle">
+        PDF uploads land in <code>quarantine/&lt;user&gt;/&lt;scan_id&gt;/</code>
+        and return HTTP 202. Content-control's sibling pod scans them
+        and promotes clean files to <code>episodic/papers/</code>.
+        Status chip updates as the verdict consumer back-writes; a PDF can be
+        indexed only once it reads <code>scanned_clean</code> (until then: scan pending).
+        A markdown note is stored at once in your private tier.
+        <code>Publish to shared corpus</code> makes the document readable by every user
+        and needs the matching <code>memory:corpus:&lt;collection&gt;:write</code> scope
+        (a PDF needs <code>memory:corpus:ai_research_papers:write</code>);
+        without it the server answers 403 and the result chip shows its reason.
+      </p>
+      <div class="row">
+        <div>
+          <label>PDF or markdown file</label>
+          <input type="file" id="pdfUploadFile" accept="application/pdf,.pdf,.md,text/markdown">
+        </div>
+        <div>
+          <label>&nbsp;</label>
+          <button id="pdfUploadBtn">Upload</button>
+        </div>
+      </div>
+      <p id="pdfUploadMsg" class="err hidden"></p>
+      <table class="memory-list mt-12" id="pdfUploadList">
+        <thead>
+          <tr>
+            <th>Filename</th>
+            <th>scan_id</th>
+            <th>Status</th>
+            <th>Size</th>
+            <th>Index result</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <p id="pdfUploadEmpty" class="subtitle">No uploads in this session yet.</p>
+    </div>
+  </div>
+
+  <!-- ── Modal for new / edit ─────────────────────────────────────────── -->
+  <div id="memModalBg" class="modal-bg hidden">
+    <div class="modal">
+      <h3 id="memModalTitle">New item</h3>
+      <form id="memForm">
+        <div id="memFormFilenameWrap">
+          <label>Filename (e.g. <code>ADR-007.md</code>)</label>
+          <input type="text" id="memFormFilename" required>
+        </div>
+        <div class="hidden" id="memFormSemanticKeyWrap">
+          <div class="row">
+            <div>
+              <label>Collection</label>
+              <input type="text" id="memFormCollection" value="decisions">
+            </div>
+            <div>
+              <label>Document ID</label>
+              <input type="text" id="memFormDocumentId">
+            </div>
+          </div>
+        </div>
+        <div id="memFormTierWrap">
+          <label><input type="checkbox" id="memFormTierCorpus"> Publish to the shared corpus (tier corpus)</label>
+          <p class="tier-note" id="memFormTierNote"></p>
+        </div>
+        <label>Title (optional)</label>
+        <input type="text" id="memFormTitle">
+        <label id="memFormContentLabel">Content (markdown)</label>
+        <textarea class="min-h-220" id="memFormContent"></textarea>
+        <label class="hidden" id="memFormMetadataLabel">Metadata (optional JSON)</label>
+        <textarea class="hidden min-h-60" id="memFormMetadata"></textarea>
+        <p class="actions">
+          <button type="submit" id="memFormSubmit">Save</button>
+          <button type="button" id="memFormCancel" class="secondary">Cancel</button>
+        </p>
+        <p id="memFormError" class="err hidden"></p>
+      </form>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Activity log</h2>
+    <pre id="log">—</pre>
+  </div>
+
+<script>
+'use strict';
+
+// ── Tiny crypto helpers (Web Crypto API) ────────────────────────────────────
+const enc = new TextEncoder();
+function b64url(buf) {
+  return btoa(String.fromCharCode(...new Uint8Array(buf)))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function rand(n) {
+  const a = new Uint8Array(n);
+  crypto.getRandomValues(a);
+  return b64url(a);
+}
+async function sha256(s) {
+  return b64url(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+}
+
+// ── Activity log ─────────────────────────────────────────────────────────────
+const $ = (id) => document.getElementById(id);
+const logEl = $('log');
+let logBuf = [];
+function log(level, msg, extra) {
+  const ts = new Date().toISOString().slice(11, 19);
+  const line = `[${ts}] ${level.toUpperCase()} ${msg}` + (extra ? ` — ${extra}` : '');
+  logBuf.push(line);
+  logEl.textContent = logBuf.slice(-30).join('\n');
+}
+
+// ── Hosted mode (SPEC webui corpus curator R4c) ─────────────────────────────
+// Served from a non-localhost origin (the pod behind the front door) the page is
+// same-origin with Keycloak and the API, so every default follows location.origin,
+// the client is the dedicated curator client, and the raw token is never rendered.
+const HOSTED = !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+const HOSTED_CLIENT_ID = 'audittrace-curator';
+// The curator client has no chat scope (R1): asking for audittrace:query would be refused.
+const HOSTED_SCOPES = 'openid memory:episodic:read memory:procedural:read memory:semantic:read '
+  + 'memory:episodic:write memory:procedural:write memory:semantic:write '
+  + 'memory:corpus:decisions:write memory:corpus:skills:write '
+  + 'memory:corpus:semantic:write memory:corpus:ai_research_papers:write';
+function applyHostedDefaults() {
+  if (!HOSTED) return;
+  $('issuer').value = `${location.origin}/realms/audittrace`;
+  $('apiBase').value = location.origin;
+  $('redirectUri').value = `${location.origin}/curator/`;
+  $('clientId').value = HOSTED_CLIENT_ID;
+  $('scopes').value = HOSTED_SCOPES;
+}
+
+// ── Config + state ──────────────────────────────────────────────────────────
+function cfg() {
+  // max_tokens is read from a numeric input. The default (4096) is enough
+  // for a real summary of the largest documents in the memory layer.
+  const mt = parseInt($('maxTokens').value, 10);
+  return {
+    issuer:     $('issuer').value.replace(/\/+$/, ''),
+    clientId:   $('clientId').value,
+    redirect:   $('redirectUri').value,
+    scopes:     $('scopes').value,
+    idpHint:    $('idpHint').value.trim(),
+    apiBase:    $('apiBase').value.replace(/\/+$/, ''),
+    maxTokens:  Number.isFinite(mt) && mt > 0 ? mt : 4096,
+  };
+}
+
+// Use localStorage instead of sessionStorage — Firefox strict tracking protection
+// can wipe sessionStorage on cross-origin redirects (the OAuth flow round-trips
+// through Keycloak + Google), causing state-mismatch errors on return.
+// localStorage survives those redirects.
+const SS_NS = 'audittrace-webui:';
+const SS_get = (k) => localStorage.getItem(SS_NS + k);
+const SS_set = (k, v) => localStorage.setItem(SS_NS + k, v);
+const SS_clear = () => {
+  for (const k of Object.keys(localStorage)) {
+    if (k.startsWith(SS_NS)) localStorage.removeItem(k);
+  }
+};
+
+// ── JWT helpers ─────────────────────────────────────────────────────────────
+function decodeJwt(jwt) {
+  const parts = jwt.split('.');
+  if (parts.length < 2) return null;
+  const pad = (s) => s + '='.repeat((4 - s.length % 4) % 4);
+  return JSON.parse(atob(pad(parts[1].replace(/-/g, '+').replace(/_/g, '/'))));
+}
+function jwtScopes() {
+  const t = SS_get('access_token');
+  if (!t) return new Set();
+  const c = decodeJwt(t);
+  return new Set((c.scope || '').split(/\s+/).filter(Boolean));
+}
+function tokenIsValid(token) {
+  // Guard bootstrap restore: an `access_token` in localStorage from an old
+  // session is meaningless once `exp` has passed. Without this check the
+  // page shows "logged in" for an expired token until the first API call
+  // returns 401 — confusing and silent. 5s leeway covers the round-trip
+  // from the Date.now() snapshot to the first outbound request.
+  if (!token) return false;
+  const c = decodeJwt(token);
+  if (!c || !c.exp) return false;
+  return c.exp > (Date.now() / 1000) + 5;
+}
+function jwtUserLabel() {
+  const t = SS_get('access_token');
+  if (!t) return '';
+  const c = decodeJwt(t);
+  // Prefer human-readable claim; fall back to sub. Findings PR closed
+  // the gap where preferred_username was missing from the token.
+  return c.preferred_username || c.email || c.sub || '(no id)';
+}
+
+// ── Phase 1: kick off auth code + PKCE ──────────────────────────────────────
+$('loginBtn').addEventListener('click', async () => {
+  const c = cfg();
+  const verifier = rand(48);
+  const challenge = await sha256(verifier);
+  const state = rand(16);
+  SS_set('pkce_verifier', verifier);
+  SS_set('oidc_state', state);
+  SS_set('cfg', JSON.stringify(c));
+
+  const params = new URLSearchParams({
+    response_type: 'code',
+    client_id: c.clientId,
+    redirect_uri: c.redirect,
+    scope: c.scopes,
+    state,
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+  });
+  if (c.idpHint) params.set('kc_idp_hint', c.idpHint);
+
+  log('info', 'redirecting to Keycloak authorize endpoint', `idp_hint=${c.idpHint || '(none)'}`);
+  window.location.href = `${c.issuer}/protocol/openid-connect/auth?${params}`;
+});
+
+// ── Phase 2: handle callback ─────────────────────────────────────────────────
+async function handleCallback() {
+  const url = new URL(window.location.href);
+  const code = url.searchParams.get('code');
+  const state = url.searchParams.get('state');
+  const err = url.searchParams.get('error');
+  if (err) {
+    log('err', 'authorize endpoint returned error', `${err}: ${url.searchParams.get('error_description') || ''}`);
+    return;
+  }
+  if (!code) return;
+  if (state !== SS_get('oidc_state')) {
+    log('err', 'state mismatch — possible CSRF', `expected=${SS_get('oidc_state')} got=${state}`);
+    // Strip the dirty `?code=&state=` so a reload doesn't re-trigger the same
+    // mismatch forever. Without this the SPA wedges silently.
+    history.replaceState({}, '', window.location.pathname);
+    return;
+  }
+  const c = JSON.parse(SS_get('cfg'));
+  Object.assign($('issuer'), { value: c.issuer });
+  Object.assign($('clientId'), { value: c.clientId });
+  Object.assign($('redirectUri'), { value: c.redirect });
+  Object.assign($('scopes'), { value: c.scopes });
+  Object.assign($('idpHint'), { value: c.idpHint });
+  Object.assign($('apiBase'), { value: c.apiBase });
+
+  const verifier = SS_get('pkce_verifier');
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    client_id: c.clientId,
+    code,
+    redirect_uri: c.redirect,
+    code_verifier: verifier,
+  });
+
+  log('info', 'exchanging auth code for token at /token endpoint');
+  const r = await fetch(`${c.issuer}/protocol/openid-connect/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  const data = await r.json();
+  if (!r.ok) {
+    log('err', `token endpoint returned ${r.status}`, JSON.stringify(data));
+    history.replaceState({}, '', window.location.pathname);
+    return;
+  }
+  SS_set('access_token', data.access_token);
+  showToken(data.access_token);
+  // Strip the auth code from the URL so a refresh doesn't retry
+  history.replaceState({}, '', c.redirect);
+}
+
+// ── Phase 3: show + decode token ────────────────────────────────────────────
+function showToken(token) {
+  $('tokenPanel').classList.remove('hidden');
+  $('chatPanel').classList.remove('hidden');
+  $('topTabs').classList.remove('hidden');
+  $('accessTokenWrap').classList.toggle('hidden', HOSTED);
+  if (!HOSTED) $('accessToken').value = token;
+  const claims = decodeJwt(token);
+  $('decodedClaims').textContent = JSON.stringify(claims, null, 2);
+  $('userChip').textContent = jwtUserLabel();
+  log('ok', 'token received', `sub=${claims.sub} iss=${claims.iss}`);
+  applyScopeGuards();
+  // The Chat tab needs audittrace:query; without it the tab is hidden, not left to answer 403.
+  const canChat = jwtScopes().has('audittrace:query');
+  $('tabChatBtn').classList.toggle('hidden', !canChat);
+  if (!canChat) activateTab('memory');
+}
+
+// ── Phase 4: chat probe ──────────────────────────────────────────────────────
+$('chatBtn').addEventListener('click', async () => {
+  const token = SS_get('access_token');
+  if (!token) { log('err', 'no token — sign in first'); return; }
+  const c = cfg();
+  $('chatBtn').disabled = true;
+  $('chatResponse').textContent = '— in flight —';
+  log('info', 'POST /v1/chat/completions');
+  try {
+    const r = await fetch(`${c.apiBase}/v1/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        // X-Source identifies the calling client so the server's
+        // _detect_source picks "webui" instead of falling through
+        // to "unknown" (no UA marker matches a Mozilla string).
+        // session_id then starts with "webui-..." instead of
+        // "unknown-...".
+        'X-Source': 'webui',
+      },
+      body: JSON.stringify({
+        model: 'audittrace-default',
+        messages: [{ role: 'user', content: $('prompt').value }],
+        stream: false,
+        max_tokens: c.maxTokens,
+      }),
+    });
+    const data = await r.json();
+    $('chatResponse').textContent = JSON.stringify(data, null, 2);
+    log(r.ok ? 'ok' : 'err', `chat HTTP ${r.status}`,
+        r.ok ? `model=${data.model || '?'}` : (data.error?.message || ''));
+  } catch (e) {
+    console.error(e);
+    log('err', 'chat fetch threw', String(e));
+    $('chatResponse').textContent = String(e);
+  }
+  $('chatBtn').disabled = false;
+});
+
+// ── Logout / clear ───────────────────────────────────────────────────────────
+$('logoutBtn').addEventListener('click', () => {
+  SS_clear();
+  $('tokenPanel').classList.add('hidden');
+  $('chatPanel').classList.add('hidden');
+  $('topTabs').classList.add('hidden');
+  log('info', 'session cleared');
+});
+
+// ── Top-level tab switch ─────────────────────────────────────────────────────
+function activateTab(tab) {
+  for (const b of $('topTabs').querySelectorAll('button')) {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  }
+  $('tab-chat').classList.toggle('hidden', tab !== 'chat');
+  $('tab-memory').classList.toggle('hidden', tab !== 'memory');
+  if (tab === 'memory') memoryRefresh();
+}
+$('topTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-tab]');
+  if (!btn) return;
+  activateTab(btn.dataset.tab);
+});
+
+// ── Memory tab — state + helpers ────────────────────────────────────────────
+let memCurrentLayer = 'episodic';
+let memCurrentItems = [];
+
+async function memApi(method, path, body) {
+  const c = cfg();
+  const token = SS_get('access_token');
+  const headers = { 'Authorization': `Bearer ${token}` };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const r = await fetch(`${c.apiBase}${path}`, {
+    method, headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  let data;
+  try { data = await r.json(); } catch { data = null; }
+  if (!r.ok) {
+    const msg = (data && (data.detail || data.error?.message)) || `HTTP ${r.status}`;
+    throw new Error(msg);
+  }
+  return data;
+}
+
+function fmtUtcMs(ms) {
+  if (ms == null) return '—';
+  return new Date(ms).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, 'Z');
+}
+
+function applyScopeGuards() {
+  // Disable write/delete buttons in the Memory tab when the JWT lacks
+  // the matching memory:<layer>:write scope, so the operator gets
+  // visual feedback before clicking and doesn't paper over a 403.
+  // The conversational layer is read-only by design (sessions are
+  // produced by /v1/chat/completions; operators never create them).
+  const scopes = jwtScopes();
+  if (memCurrentLayer === 'conversational') {
+    $('memNewBtn').disabled = true;
+    $('memNewBtn').title = 'Conversational layer is read-only — sessions come from chat';
+    return;
+  }
+  const writeScope = `memory:${memCurrentLayer}:write`;
+  const canWrite = scopes.has(writeScope);
+  $('memNewBtn').disabled = !canWrite;
+  $('memNewBtn').title = canWrite ? '' : `JWT missing ${writeScope}`;
+}
+
+// Layer pill switcher
+$('layerPills').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-layer]');
+  if (!btn) return;
+  memCurrentLayer = btn.dataset.layer;
+  for (const b of $('layerPills').querySelectorAll('button')) {
+    b.classList.toggle('active', b === btn);
+  }
+  $('semanticCollectionWrap').classList.toggle('hidden', !(memCurrentLayer === 'semantic'));
+  // The conversational layer is RLS-scoped, read-only, and uses a
+  // different table shape (sessions, not key/title/bytes). Hide the
+  // include-deleted toggle since soft-delete doesn't apply to chat
+  // history.
+  $('memShowDeleted').parentElement.classList.toggle('hidden', !!(memCurrentLayer === 'conversational'));
+  applyScopeGuards();
+  memoryRefresh();
+});
+
+$('memRefreshBtn').addEventListener('click', () => memoryRefresh());
+$('memShowDeleted').addEventListener('change', () => memoryRefresh());
+$('semanticCollection').addEventListener('change', () => {
+  if (memCurrentLayer === 'semantic') memoryRefresh();
+});
+
+async function memoryRefresh() {
+  let path;
+  if (memCurrentLayer === 'conversational') {
+    path = '/memory/conversational?limit=100';
+  } else {
+    const includeDeleted = $('memShowDeleted').checked;
+    path = `/memory/${memCurrentLayer}?include_deleted=${includeDeleted}`;
+    if (memCurrentLayer === 'semantic') {
+      const col = $('semanticCollection').value.trim();
+      if (col) path += `&collection=${encodeURIComponent(col)}`;
+    }
+  }
+  log('info', `GET ${path}`);
+  $('memList').querySelector('tbody').innerHTML = '';
+  $('memEmpty').classList.add('hidden');
+  try {
+    const data = await memApi('GET', path);
+    memCurrentItems = data.items || [];
+    renderList(memCurrentItems);
+    $('memCounts').textContent = Number.isInteger(data.total) ? `${memCurrentItems.length} of ${data.total} item(s)` : `${memCurrentItems.length} item(s)`;
+  } catch (e) {
+    console.error(e);
+    log('err', `list ${memCurrentLayer} failed`, String(e));
+    $('memCounts').textContent = `error: ${e.message}`;
+  }
+}
+
+function renderList(items) {
+  const tbody = $('memList').querySelector('tbody');
+  const thead = $('memList').querySelector('thead tr');
+  tbody.innerHTML = '';
+
+  // Different layers expose different columns. Reset the header once
+  // per render so switching pills reformats the table.
+  if (memCurrentLayer === 'conversational') {
+    thead.innerHTML = `
+      <th>Session ID</th>
+      <th>Project</th>
+      <th>Date</th>
+      <th>Model</th>
+      <th>Summary</th>
+      <th></th>`;
+  } else {
+    // Episodic/procedural/semantic — show signature_status when
+    // present so the audit class is visible in the list itself
+    // (no per-row drill-down needed). ADR-052 + ADR-054 + #460 10-class
+    // taxonomy.
+    thead.innerHTML = `
+      <th>Key</th>
+      <th>Title</th>
+      <th>Modified (UTC)</th>
+      <th>By</th>
+      <th>Bytes</th>
+      <th>Signature</th>
+      <th></th>`;
+  }
+
+  if (!items.length) {
+    $('memEmpty').classList.remove('hidden');
+    return;
+  }
+  $('memEmpty').classList.add('hidden');
+
+  if (memCurrentLayer === 'conversational') {
+    for (const it of items) {
+      const tr = document.createElement('tr');
+      const sumExcerpt = (it.summary || '').slice(0, 80) +
+        (it.summary && it.summary.length > 80 ? '…' : '');
+      tr.innerHTML = `
+        <td class="key"><a href="#" data-key="${escapeAttr(it.id)}" class="memViewLink">${escapeHtml(it.id)}</a></td>
+        <td>${escapeHtml(it.project || '')}</td>
+        <td>${escapeHtml(it.date || '')}</td>
+        <td>${escapeHtml(it.model || '')}</td>
+        <td>${escapeHtml(sumExcerpt)}</td>
+        <td class="actions">${it.summarized_at ? '<span class="chip ok">summarised</span>' : '<span class="chip">live</span>'}</td>`;
+      tbody.appendChild(tr);
+    }
+    return;
+  }
+
+  const writeScope = `memory:${memCurrentLayer}:write`;
+  const canWrite = jwtScopes().has(writeScope);
+  for (const it of items) {
+    const tr = document.createElement('tr');
+    if (it.deleted_at_ms) tr.classList.add('deleted');
+    // Discovered items (S3 objects without a manifest row) have null
+    // ids and no authorship metadata. Mark them with a chip so the
+    // operator knows their first PUT/DELETE will create the manifest
+    // row.
+    const discoveredChip = it.discovered ? '<span class="chip">discovered</span>' : '';
+    const deletedChip = it.deleted_at_ms ? '<span class="chip warn">deleted</span>' : '';
+    const editable = canWrite && !it.deleted_at_ms;
+    tr.innerHTML = `
+      <td class="key"><a href="#" data-key="${escapeAttr(it.key)}" class="memViewLink">${escapeHtml(it.key)}</a> ${discoveredChip} ${deletedChip} ${tierChip(it.tier)}</td>
+      <td>${escapeHtml(it.title || '')}</td>
+      <td>${fmtUtcMs(it.modified_at_ms)}</td>
+      <td>${escapeHtml((it.modified_by_user_id || '').slice(0, 8))}${it.modified_by_user_id ? '…' : ''}</td>
+      <td>${it.size_bytes != null ? escapeHtml(it.size_bytes) : ''}</td>
+      <td>${signatureChip(it.signature_status)}</td>
+      <td class="actions">
+        <button class="small secondary" data-act="edit" data-key="${escapeAttr(it.key)}" ${editable ? '' : 'disabled'}>Edit</button>
+        <button class="small danger" data-act="delete" data-key="${escapeAttr(it.key)}" ${editable && !it.discovered ? '' : 'disabled'}>Delete</button>
+      </td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function escapeAttr(s) { return escapeHtml(s); }
+
+// Which tier a row lives in (SPEC webui corpus curator R4a). A row without a
+// tier key shows no chip rather than a guess.
+function tierChip(tier) {
+  if (tier == null || tier === '') return '';
+  if (tier === 'corpus') return '<span class="chip warn">corpus</span>';
+  return '<span class="chip">' + escapeHtml(tier) + '</span>';
+}
+
+// signature_status → coloured chip per the 10-class taxonomy (ADR-052
+// §1 + ADR-054 §1 + #460). PDFs not yet indexed (or non-PDF rows) carry a
+// null signature_status — show nothing rather than a misleading
+// "unknown" chip. Operational/runtime classes (check_skipped /
+// check_unavailable / check_failed / check_error) collapse to a neutral chip — the
+// audit class is "we couldn't verdict", not a verdict itself.
+function signatureChip(status) {
+  if (status == null) return '';
+  switch (status) {
+    case 'signed_valid':     return '<span class="chip sig-valid">signed_valid</span>';
+    case 'signed_invalid':   return '<span class="chip sig-invalid">signed_invalid</span>';
+    case 'signed_untrusted': return '<span class="chip sig-untrusted">signed_untrusted</span>';
+    case 'signed_expired':   return '<span class="chip sig-expired">signed_expired</span>';
+    case 'signed_tampered':  return '<span class="chip sig-tampered">signed_tampered</span>';
+    case 'none':             return '<span class="chip sig-none">unsigned</span>';
+    case 'check_skipped':
+    case 'check_unavailable':
+    case 'check_failed':
+    case 'check_error':
+      return '<span class="chip sig-runtime">' + escapeHtml(status) + '</span>';
+    default:
+      return '<span class="chip">' + escapeHtml(status) + '</span>';
+  }
+}
+
+$('memList').addEventListener('click', async (e) => {
+  const link = e.target.closest('a.memViewLink');
+  if (link) {
+    e.preventDefault();
+    return memoryView(link.dataset.key);
+  }
+  const btn = e.target.closest('button[data-act]');
+  if (!btn) return;
+  const act = btn.dataset.act;
+  const key = btn.dataset.key;
+  if (act === 'edit') return memoryOpenForm('edit', key);
+  if (act === 'delete') return memoryDelete(key);
+});
+
+async function memoryView(key) {
+  const path = `/memory/${memCurrentLayer}/${key}`;
+  log('info', `GET ${path}`);
+  try {
+    const data = await memApi('GET', path);
+    $('memDetailPanel').classList.remove('hidden');
+    if (memCurrentLayer === 'conversational') {
+      // Conversational read returns {session, interactions}; render
+      // the chat as a chronological log so it's immediately useful
+      // for debugging without forcing the operator to read raw JSON.
+      const lines = [];
+      lines.push(`Session: ${data.session.id}`);
+      lines.push(`Date:    ${data.session.date}`);
+      lines.push(`Model:   ${data.session.model || '?'}`);
+      lines.push(`Project: ${data.session.project || '—'}`);
+      if (data.session.summarized_at) {
+        lines.push(`Summary (${data.session.summarized_at}):\n  ${data.session.summary || '(empty)'}`);
+      }
+      lines.push('');
+      lines.push(`── ${data.interactions.length} interaction(s) ──`);
+      for (const it of data.interactions) {
+        lines.push('');
+        lines.push(`[${it.timestamp}] ${it.source || 'chat'} (${it.status || '?'})`);
+        if (it.duration_ms != null) lines.push(`  duration: ${it.duration_ms}ms`);
+        if (it.trace_id) lines.push(`  trace: ${it.trace_id}`);
+        if (it.prompt_tokens || it.completion_tokens) {
+          lines.push(`  tokens: prompt=${it.prompt_tokens || 0} completion=${it.completion_tokens || 0}`);
+        }
+        lines.push(`  USER: ${it.question || ''}`);
+        lines.push(`  ASSISTANT: ${it.answer || ''}`);
+        if (it.failure_class) lines.push(`  FAILURE: ${it.failure_class} — ${it.error_detail || ''}`);
+      }
+      $('memDetailContent').textContent = lines.join('\n');
+      $('memDetailManifest').textContent = JSON.stringify(data.session, null, 2);
+    } else {
+      $('memDetailContent').textContent = data.content || '';
+      $('memDetailManifest').textContent = JSON.stringify({
+        metadata: data.metadata,
+        manifest: data.manifest,
+      }, null, 2);
+    }
+  } catch (e) {
+    console.error(e);
+    log('err', `view ${key} failed`, String(e));
+  }
+}
+
+$('memDetailClose').addEventListener('click', () => {
+  $('memDetailPanel').classList.add('hidden');
+});
+
+async function memoryDelete(key) {
+  if (!confirm(`Soft-delete ${key}?\n\nThe S3 object / Chroma doc remains;\nthe manifest row is marked deleted.`)) return;
+  const path = `/memory/${memCurrentLayer}/${key}`;
+  log('info', `DELETE ${path}`);
+  try {
+    await memApi('DELETE', path);
+    log('ok', `deleted ${key}`);
+    memoryRefresh();
+  } catch (e) {
+    console.error(e);
+    log('err', `delete ${key} failed`, String(e));
+    alert(`Delete failed: ${e.message}`);
+  }
+}
+
+// ── New / Edit modal ─────────────────────────────────────────────────────────
+let memFormMode = 'new';   // 'new' | 'edit'
+let memFormEditKey = null; // key being edited (for PUT path)
+
+$('memNewBtn').addEventListener('click', () => memoryOpenForm('new'));
+
+function memoryOpenForm(mode, key) {
+  memFormMode = mode;
+  memFormEditKey = key || null;
+  $('memModalTitle').textContent = mode === 'new'
+    ? `New ${memCurrentLayer} item`
+    : `Edit ${memCurrentLayer}: ${key}`;
+  $('memFormError').classList.add('hidden');
+
+  // Layer-specific form shape: episodic + procedural use a filename;
+  // semantic uses (collection, document_id) and exposes a metadata box.
+  const isSemantic = memCurrentLayer === 'semantic';
+  $('memFormFilenameWrap').classList.toggle('hidden', !!(isSemantic));
+  $('memFormSemanticKeyWrap').classList.toggle('hidden', !(isSemantic));
+  $('memFormMetadataLabel').classList.toggle('hidden', !(isSemantic));
+  $('memFormMetadata').classList.toggle('hidden', !(isSemantic));
+  $('memFormContentLabel').textContent = isSemantic ? 'Text' : 'Content (markdown)';
+
+  // Tier switch (SPEC webui corpus curator R4a): a semantic New may be published to the
+  // shared corpus. A PUT keeps the stored tier and the file layers have no corpus tier
+  // (the server answers 400 there), so the switch is disabled with the reason in words.
+  const mayWriteCorpus = [...jwtScopes()].some(
+    (sc) => sc.startsWith('memory:corpus:') && sc.endsWith(':write'));
+  let tierNote = '';
+  if (!isSemantic) tierNote = 'The shared corpus exists on the Semantic layer only; the file layers refuse it.';
+  else if (mode !== 'new') tierNote = 'An edit keeps the tier the document already has.';
+  else if (!mayWriteCorpus) tierNote = 'This sign-in carries no corpus write scope; sign in as the curator to publish.';
+  $('memFormTierCorpus').checked = false;
+  $('memFormTierCorpus').disabled = tierNote !== '';
+  $('memFormTierNote').textContent = tierNote;
+
+  if (mode === 'new') {
+    $('memFormFilename').value = '';
+    $('memFormCollection').value = $('semanticCollection').value.trim() || 'decisions';
+    $('memFormDocumentId').value = '';
+    $('memFormTitle').value = '';
+    $('memFormContent').value = '';
+    $('memFormMetadata').value = '';
+    $('memFormFilename').readOnly = false;
+    $('memFormCollection').readOnly = false;
+    $('memFormDocumentId').readOnly = false;
+  } else {
+    if (isSemantic) {
+      const [col, ...rest] = key.split('/');
+      $('memFormCollection').value = col;
+      $('memFormDocumentId').value = rest.join('/');
+      $('memFormCollection').readOnly = true;
+      $('memFormDocumentId').readOnly = true;
+    } else {
+      $('memFormFilename').value = key;
+      $('memFormFilename').readOnly = true;
+    }
+    // Pre-fill via the read endpoint so editing isn't blind
+    memApi('GET', `/memory/${memCurrentLayer}/${key}`)
+      .then(doc => {
+        $('memFormContent').value = doc.content || '';
+        if (doc.manifest && doc.manifest.title) $('memFormTitle').value = doc.manifest.title;
+      })
+      .catch((e) => { console.error(e); log('err', `prefill ${key} failed`, String(e)); });
+  }
+  $('memModalBg').classList.remove('hidden');
+}
+
+$('memFormCancel').addEventListener('click', () => $('memModalBg').classList.add('hidden'));
+
+$('memForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const isSemantic = memCurrentLayer === 'semantic';
+  const title = $('memFormTitle').value || null;
+  const content = $('memFormContent').value;
+
+  let path; let method; let body;
+  try {
+    if (isSemantic) {
+      const collection = $('memFormCollection').value.trim();
+      const documentId = $('memFormDocumentId').value.trim();
+      if (!collection || !documentId) throw new Error('collection and document_id are required');
+      let metadata = null;
+      const metaRaw = $('memFormMetadata').value.trim();
+      if (metaRaw) {
+        try { metadata = JSON.parse(metaRaw); }
+        catch { throw new Error('metadata is not valid JSON'); }
+      }
+      if (memFormMode === 'new') {
+        path = '/memory/semantic';
+        method = 'POST';
+        body = { collection, document_id: documentId, text: content, title, metadata };
+        if ($('memFormTierCorpus').checked) body.tier = 'corpus';
+      } else {
+        path = `/memory/semantic/${collection}/${documentId}`;
+        method = 'PUT';
+        body = { text: content, title, metadata };
+      }
+    } else {
+      const filename = $('memFormFilename').value.trim();
+      if (!filename) throw new Error('filename is required');
+      if (memFormMode === 'new') {
+        path = `/memory/${memCurrentLayer}`;
+        method = 'POST';
+        body = { filename, content, title };
+      } else {
+        path = `/memory/${memCurrentLayer}/${filename}`;
+        method = 'PUT';
+        body = { content, title };
+      }
+    }
+    log('info', `${method} ${path}`);
+    await memApi(method, path, body);
+    log('ok', `${memFormMode} ${memCurrentLayer} ok`);
+    $('memModalBg').classList.add('hidden');
+    memoryRefresh();
+  } catch (err) {
+    console.error(err);
+    $('memFormError').classList.remove('hidden');
+    $('memFormError').textContent = err.message;
+    log('err', `form submit failed`, String(err));
+  }
+});
+
+// ── Upload, index, publish (ADR-048 PR-B5; SPEC webui corpus curator R4b) ───
+// Closed-set chip mapping per migration 012's scan_status enum.
+const SCAN_STATUS_CHIPS = {
+  'pending_scan':       { cls: 'scan-pending',      label: 'pending_scan' },
+  'scanning':           { cls: 'scan-scanning',     label: 'scanning' },
+  'scanned_clean':      { cls: 'scan-clean',        label: 'scanned_clean' },
+  'rejected_malware':   { cls: 'scan-rejected',     label: 'rejected_malware' },
+  'scan_failed':        { cls: 'scan-failed',       label: 'scan_failed' },
+  'scan_unrecoverable': { cls: 'scan-unrecoverable', label: 'scan_unrecoverable' },
+};
+
+// In-session list of uploads: {id, scan_id, filename, kind, status, size_bytes,
+// key, result, busy}. `kind` is 'pdf' (quarantine, 202, id = scan_id) or 'markdown'
+// (stored at once, id = its private key). Lives only in the browser tab; the
+// backing truth is memory_items in Postgres. `key` is what /memory/index takes.
+let uploads = [];
+
+function renderScanChip(status) {
+  const entry = SCAN_STATUS_CHIPS[status] || { cls: 'warn', label: status || '—' };
+  return `<span class="chip ${entry.cls}">${escapeHtml(entry.label)}</span>`;
+}
+
+function renderStatusChip(item) {
+  return item.kind === 'markdown' ? '<span class="chip ok">stored</span>' : renderScanChip(item.status);
+}
+
+// What the server's index route takes: a bucket-relative key. The scan row's
+// object_uri is s3://BUCKET/KEY after promotion.
+function bucketRelativeKey(uri) {
+  const text = String(uri || '');
+  return text.startsWith('s3://') ? text.slice(5).split('/').slice(1).join('/') : text;
+}
+
+function indexableUpload(item) {
+  return Boolean(item.key) && !item.busy && (item.kind === 'markdown' || item.status === 'scanned_clean');
+}
+
+function holdReason(item) {
+  if (item.busy) return 'request in flight';
+  if (item.kind === 'markdown') return '';
+  if (item.status === 'pending_scan' || item.status === 'scanning') return 'scan pending';
+  if (item.status === 'scanned_clean') return item.key ? '' : 'no stored key yet: poll again';
+  return `not publishable: ${item.status || 'unknown status'}`;
+}
+
+function renderResultChip(result) {
+  if (!result) return '';
+  const cls = result.ok ? 'ok' : 'err';
+  return `<span class="chip ${cls}">${escapeHtml(result.text)}</span>`;
+}
+
+function renderUploadList() {
+  const tbody = document.querySelector('#pdfUploadList tbody');
+  tbody.innerHTML = '';
+  $('pdfUploadEmpty').classList.toggle('hidden', !!(uploads.length));
+  for (const item of uploads) {
+    const tr = document.createElement('tr');
+    const hold = indexableUpload(item) ? '' : `disabled title="${escapeAttr(holdReason(item))}"`;
+    const pollHidden = item.kind === 'pdf' ? '' : 'hidden';
+    tr.innerHTML = `
+      <td><code>${escapeHtml(item.filename)}</code></td>
+      <td><code class="scan-id">${escapeHtml(item.scan_id || '—')}</code></td>
+      <td>${renderStatusChip(item)}</td>
+      <td>${escapeHtml(item.size_bytes ?? '—')}</td>
+      <td>${renderResultChip(item.result)}</td>
+      <td class="actions">
+        <button class="secondary small ${pollHidden}" data-up="poll" data-id="${escapeAttr(item.id)}">Poll</button>
+        <button class="secondary small" data-up="index" data-id="${escapeAttr(item.id)}" ${hold}>Index (private)</button>
+        <button class="small" data-up="publish" data-id="${escapeAttr(item.id)}" ${hold}>Publish to shared corpus</button>
+      </td>
+    `;
+    tbody.appendChild(tr);
+  }
+}
+
+function setUploadMessage(text) {
+  $('pdfUploadMsg').textContent = text;
+  $('pdfUploadMsg').classList.toggle('hidden', text === '');
+}
+
+async function uploadDocument() {
+  const file = $('pdfUploadFile').files[0];
+  if (!file) {
+    log('warn', 'upload', 'no file selected');
+    setUploadMessage('Choose a file first.');
+    return;
+  }
+  setUploadMessage('');
+  const form = new FormData();
+  form.append('file', file, file.name);
+  const c = cfg();
+  const token = SS_get('access_token');
+  const url = `${c.apiBase}/memory/upload?layer=episodic`;
+  let r;
+  try {
+    r = await fetch(url, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${token}` },
+      body: form,
+    });
+  } catch (err) {
+    console.error(err);
+    log('err', 'upload network failure', String(err));
+    setUploadMessage(`Upload failed: ${err.message}`);
+    return;
+  }
+  let body;
+  try { body = await r.json(); } catch { body = null; }
+  let added;
+  if (r.status === 202 && body && body.scan_id) {
+    added = {
+      id: body.scan_id,
+      scan_id: body.scan_id,
+      filename: file.name,
+      kind: 'pdf',
+      status: body.status || 'pending_scan',
+      size_bytes: body.size_bytes ?? file.size,
+      key: null,
+      result: null,
+      busy: false,
+    };
+  } else if (r.status === 200 && body && body.key) {
+    added = {
+      id: body.key,
+      scan_id: '',
+      filename: file.name,
+      kind: 'markdown',
+      status: 'stored',
+      size_bytes: body.size_bytes ?? file.size,
+      key: body.key,
+      result: null,
+      busy: false,
+    };
+  } else {
+    const detail = (body && (body.detail || JSON.stringify(body))) || `HTTP ${r.status}`;
+    log('err', 'upload failed', `status=${r.status} detail=${detail}`);
+    setUploadMessage(`Upload refused (HTTP ${r.status}): ${detail}`);
+    return;
+  }
+  uploads = [added, ...uploads.filter((u) => u.id !== added.id)];
+  renderUploadList();
+  log('ok', 'upload accepted', `id=${added.id} status=${added.status}`);
+  // PDFs: auto-poll once after ~1s — usually enough for a clean PDF in dev.
+  if (added.kind === 'pdf') setTimeout(() => pollScanStatus(added.id), 1000);
+}
+
+async function pollScanStatus(id) {
+  const item = uploads.find((u) => u.id === id);
+  if (!item || item.kind !== 'pdf') return;
+  try {
+    const data = await memApi('GET', `/memory/upload/status?scan_id=${encodeURIComponent(item.scan_id)}`);
+    item.status = data.status;
+    item.key = data.status === 'scanned_clean' ? bucketRelativeKey(data.object_uri) : null;
+    renderUploadList();
+    log('info', 'scan status', `scan_id=${item.scan_id} status=${data.status}`);
+  } catch (err) {
+    console.error(err);
+    log('err', 'scan status fetch failed', String(err));
+  }
+}
+
+// POST /memory/index?file=KEY[&promote=corpus] on the caller's own stored key: R2. The
+// answer carries status, tier and the chunk count; a refusal shows the server's
+// detail (403 names the missing scope). A publish whose answer does not say
+// tier corpus is reported as a failure, never as a success.
+async function indexUpload(id, publish) {
+  const item = uploads.find((u) => u.id === id);
+  if (!item || !indexableUpload(item)) {
+    log('warn', 'index', 'nothing to index yet');
+    return;
+  }
+  let target = `/memory/index?file=${encodeURIComponent(item.key)}`;
+  if (publish) target += '&promote=corpus';
+  log('info', `POST ${target}`);
+  item.busy = true;
+  item.result = null;
+  renderUploadList();
+  try {
+    const res = await memApi('POST', target);
+    if (publish && res.tier !== 'corpus') {
+      throw new Error(`publish was not confirmed: the server reports tier ${res.tier}`);
+    }
+    item.result = { ok: true, text: `${res.status}, tier ${res.tier}, ${res.total_chunks} chunk(s)` };
+    log('ok', `${publish ? 'published' : 'indexed'} ${item.filename}`, `tier=${res.tier}`);
+  } catch (err) {
+    console.error(err);
+    item.result = { ok: false, text: err.message };
+    log('err', `${publish ? 'publish' : 'index'} ${item.filename} failed`, String(err));
+  }
+  item.busy = false;
+  renderUploadList();
+}
+
+$('pdfUploadList').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-up]');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  if (btn.dataset.up === 'poll') return pollScanStatus(id);
+  return indexUpload(id, btn.dataset.up === 'publish');
+});
+$('pdfUploadBtn').addEventListener('click', uploadDocument);
+renderUploadList();
+
+// ── Bootstrap ────────────────────────────────────────────────────────────────
+const existing = SS_get('access_token');
+if (existing && tokenIsValid(existing)) {
+  showToken(existing);
+} else if (existing) {
+  // Stored token but `exp` has passed — clear it before the UI shows the
+  // logged-in state. Forces a fresh sign-in instead of a silent 401 on
+  // the next API call.
+  const claims = decodeJwt(existing);
+  log('info', 'stored token expired — clearing, re-login required',
+      `exp=${claims?.exp} now=${Math.floor(Date.now() / 1000)}`);
+  SS_clear();
+}
+applyHostedDefaults();
+log('info', 'webui ready', `now=${new Date().toISOString()}`);
+handleCallback();
+</script>
+</body>
+</html>

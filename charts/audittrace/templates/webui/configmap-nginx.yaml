@@ -1,0 +1,56 @@
+{{- if .Values.webui.enabled }}
+{{- /*
+  SPEC webui corpus curator R5 -- the nginx server block of the hosted page.
+
+  The Content-Security-Policy carries the sha256 of the page's one inline script and one style
+  block, read from files/webui/csp-hashes.json (written by `make webui-chart-sync`, never typed by
+  hand): no inline script or style can run except the shipped ones, nothing loads from another
+  origin, and the page may talk to its own origin only (connect-src 'self': the API and Keycloak are
+  same-origin behind the front door). Every header uses `always`, so the 404 answers carry them too.
+  add_header sits at server level and no location sets its own, so every response inherits them.
+
+  Logs go to stdout and stderr only (decision: errors to the logger, never to disk); the pod has no
+  volume besides ConfigMaps and an emptyDir for nginx's temp files.
+*/ -}}
+{{- $hashes := .Files.Get "files/webui/csp-hashes.json" | fromJson }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-webui-nginx
+  labels:
+    {{- include "audittrace.labels" . | nindent 4 }}
+    app.kubernetes.io/component: webui
+data:
+  default.conf: |
+    server {
+        listen {{ .Values.webui.port }};
+        server_name _;
+        server_tokens off;
+        access_log /dev/stdout;
+        error_log /dev/stderr warn;
+
+        add_header Content-Security-Policy "default-src 'none'; script-src '{{ $hashes.script }}'; style-src '{{ $hashes.style }}'; connect-src 'self'; img-src 'self' data:; font-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header Cache-Control "no-store" always;
+
+        # Liveness and readiness (kubelet only: the VirtualService never routes this path here).
+        location = /healthz {
+            access_log off;
+            default_type text/plain;
+            return 200 "ok";
+        }
+
+        # The page. The VirtualService sends /curator/ here; nothing else is served.
+        location = /curator/ {
+            alias /usr/share/nginx/html/index.html;
+            default_type text/html;
+            charset utf-8;
+        }
+
+        location / {
+            return 404;
+        }
+    }
+{{- end }}

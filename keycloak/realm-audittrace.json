@@ -728,8 +728,6 @@
       "serviceAccountsEnabled": false,
       "protocol": "openid-connect",
       "redirectUris": [
-        "https://audittrace.local/oauth2/callback",
-        "https://audittrace.local:30952/oauth2/callback",
         "http://localhost:8765/"
       ],
       "webOrigins": [
@@ -1098,6 +1096,74 @@
   ],
   "identityProviders": [],
   "identityProviderMappers": [],
+  "roles": {
+    "realm": [
+      {
+        "name": "audittrace-admin",
+        "description": "Holders may obtain the audittrace:admin scope (SPEC webui corpus curator ADDENDUM-1 A1-R3). Given by runbook to named operators; never by the chart to a person."
+      },
+      {
+        "name": "corpus-curator",
+        "description": "Holders may obtain the memory:corpus:<collection>:read|write scopes (SPEC webui corpus curator R1). Given by runbook to ONE named curator; never by the chart to a person."
+      }
+    ]
+  },
+  "scopeMappings": [
+    {
+      "clientScope": "audittrace:admin",
+      "roles": [
+        "audittrace-admin"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:decisions:read",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:decisions:write",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:skills:read",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:skills:write",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:semantic:read",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:semantic:write",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:ai_research_papers:read",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:ai_research_papers:write",
+      "roles": [
+        "corpus-curator"
+      ]
+    }
+  ],
   "users": [
     {
       "username": "demo-user",
@@ -1108,6 +1174,16 @@
       "email": "demo-user@example.invalid",
       "realmRoles": [
         "default-roles-audittrace"
+      ]
+    },
+    {
+      "username": "service-account-admin-client",
+      "enabled": true,
+      "serviceAccountClientId": "admin-client",
+      "realmRoles": [
+        "default-roles-audittrace",
+        "audittrace-admin",
+        "corpus-curator"
       ]
     }
   ],

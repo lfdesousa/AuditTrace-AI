@@ -2,7 +2,7 @@
        docker-build docker-run k8s-build k8s-install k8s-upgrade k8s-status k8s-template \
        deploy-preflight verify-deploy lock lock-check lock-freshness lock-upgrade gate-venv lint-ruff check-pr-body check-pr-body-draft \
        token-guard sync-dashboards check-dashboard-drift check-retention-drift integration \
-       release-bump-files release release-cut
+       release-bump-files release release-cut webui-chart-sync
 
 # LC-9 TEST-PG-PARITY-18 -- the ONE Postgres image for test/CI (prod parity,
 # PG 18.3). Single definition: scripts/ci/pg_image.mk, `include`d (no external
@@ -223,6 +223,9 @@ k8s-build: docker-build ## Build + push to local k3s registry. Honors TAG=... en
 	docker tag audittrace-ai:latest localhost:5000/audittrace/memory-server:$$_TAG && \
 	docker push localhost:5000/audittrace/memory-server:$$_TAG && \
 	echo "pushed localhost:5000/audittrace/memory-server:$$_TAG"
+
+webui-chart-sync: ## SPEC webui corpus curator R5: copy webui/index.html into the chart (files/webui/) and write the two CSP hashes the nginx ConfigMap serves. Run after ANY change to webui/index.html, then commit the three files together (tests/test_chart_webui_curator.py C6/C9 fail otherwise).
+	@python3 scripts/webui_chart_sync.py
 
 k8s-deps: ## Update Helm chart dependencies (Bitnami subcharts)
 	@helm dependency update $(CHART_DIR)

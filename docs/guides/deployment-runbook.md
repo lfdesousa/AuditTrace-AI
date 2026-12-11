@@ -469,6 +469,50 @@ ConfigMap but missing in Vault`), re-run `make k8s-bootstrap-secrets`
 and re-verify. This is the failure mode that cost half a session day on
 2026-05-03 — the umbrella + drift-guard pair makes it self-healing.
 
+### Realm roles for admin and corpus-curator scopes (before the upgrade that adds them)
+
+From this release, two realm roles gate scopes in the `audittrace` realm. Keycloak
+issues a gated scope only to a user who holds the role; a user without it still logs
+in, gets a token WITHOUT that scope, and the server answers its usual `403` on the
+routes that need it. There is no login error.
+
+| Role | Gates | Held by |
+|---|---|---|
+| `audittrace-admin` | `audittrace:admin` | the `admin-client` service account (given by the chart), plus whoever you add |
+| `corpus-curator` | the eight `memory:corpus:{decisions,skills,semantic,ai_research_papers}:{read,write}` scopes | the `admin-client` service account (given by the chart), plus whoever you add |
+
+**Before the upgrade (one time, in the Keycloak admin console).** Create the realm
+role `audittrace-admin` and give it to your own user. The hook Job then finds the role
+and does not recreate it. If you skip this, your next login or refresh carries no
+`audittrace:admin` until the role is given. No person's identity is written into the
+chart or the realm file.
+
+**Tokens issued before the gate keep the scope until they expire.** An access token
+issued before the upgrade still carries `audittrace:admin`, for up to 86400 s (the
+realm's default access-token lifetime, unchanged). Removing a role, logging a user
+out, or setting the realm's not-before date does NOT cut such a token at the memory
+server, because the server checks the signature against its cached signing keys and
+does not ask Keycloak about the token. The window closes by itself.
+
+**Optional immediate cut (your decision; nothing automates it).** Rotate the realm's
+RS256 signing key: add a key provider with a higher priority, then DISABLE the old key
+(making it passive is not enough). After the old key is disabled:
+
+- the admin routes refuse an old token within 300 s, or at once after a completed
+  restart of the `audittrace-memory-server` Deployment;
+- on the other routes an old token can keep its admin scope for up to 600 s with no
+  restart, and for up to 300 s after a completed restart, because validated identities
+  are cached in Redis for up to 300 s and a restart does not clear Redis;
+- for an immediate cut there too, once no pod holds the old key (restart completed, or
+  300 s after disabling), delete the Redis keys matching `audittrace:token:*` on the
+  release's Redis with your own Redis credential. Order matters: a flush while a pod
+  still holds the old key can be undone by the next cold-path acceptance. Delete only
+  that prefix, never the whole database. Nobody is logged out; each still-valid token
+  pays one signature check.
+
+Cost of the rotation: every access token signed by the old key dies, for every user
+and client; they obtain new ones at the next login or refresh.
+
 ### Day-2 operations
 
 ```bash

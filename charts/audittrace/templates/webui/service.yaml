@@ -1,0 +1,18 @@
+{{- if .Values.webui.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-webui
+  labels:
+    {{- include "audittrace.labels" . | nindent 4 }}
+    app.kubernetes.io/component: webui
+spec:
+  selector:
+    {{- include "audittrace.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: webui
+  ports:
+    - name: http
+      port: {{ .Values.webui.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

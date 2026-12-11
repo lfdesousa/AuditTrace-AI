@@ -596,6 +596,22 @@ install / upgrade.
 {{- end -}}
 
 {{/*
+audittrace.webuiOrigin -> webui.publicOrigin, validated. The hosted curator page's
+origin is registered as an exact redirect URI of the `audittrace-curator` client
+and as its web origin, so it must be an https origin and nothing else: no path,
+no trailing slash, no wildcard, no userinfo. Fails the render otherwise (a wrong
+origin would silently register a wrong URI). Callers include it only when
+webui.enabled.
+*/}}
+{{- define "audittrace.webuiOrigin" -}}
+{{- $origin := .Values.webui.publicOrigin | default "" -}}
+{{- if not (regexMatch "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$" $origin) -}}
+  {{- fail (printf "webui.publicOrigin must be an https origin like https://host[:port] (no path, no trailing slash), got %q" $origin) -}}
+{{- end -}}
+{{- $origin -}}
+{{- end -}}
+
+{{/*
 console.librechat.models -> the JSON list rendered as the custom endpoint's
 `models.default`. The proxy forwards the model name unchanged (ADR-024), so a
 deployment fronting a hosted API names that API's model here. Fail closed on

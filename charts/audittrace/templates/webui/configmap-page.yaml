@@ -1,0 +1,15 @@
+{{- if .Values.webui.enabled }}
+# SPEC webui corpus curator R5 -- the page, byte for byte webui/index.html.
+# The chart copy is refreshed by `make webui-chart-sync`; tests/test_chart_webui_curator.py
+# (C6) fails when it differs from webui/index.html.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-webui-page
+  labels:
+    {{- include "audittrace.labels" . | nindent 4 }}
+    app.kubernetes.io/component: webui
+data:
+  index.html: |
+    {{- .Files.Get "files/webui/index.html" | nindent 4 }}
+{{- end }}

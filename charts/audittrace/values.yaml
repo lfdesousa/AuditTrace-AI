@@ -889,9 +889,12 @@ keycloak:
   # a stricter deployment profile can override `devRedirectUris: []` /
   # `devWebOrigins: []` to drop the dev entries entirely.
   webui:
-    redirectUris:
-      - "https://audittrace.local/oauth2/callback"
-      - "https://audittrace.local:30952/oauth2/callback"
+    # OIDC-REDIRECT-URI-DRIFT (SPEC webui corpus curator R6): no page is served
+    # at the old https `/oauth2/callback` paths (no route answers them), so they
+    # are no longer registered. The hosted page logs in through the dedicated
+    # `audittrace-curator` client (see the top-level `webui:` block); this
+    # client keeps the local-dev page only (`devRedirectUris`).
+    redirectUris: []
     devRedirectUris:
       - "http://localhost:8765/"
     webOrigins:
@@ -1691,6 +1694,33 @@ vault:
   ui:
     enabled: true
     serviceType: ClusterIP
+
+# -- Hosted curator page (SPEC webui corpus curator R5) -------------------------
+# The memory back-office page (webui/index.html) served by an unprivileged nginx
+# pod at <publicOrigin>/curator/, same origin as the API and Keycloak. Off by
+# default: enabled adds EXACTLY a Deployment, Service, ServiceAccount, two
+# ConfigMaps and one AuthorizationPolicy, one `/curator/` route in the memory
+# VirtualService, and the `audittrace-curator` Keycloak client (realm file + hook).
+# The page is files/webui/index.html, byte-equal to webui/index.html; refresh it,
+# and the two CSP hashes in files/webui/csp-hashes.json, with `make webui-chart-sync`.
+webui:
+  enabled: false
+  # The front-door origin the page is served from, exactly `https://host[:port]`
+  # (no path, no trailing slash). Required when enabled; there is no default
+  # because a wrong origin would register a wrong redirect URI.
+  publicOrigin: ""
+  # Digest-pinned (index digest of docker.io/nginxinc/nginx-unprivileged:1.29-alpine,
+  # amd64 + arm64). A rig with closed egress must side-load this image.
+  image: "docker.io/nginxinc/nginx-unprivileged@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6"
+  port: 8080
+  replicas: 1
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
 
 # -- Audited image generation (IMAGES-AUDITED) ---------------------------------
 # POST /v1/images/generations through the audited path. Disabled by default: no
