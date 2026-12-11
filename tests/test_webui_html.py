@@ -620,3 +620,14 @@ def test_readme_documents_the_removal_runbook() -> None:
     assert "## Removing a wrongly published document" in text
     assert "DELETE /memory/semantic/{collection}/{document_id}" in text
     assert "audittrace:audit" in text
+
+
+def test_readme_trust_model_describes_both_modes_and_the_real_storage() -> None:
+    """The trust model names hosted mode and ``localStorage``, not a stale local-only claim."""
+    text = " ".join(WEBUI_README.read_text(encoding="utf-8").split())
+    section = text[text.index("## Trust model + scope") :]
+    section = section[: section.index("## Configuration")]
+    assert "Hosted" in section and "audittrace-curator" in section
+    assert "Storage: `localStorage`, not `sessionStorage`" in section
+    assert "Localhost-only" not in section
+    assert "No persistence beyond sessionStorage" not in section
