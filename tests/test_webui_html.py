@@ -189,15 +189,42 @@ def _input(source: str, element_id: str) -> dict[str, str | None]:
     return found[0]
 
 
+# One case-insensitive pattern for every script block, whatever its attributes.
+_SCRIPT_BLOCK = re.compile(
+    r"<script\b[^>]*>(.*?)</script[^>]*>", re.DOTALL | re.IGNORECASE
+)
+_SCRIPT_OPEN = re.compile(r"<script\b", re.IGNORECASE)
+_SCRIPT_CLOSE = re.compile(r"</script\b", re.IGNORECASE)
+
+
 def _script_lines(source: str) -> list[str]:
-    blocks = re.findall(r"<script>(.*?)</script>", source, re.DOTALL)
+    blocks = _SCRIPT_BLOCK.findall(source)
     assert len(blocks) == 1, f"expected one inline script, got {len(blocks)}"
     return [line.strip() for line in blocks[0].splitlines()]
 
 
+def test_page_holds_exactly_one_bare_script_block(webui_source: str) -> None:
+    """Every script pin reads the one ``<script>`` block, so no other shape may exist.
+
+    A second block written ``<SCRIPT>`` or ``<script type="module">`` would
+    escape each pin that reads the script text; this pin refuses any opening
+    or closing script tag of any case or attributes beyond one bare pair.
+    """
+    opens = _SCRIPT_OPEN.findall(webui_source)
+    closes = _SCRIPT_CLOSE.findall(webui_source)
+    assert len(opens) == 1 and webui_source.count("<script>") == 1, (
+        "the page must hold exactly one opening script tag, in the exact form "
+        f"<script> (found {len(opens)} of any shape, {webui_source.count('<script>')} bare)"
+    )
+    assert len(closes) == 1 and webui_source.count("</script>") == 1, (
+        "the page must hold exactly one closing script tag, in the exact form "
+        f"</script> (found {len(closes)} of any shape, {webui_source.count('</script>')} bare)"
+    )
+
+
 def _function_lines(source: str, header: str) -> list[str]:
     """The lines of a top-level function, from its header to its closing brace."""
-    lines = re.findall(r"<script>(.*?)</script>", source, re.DOTALL)[0].splitlines()
+    lines = _SCRIPT_BLOCK.findall(source)[0].splitlines()
     assert lines.count(header) == 1, f"expected one {header!r}"
     start = lines.index(header)
     end = lines.index("}", start)
