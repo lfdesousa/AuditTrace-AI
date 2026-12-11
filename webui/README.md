@@ -116,6 +116,20 @@ exposes.
 | `401 Unauthorized — Invalid issuer` | The token's `iss` claim isn't in `AUDITTRACE_KEYCLOAK_ISSUER_EXTRAS`. Double-check the chart's value matches the public Keycloak URL. |
 | Chat probe shows CORS error | `webOrigins` on the client doesn't include `http://localhost:8765`. The realm ships with this in webOrigins; if missing, re-apply via kcadm. |
 
+## Look and screenshots
+
+The page uses the console's colours (`webui/console-palette.json` holds the values and the
+fork commit they came from): light by default, dark when the operating system asks for it
+(`prefers-color-scheme`; there is no toggle). The font is `Inter` where it is installed and
+the system face elsewhere; the page loads no font file. The header shows the allaboutdata.eu
+logo as an inline SVG, and the same SVG is the tab icon (`data:` URI): nothing is fetched.
+`tests/test_webui_style.py` and `tests/test_webui_logo.py` pin all of this.
+To re-render the screenshots in `docs/images/webui-style/` (headless Firefox; the script checks
+its colour-scheme emulation first and refuses otherwise):
+
+    python -m scripts.webui_screenshots --ref origin/main --name before
+    python -m scripts.webui_screenshots
+
 ## Cross-references
 
 - ADR-042 — OIDC Authorization Code + PKCE (the design pattern)
