@@ -349,6 +349,13 @@ CLOSED_INTERPOLATIONS = {
     "editable ? '' : 'disabled'",
     "editable && !it.discovered ? '' : 'disabled'",
 }
+ESCAPE_HTML_BODY = [
+    "function escapeHtml(s) {",
+    "return String(s == null ? '' : s)",
+    ".replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')",
+    ".replace(/\"/g, '&quot;').replace(/'/g, '&#39;');",
+    "}",
+]
 ESCAPE_REPLACEMENTS = [
     ("&", "&amp;"),
     ("<", "&lt;"),
@@ -485,7 +492,14 @@ def test_escape_helper_replaces_the_five_html_characters(webui_source: str) -> N
     assert out == ("&lt;img src=x onerror=&quot;a&amp;b&quot; title=&#39;t&#39;&gt;"), (
         out
     )
-    assert "return String(s == null ? '' : s)" in " ".join(body)
+    assert body == ESCAPE_HTML_BODY, f"escapeHtml body changed: {body}"
+    assert (
+        sum(
+            bool(re.match(r"(?:const|let|var)?\s*escape(?:Html|Attr)\s*=[^=]", line))
+            for line in _script_lines(webui_source)
+        )
+        == 0
+    ), "escapeHtml or escapeAttr is reassigned"
     assert "function escapeAttr(s) { return escapeHtml(s); }" in _script_lines(
         webui_source
     )
@@ -561,7 +575,7 @@ def test_busy_row_blocks_a_second_request(webui_source: str) -> None:
 
 def test_page_has_no_inline_event_handlers(webui_source: str) -> None:
     """No ``on...=`` attribute anywhere: a hash-only CSP would block it."""
-    assert re.findall(r"\son[a-z]+\s*=\s*[\"']", webui_source) == []
+    assert re.findall(r"[\s\"']on[a-z]+\s*=", webui_source) == []
 
 
 def test_raw_token_never_reaches_the_visible_log(webui_source: str) -> None:
@@ -580,6 +594,14 @@ def test_raw_token_never_reaches_the_visible_log(webui_source: str) -> None:
         and "oidc_state" not in line
     ]
     assert leaking == [], f"a log call may carry the token: {leaking}"
+    for line in calls:
+        args = re.sub(r"'[^']*'", "", line[line.index("log(") :])
+        args = re.sub(
+            r"`([^`]*)`",
+            lambda m: " ".join(re.findall(r"\$\{(.*?)\}", m.group(1))),
+            args,
+        )
+        assert not re.search(r"\btoken\b", args), f"token passed to log: {line}"
 
 
 def test_storage_keys_stay_the_login_keys(webui_source: str) -> None:
