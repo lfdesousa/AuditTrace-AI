@@ -141,7 +141,23 @@ def _parse_users(text: str) -> list[dict[str, Any]]:
     ``users`` array (plain JSON, no template action inside it) is parsed."""
     start = text.index('"users": [')
     end = text.index("\n  ],", start) + 4
-    return json.loads("{" + text[start:end] + "}")["users"]
+    return [
+        u
+        for u in json.loads("{" + text[start:end] + "}")["users"]
+        if "serviceAccountClientId" not in u
+    ]
+
+
+def _service_account_users(text: str) -> list[dict[str, Any]]:
+    """The service-account users of a realm file: they carry no person (no name,
+    no address), only the realm roles that gate scopes (SPEC webui corpus curator)."""
+    start = text.index('"users": [')
+    end = text.index("\n  ],", start) + 4
+    return [
+        u
+        for u in json.loads("{" + text[start:end] + "}")["users"]
+        if "serviceAccountClientId" in u
+    ]
 
 
 def _seeded_users(rel: str) -> list[dict[str, Any]]:
@@ -158,6 +174,20 @@ class TestSeededUser:
         users = _seeded_users(rel)
         assert len(users) == 1, "positive control: one seeded user"
         assert _is_placeholder(users), rel
+
+    @pytest.mark.parametrize("rel", REALMS)
+    def test_service_account_users_carry_no_person(self, rel: str) -> None:
+        """The one non-human user the realm seeds is the admin-client service account;
+        it has a username and roles only. Neuter: add an ``email`` or a ``firstName`` to
+        it, or a second service account that carries a person, and this goes red."""
+        sas = _service_account_users((REPO_ROOT / rel).read_text())
+        assert [u["serviceAccountClientId"] for u in sas] == ["admin-client"], rel
+        assert set(sas[0]) <= {
+            "username",
+            "enabled",
+            "serviceAccountClientId",
+            "realmRoles",
+        }, rel
 
     def test_the_two_copies_agree(self) -> None:
         a, b = (_seeded_users(rel) for rel in REALMS)
