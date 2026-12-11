@@ -88,6 +88,10 @@ from audittrace.routes.memory_delete_cascade import (
     tombstone_source_folds,
 )
 from audittrace.routes.memory_fold_tail import find_stale_tail
+from audittrace.routes.memory_index_tiers import (
+    refuse_publish,
+    resolve_index_tiers,
+)
 from audittrace.routes.memory_layer_writes import (
     authorize_layer_write,
     record_layer_write,
@@ -671,6 +675,14 @@ async def upload_memory_file(
         is_pdf_upload,
     )
 
+    # ADR-062 Phase B (WU-B5): an upload lands in the caller's PRIVATE tier.
+    # ``?promote=corpus`` has no scope for these layers, so it is refused
+    # (400) BEFORE the PDF dispatch: a PDF used to answer 202 and store
+    # privately, the caller believing it was shared. Publishing is a
+    # separate, explicit step: ``POST /memory/index?promote=corpus``.
+    tier = _resolve_requested_tier(None, promote)
+    _reject_corpus_promotion_for(layer.value, tier)
+
     claimed_ct = file.content_type or ""
     if is_pdf_upload(claimed_content_type=claimed_ct, content=content):
         if layer == MemoryLayer.session:
@@ -721,8 +733,6 @@ async def upload_memory_file(
     # closes. ``?promote=corpus`` has no declared scope for any of these
     # three layers, so it is rejected outright (fail-closed) rather than
     # silently downgraded to private or silently ignored.
-    tier = _resolve_requested_tier(None, promote)
-    _reject_corpus_promotion_for(layer.value, tier)
     try:
         text_content = content.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -1162,6 +1172,16 @@ async def index_memory(
             "Default ``false`` performs the full write."
         ),
     ),
+    promote: str | None = Query(
+        None,
+        description=(
+            "Curator publish (WEBUI-CURATOR-TOOL R2). ``corpus`` is the only "
+            "accepted value: the caller's OWN private object named by ``file`` "
+            "is read from the private bucket and written to the shared corpus. "
+            "Needs ``memory:corpus:<collection>:write`` for the target "
+            "collection (403 otherwise). The response names the tier written."
+        ),
+    ),
     _auth: dict[str, Any] = Security(validate_jwt, scopes=[]),
     user: UserContext = Depends(require_user),
 ) -> dict[str, Any]:
@@ -1195,42 +1215,17 @@ async def index_memory(
     """
     # ADR-062 Phase B (#426) — tier disambiguation anchored on the TOKEN
     # sub, never the caller-supplied key (ADR-027 §1: tenancy is
-    # token-derived, NEVER caller-supplied). ``tier``/``layer_for_scope``
-    # are set here and consumed further down for bucket selection, object
-    # dispatch, cache invalidation, and the write-audit ``detail_extra``.
-    # Bulk mode always stays "corpus" (admin cross-user shared rebuild;
-    # ``layer_for_scope`` stays ``None`` — bulk indexes both layers).
-    tier: str = "corpus"
-    layer_for_scope: MemoryLayer | None = None
-    if file is None:
+    # token-derived, NEVER caller-supplied). ``resolve_index_tiers`` returns
+    # the SOURCE tier (which bucket the object is READ from, and whose
+    # tombstone applies) and the TARGET tier (what is WRITTEN: chunk metadata,
+    # pre-write authorization, manifest, audit, response). They differ only
+    # for ``promote=corpus`` (the curator's explicit publish). Bulk mode is
+    # the admin cross-user shared rebuild: both "corpus", no layer.
+    tiers = resolve_index_tiers(file, user.user_id, promote)
+    layer_for_scope: MemoryLayer | None = tiers.layer
+    if layer_for_scope is None:
         _require_admin(user, "bulk /memory/index rebuild")
     else:
-        # A private-tier key from POST /memory/upload has shape
-        # "{jwt.sub}/{layer}/{filename}" (memory.py:635). The legacy
-        # corpus/shared key shape is "{layer}/{filename}". Testing the
-        # TOKEN prefix first means a foreign sub can never take the
-        # private branch: "{other_sub}/episodic/x.md" does not start
-        # with this caller's token prefix, so it falls to the corpus
-        # branch below, where "{other_sub}" is not a valid MemoryLayer
-        # -> 400. Cross-user private read is impossible by construction.
-        token_prefix = f"{user.user_id}/"
-        try:
-            if file.startswith(token_prefix):
-                tier = "private"
-                remainder = file[len(token_prefix) :]
-                layer_str = remainder.split("/", 1)[0]
-            else:
-                tier = "corpus"
-                layer_str = file.split("/", 1)[0]
-            layer_for_scope = MemoryLayer(layer_str)
-        except (KeyError, ValueError):
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "?file= must start with a known layer prefix "
-                    f"({sorted(layer.value for layer in MemoryLayer)!r})"
-                ),
-            ) from None
         _require_layer_write(user, layer_for_scope)
     target_collections = (
         [c.strip() for c in collections.split(",") if c.strip()]
@@ -1273,11 +1268,15 @@ async def index_memory(
     # "corpus" but ``_require_admin`` already ran above, and admin always
     # satisfies ``_corpus_write_authorized``). Fail-closed: refuse rather
     # than allow when this is ambiguous.
-    if tier == "corpus":
+    if tiers.target == "corpus":
         unauthorized_collections = [
             c for c in target_collections if not _corpus_write_authorized(user, c)
         ]
         if unauthorized_collections:
+            if tiers.publishing:
+                raise await refuse_publish(
+                    user, file, target_collections, unauthorized_collections, dry_run
+                )
             raise HTTPException(
                 status_code=403,
                 detail=(
@@ -1306,7 +1305,7 @@ async def index_memory(
         if settings.object_storage_backend == "aws"
         else settings.minio_private_bucket
     )
-    bucket = private_bucket if tier == "private" else shared_bucket
+    bucket = private_bucket if tiers.source == "private" else shared_bucket
     minio_client = _get_minio_client()
     chroma_client = get_chromadb()
     # ADR-059 WU-1c — resolved once and threaded into BOTH the .md path
@@ -1410,7 +1409,7 @@ async def index_memory(
             user,
             layer_for_scope.value,
             file.rsplit("/", 1)[-1],
-            tier,
+            tiers.source,
         )
     )
     if source_refused:
@@ -1464,7 +1463,7 @@ async def index_memory(
                     col_name,
                     category="episodic",
                     user_id=user.user_id,
-                    tier=tier,
+                    tier=tiers.target,
                     user=user,
                     outcomes=object_outcomes,
                     manifest_service=manifest_service,
@@ -1479,7 +1478,7 @@ async def index_memory(
                     col_name,
                     category="procedural",
                     user_id=user.user_id,
-                    tier=tier,
+                    tier=tiers.target,
                     user=user,
                     outcomes=object_outcomes,
                     manifest_service=manifest_service,
@@ -1512,7 +1511,7 @@ async def index_memory(
                     dry_run=dry_run,
                     outcomes=object_outcomes,
                     caller_can_write_shared=col_caller_can_write_shared,
-                    tier=tier,
+                    tier=tiers.target,
                 )
                 chunk_count += await _index_pdf_objects(
                     collection,
@@ -1530,7 +1529,7 @@ async def index_memory(
                     dry_run=dry_run,
                     outcomes=object_outcomes,
                     caller_can_write_shared=col_caller_can_write_shared,
-                    tier=tier,
+                    tier=tiers.target,
                 )
         except ManifestAuthorizationError as exc:
             raise _raise_manifest_authorization_as_403(exc) from exc
@@ -1567,6 +1566,7 @@ async def index_memory(
         "collections": results,
         "total_chunks": total_chunks,
         "duration_s": round(duration, 2),
+        "tier": tiers.target,
     }
     if dry_run:
         response["dry_run"] = True
@@ -1610,12 +1610,14 @@ async def index_memory(
         layer="semantic",
         collection=",".join(target_collections),
         key=file,
-        tier=tier,
+        tier=tiers.target,
         outcome="success" if refusal is None else "failed",
         detail_extra={
             "mode": "single_file" if single_file_mode else "bulk",
             "dry_run": dry_run,
             "total_chunks": total_chunks,
+            # A publish names the private object it was read from.
+            **({"source_key": file} if tiers.publishing else {}),
         },
     )
     # #430 — a single-file index whose object was never actually accepted by
