@@ -178,16 +178,35 @@ class TestSeededUser:
     @pytest.mark.parametrize("rel", REALMS)
     def test_service_account_users_carry_no_person(self, rel: str) -> None:
         """The one non-human user the realm seeds is the admin-client service account;
-        it has a username and roles only. Neuter: add an ``email`` or a ``firstName`` to
-        it, or a second service account that carries a person, and this goes red."""
+        it carries a username and roles only, and those VALUES are pinned: the
+        username is the Keycloak-derived ``service-account-<client>``, the roles are
+        exactly the three the spec grants. Neuter: set ``"username": "jdoe"``, add an
+        ``email`` or a ``firstName``, or drop a gate role, in either copy -> RED."""
         sas = _service_account_users((REPO_ROOT / rel).read_text())
         assert [u["serviceAccountClientId"] for u in sas] == ["admin-client"], rel
-        assert set(sas[0]) <= {
+        sa = sas[0]
+        assert set(sa) <= {
             "username",
             "enabled",
             "serviceAccountClientId",
             "realmRoles",
         }, rel
+        assert sa["username"] == "service-account-admin-client", rel
+        assert sa["enabled"] is True, rel
+        assert sorted(sa["realmRoles"]) == [
+            "audittrace-admin",
+            "corpus-curator",
+            "default-roles-audittrace",
+        ], rel
+
+    def test_the_two_copies_agree_on_the_service_account_users(self) -> None:
+        """Both realm copies carry the same service-account users (username,
+        serviceAccountClientId, realm roles): a fresh Compose import must grant
+        admin-client the same gate roles as the chart. Neuter: remove both gate
+        roles from the user in ``keycloak/realm-audittrace.json`` -> RED."""
+        a, b = (_service_account_users((REPO_ROOT / rel).read_text()) for rel in REALMS)
+        assert len(a) == len(b) == 1, "positive control: one service account each"
+        assert a == b
 
     def test_the_two_copies_agree(self) -> None:
         a, b = (_seeded_users(rel) for rel in REALMS)
