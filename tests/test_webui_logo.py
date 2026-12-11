@@ -6,11 +6,7 @@ shapes inline in the header (no request) and use the same SVG as a ``data:`` tab
 icon. Equality is on the parsed shapes (tag, attributes, child order), so
 whitespace is free and one changed colour is not.
 
-The tab icon is a ``<LINK>`` tag, upper case on purpose: HTML tag names are case
-insensitive, and the pinned ``test_no_external_resource`` in
-``test_webui_style.py`` matches the lower-case ``<link`` of any kind. This file
-holds the stronger rule for it: exactly one link tag, and its target is a
-``data:`` URI.
+The tab icon rule here: exactly one link tag, and its target is a ``data:`` URI.
 """
 
 from __future__ import annotations

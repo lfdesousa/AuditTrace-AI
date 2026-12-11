@@ -5,14 +5,28 @@ The reference point is ``webui/console-palette.json``: the console's colour valu
 copied from the LibreChat fork at the commit named inside the file, plus the two
 font stacks of this page. These tests prove the page equals that file; they
 cannot see the fork itself. The page loads no font file (no ``@font-face``).
+
+Every guard reads the whole file (head, body and the script text) and ignores
+letter case: HTML tag and attribute names, CSS property names, at-rules and
+functions are case-insensitive, so ``<LINK>``, ``STYLE=`` and ``URL(`` count.
+The one permitted resource is the tab icon: one lower-case ``<link rel="icon">``
+whose ``data:`` URI decodes to the pinned logo.
+
+These are text guards over a list of carriers. They do not run the script and
+do not prove that the page loads nothing or writes no style: a script that
+builds a name from pieces, or uses a carrier that is not listed, is not seen.
+For network loads the hosted page's Content-Security-Policy is the backstop.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
 
@@ -22,12 +36,13 @@ PALETTE = WEBUI / "console-palette.json"
 
 USE = r"rgb\(var\(--([a-z0-9-]+)\)(?: / (?:0?\.\d+|1))?\)"
 COLOUR_LITERAL = re.compile(
-    r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\("
+    r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(", re.I
 )
 COLOUR_PROPERTY = re.compile(
     r"^(?:color|background|background-color"
     r"|border(?:-(?:top|right|bottom|left))?(?:-color)?"
-    r"|outline(?:-color)?|box-shadow|fill|stroke|caret-color|accent-color)$"
+    r"|outline(?:-color)?|box-shadow|fill|stroke|caret-color|accent-color)$",
+    re.I,
 )
 NOT_A_COLOUR = re.compile(
     r"^(?:\d+(?:\.\d+)?(?:px|rem|em|%)?|solid|dashed|none|transparent|inherit"
@@ -38,13 +53,28 @@ DARK_BLOCK = re.compile(
     r"@media \(prefers-color-scheme: dark\)\s*\{\s*:root\s*\{([^}]*)\}\s*\}"
 )
 RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
-INLINE_STYLE = re.compile(r"\bstyle\s*=\s*[\"'`]")
-SCRIPT_STYLE = re.compile(r"\.style\b|cssText|setAttribute\(\s*['\"]style")
-EXTERNAL = re.compile(
-    r"<link\b[^>]*>|@import[^;]*;"
-    r"|(?<![A-Za-z0-9_])url\(\s*['\"]?(?:https?:)?//[^)]*\)"
-    r"|<script[^>]+src=[^>]*>"
+STYLE_BLOCK = re.compile(r"<style\b[^>]*>(.*?)</style\s*>", re.S | re.I)
+INLINE_STYLE = re.compile(r"\bstyle\s*=", re.I)
+SCRIPT_STYLE = re.compile(
+    r"\.style\b|cssText|attributeStyleMap|\bsetProperty\b"
+    r"|setAttribute\(\s*['\"`]style|\[\s*['\"`]style\b",
+    re.I,
 )
+LOADS = re.compile(
+    r"@import\b|(?<![A-Za-z0-9_$.])(?<!new )url\(|\bimage(?:-set)?\("
+    r"|\b(?:src(?:set)?|ping)\s*=|http-equiv",
+    re.I,
+)
+TAG = re.compile(r"<([A-Za-z][A-Za-z0-9-]*)")
+LINK = re.compile(r"<link\b[^>]*>", re.S | re.I)
+ATTRIBUTE = re.compile(r'\s+([a-z-]+)="([^"]*)"')
+ALLOWED_TAGS = frozenset(
+    "a body button circle code div form g h1 h2 h3 head html input label layer link"
+    " meta p path pre rect script span style svg table tbody td textarea th thead"
+    " title tr".split()
+)
+ICON_PREFIX = "data:image/svg+xml,"
+LOGO_SHAPES_SHA256 = "cf872fb0dea51518e96558250ad063439cf35af0cf3a713e9dfcdca6320a1675"
 HEADING_WEIGHT = "600"
 HEADINGS = ("h1", ".modal h3")
 FONT_INHERIT = ("input", "select", "textarea")
@@ -57,7 +87,7 @@ def page() -> str:
 
 @pytest.fixture(scope="module")
 def style(page: str) -> str:
-    blocks = re.findall(r"<style>(.*?)</style>", page, re.S)
+    blocks = STYLE_BLOCK.findall(page)
     assert len(blocks) == 1, f"expected exactly one <style> block, found {len(blocks)}"
     return re.sub(r"/\*.*?\*/", "", blocks[0], flags=re.S)
 
@@ -74,7 +104,7 @@ def _declarations(block: str) -> dict[str, str]:
     for decl in block.split(";"):
         if ":" in decl:
             name, value = decl.split(":", 1)
-            out[name.strip()] = " ".join(value.split())
+            out[name.strip().lower()] = " ".join(value.split())
     return out
 
 
@@ -93,20 +123,67 @@ def _by_selector(style: str) -> list[tuple[str, dict[str, str]]]:
     return out
 
 
+def _hits(pattern: re.Pattern[str], page: str) -> list[str]:
+    """Every match as ``l.<line> <text>``, over the whole file."""
+    return [
+        f"l.{page.count(chr(10), 0, m.start()) + 1} {m.group(0)}"
+        for m in pattern.finditer(page)
+    ]
+
+
+def _shapes(node: ET.Element) -> list[Any]:
+    """An SVG tree as nested lists: tag, attributes, text, children."""
+    children = [_shapes(child) for child in node]
+    return [node.tag, sorted(node.attrib.items()), (node.text or "").strip(), children]
+
+
+def _icon_problems(page: str) -> list[str]:
+    """Why the page's link tags are not exactly the one permitted tab icon."""
+    links = LINK.findall(page)
+    if len(links) != 1:
+        return [f"expected exactly one link tag, found {len(links)}"]
+    tag = links[0]
+    attributes = ATTRIBUTE.findall(tag)
+    values = dict(attributes)
+    href = values.get("href", "")
+    problems = []
+    if not tag.startswith("<link "):
+        problems.append("the tag is not written as lower-case <link")
+    if page.index(tag) > page.lower().index("</head>"):
+        problems.append("the link tag is not in the head")
+    if ATTRIBUTE.sub("", tag).lower() != "<link>" or len(attributes) != len(values):
+        problems.append("attributes must be lower-case, double-quoted and unique")
+    if sorted(values) != ["href", "rel", "type"]:
+        problems.append(f"attributes are {sorted(values)}, not href, rel, type")
+    if values.get("rel") != "icon" or values.get("type") != "image/svg+xml":
+        problems.append("rel is not icon or type is not image/svg+xml")
+    if not href.startswith(ICON_PREFIX):
+        return [*problems, f"href does not start with {ICON_PREFIX}"]
+    try:
+        shapes = _shapes(ET.fromstring(unquote(href[len(ICON_PREFIX) :])))
+    except ET.ParseError as exc:
+        return [*problems, f"the icon is not well-formed SVG: {exc}"]
+    canonical = json.dumps(shapes, separators=(",", ":")).encode("utf-8")
+    if hashlib.sha256(canonical).hexdigest() != LOGO_SHAPES_SHA256:
+        problems.append("the icon's shapes differ from the pinned logo")
+    return problems
+
+
 def test_no_inline_style_attribute(page: str) -> None:
-    """No ``style="…"`` anywhere: markup or JS-built markup. Allowed list: empty."""
-    lines = enumerate(page.splitlines(), 1)
-    hits = [n for n, line in lines if INLINE_STYLE.search(line)]
-    assert hits == [], f"inline style attributes on lines {hits}"
+    """No ``style=`` in any spelling: markup or JS-built markup. Allowed: none."""
+    hits = _hits(INLINE_STYLE, page)
+    assert hits == [], f"inline style attributes: {hits}"
 
 
 def test_no_script_style_property_write(page: str) -> None:
-    """Visibility is toggled with the ``hidden`` class, never ``el.style.x = …``."""
-    head, script = page.split("<script", 1)
-    offset = head.count("\n") + 1
-    lines = enumerate(script.splitlines())
-    hits = [offset + n for n, line in lines if SCRIPT_STYLE.search(line)]
-    assert hits == [], f"script writes element styles on lines {hits}"
+    """Visibility is toggled with the ``hidden`` class, never a style write.
+
+    Read as text: ``.style``, ``["style"]``, ``cssText``, ``setProperty``,
+    ``attributeStyleMap`` and ``setAttribute("style"``. No policy of the hosted
+    page stops these writes, so this list is the only guard for them.
+    """
+    hits = _hits(SCRIPT_STYLE, page)
+    assert hits == [], f"script writes element styles: {hits}"
 
 
 def test_palette_blocks_equal_the_console_reference(
@@ -146,10 +223,22 @@ def test_every_colour_comes_from_the_palette(
     assert leftovers == [], f"colour values that are not from the palette: {leftovers}"
 
 
-def test_no_external_resource(page: str) -> None:
-    """The page loads nothing from another origin at render time."""
-    hits = EXTERNAL.findall(page)
-    assert hits == [], f"external resources: {hits}"
+def test_no_external_resource(page: str, style: str) -> None:
+    """No load carrier this guard reads; the one link tag is the pinned icon.
+
+    Read as text: ``@import``, ``url(``, ``image(``, ``image-set(``, ``src=``,
+    ``srcset=``, ``ping=``, ``http-equiv``, any element outside ``ALLOWED_TAGS``
+    (so no ``img``, ``iframe``, ``object`` …) and any backslash in the style
+    block, because a CSS escape can spell each of these names. A list of
+    carriers, not a proof that nothing is loaded.
+    """
+    hits = _hits(LOADS, page)
+    assert hits == [], f"resource loads: {hits}"
+    assert "\\" not in style, "backslash (a CSS escape) in the style block"
+    tags = {name.lower() for name in TAG.findall(page)}
+    assert tags <= ALLOWED_TAGS, f"elements not allowed: {sorted(tags - ALLOWED_TAGS)}"
+    problems = _icon_problems(page)
+    assert problems == [], f"tab icon: {problems}"
 
 
 def test_no_font_file_is_loaded(style: str) -> None:
@@ -158,8 +247,8 @@ def test_no_font_file_is_loaded(style: str) -> None:
     The hosted page runs under ``font-src 'none'``; a font rule would be
     blocked there and would make the local and the hosted page differ.
     """
-    assert "@font-face" not in style
-    assert re.findall(r"(?<![A-Za-z0-9_])url\(", style) == []
+    assert "@font-face" not in style.lower()
+    assert re.findall(r"(?<![A-Za-z0-9_])url\(", style, re.I) == []
     assert not (WEBUI / "fonts").exists()
 
 
