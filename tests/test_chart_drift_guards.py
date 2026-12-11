@@ -4337,6 +4337,9 @@ class TestCorpusScopeGovernance:
             "memory:corpus:skills:write",
             "memory:corpus:semantic:read",
             "memory:corpus:semantic:write",
+            # Fourth collection (operator Q1, 2026-12-10; ADR-062 section 4).
+            "memory:corpus:ai_research_papers:read",
+            "memory:corpus:ai_research_papers:write",
         }
     )
 
@@ -4344,7 +4347,7 @@ class TestCorpusScopeGovernance:
 
     def test_realm_declares_all_corpus_scopes(self) -> None:
         """Chart-rendered realm (the file actually imported on a fresh
-        cluster) declares all six corpus scopes as clientScopes."""
+        cluster) declares all eight corpus scopes as clientScopes."""
         realm = _rendered_realm_json(_render())
         declared = {s.get("name") for s in realm.get("clientScopes", []) or []}
         missing = self._EXPECTED_CORPUS_SCOPES - declared
@@ -4354,7 +4357,7 @@ class TestCorpusScopeGovernance:
         )
 
     def test_top_level_realm_declares_all_corpus_scopes(self) -> None:
-        """The dev/standalone import file declares the same six corpus
+        """The dev/standalone import file declares the same eight corpus
         scopes as the chart file (WU-A2: declare in BOTH realm files, kept
         identical)."""
         realm = json.loads(
