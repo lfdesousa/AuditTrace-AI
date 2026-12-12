@@ -1075,8 +1075,12 @@ console:
       # pinned to THIS specific published version, so tag and digest must
       # move together on every bump (mirrors console.librechat.image
       # below, not memoryServer).
-      tag: "1.35.0"
-      # Phase-E re-pin (2026-11-28, release v1.35.0) — the published digest
+      tag: "1.36.0"
+      # Phase-E re-pin (2026-12-11, release v1.36.0) — the published digest
+      # for docker.io/lfds/audittrace-librechat-bff:1.36.0, confirmed live on
+      # Docker Hub 2026-12-11 via `docker buildx imagetools inspect` (OCI
+      # index digest), matching the publish run's recorded digest.
+      # Prior pin (2026-11-28, v1.35.0) — the published digest
       # for docker.io/lfds/audittrace-librechat-bff:1.35.0, confirmed live on
       # Docker Hub 2026-11-28 via TWO independent manifest reads (registry
       # HEAD and `docker buildx imagetools inspect`), which agree.
@@ -1118,7 +1122,7 @@ console:
       # hand-edited without re-verifying against the registry. When set,
       # the rendered image ref becomes `<repository>:<tag>@<digest>`
       # (deployment-bff.yaml).
-      digest: "sha256:6d7eae2aff2e783d292bd2d5065fd5e5bbe18c3b643a4fb57f6ee48931d2839b"
+      digest: "sha256:b39624145a411070d9bf82ed9f814fe6b268ec576b438d06e0316fdd87b1d383"
       pullPolicy: IfNotPresent
     replicaCount: 1
     port: 8766
@@ -1173,8 +1177,11 @@ console:
   librechat:
     image:
       repository: docker.io/lfds/audittrace-librechat
-      tag: "279e571"
-      # Phase-E re-pin (2026-11-28, release v1.35.0): fork main 279e571 (merge of
+      tag: "9afd7c0"
+      # Phase-E re-pin (2026-12-11, release v1.36.0): fork tag audittrace-v1.36.0
+      # (9afd7c0); digest confirmed on Docker Hub 2026-12-11 via `docker buildx
+      # imagetools inspect` (OCI index digest), matching the publish record.
+      # Prior pin: Phase-E re-pin (2026-11-28, release v1.35.0): fork main 279e571 (merge of
       # fork PR #17, long-turn token refresh, on top of fork PR #16, console audit
       # evidence dialog), built 2026-11-28 by the operator from a clean detached
       # worktree (BUILD_COMMIT=279e571); digest confirmed on Docker Hub 2026-11-28
@@ -1201,7 +1208,7 @@ console:
       # like any pinned digest (operator verifies against the registry,
       # never fabricated). When set, the rendered image ref becomes
       # `<repository>:<tag>@<digest>`.
-      digest: "sha256:8ca63f03e5b7b42c87d80c0c2bb505a039e72befaca3f5a57ec0f1c7567aff1f"
+      digest: "sha256:3ee2ec1316818b5efd0f5af2c9a8c292fa94b0e292d5d1def5634925dc8526d6"
     # M3-WU-D2-4 — the fork's sovereign-backend switch. The fork's
     # config.js reads AUDITTRACE_MEMORY_BACKEND and selects the sovereign
     # one-brain path ONLY when it is exactly "sovereign" — any other value
@@ -1377,8 +1384,11 @@ tests:
     # Explicit release version, tag+digest move together on every bump —
     # mirrors console.bff.image / console.librechat.image above, not
     # memoryServer's AppVersion-tracking empty-string convenience.
-    tag: "1.35.0"
-    # Phase-E re-pin (2026-11-28, release v1.35.0): the published digest
+    tag: "1.36.0"
+    # Phase-E re-pin (2026-12-11, release v1.36.0): the published digest
+    # for docker.io/lfds/audittrace-tests:1.36.0, confirmed live on Docker Hub
+    # 2026-12-11 via `docker buildx imagetools inspect` (OCI index digest).
+    # Prior pin (2026-11-28, v1.35.0): the published digest
     # for docker.io/lfds/audittrace-tests:1.35.0, confirmed live on Docker Hub
     # 2026-11-28 via TWO independent manifest reads (registry HEAD and
     # `docker buildx imagetools inspect`), which agree.
@@ -1410,7 +1420,7 @@ tests:
     # manifest reads (registry HEAD with an OCI-index Accept header, and
     # `docker buildx imagetools inspect`), never fabricated. Tag+digest move
     # together on every bump.
-    digest: "sha256:6ab0ac29d030d08f9cc72f7003a8499650b76034e639b67b44a9b8ffcbff1e82"
+    digest: "sha256:40a42685e4476fb7f91b5d7d179451fb203297f1ca8b334f3be3c66bd68ad0cd"
     pullPolicy: IfNotPresent
   resources:
     requests:
