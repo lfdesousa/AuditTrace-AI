@@ -255,6 +255,8 @@
     .min-h-60 { min-height: 60px; }
     .min-h-220 { min-height: 220px; }
     code.scan-id { font-size: 11px; }
+    .modal input[type="checkbox"], table.memory-list input[type="checkbox"] { width: auto; }
+    .tier-note { color: rgb(var(--text-tertiary)); margin: 4px 0 0; font-size: 12px; }
   </style>
 </head>
 <body>
@@ -286,15 +288,17 @@
 
   <div class="panel hidden" id="tokenPanel">
     <h2>Tokens <span id="tokenStatus" class="chip ok">received</span> <span id="userChip" class="chip"></span></h2>
-    <label>Access token (JWT)</label>
-    <textarea id="accessToken" readonly></textarea>
+    <div id="accessTokenWrap">
+      <label>Access token (JWT)</label>
+      <textarea id="accessToken" readonly></textarea>
+    </div>
     <label>Decoded claims</label>
     <pre id="decodedClaims">—</pre>
   </div>
 
   <!-- Top-level tab nav -->
   <div class="tabs hidden" id="topTabs">
-    <button data-tab="chat" class="active">Chat</button>
+    <button data-tab="chat" class="active" id="tabChatBtn">Chat</button>
     <button data-tab="memory">Memory</button>
   </div>
 
@@ -327,7 +331,7 @@
         <button id="memRefreshBtn" class="secondary">Refresh</button>
         <label><input type="checkbox" id="memShowDeleted"> Include soft-deleted</label>
         <span class="hidden" id="semanticCollectionWrap">
-          <label>Collection: <input type="text" id="semanticCollection" value="audittrace"></label>
+          <label>Collection: <input type="text" id="semanticCollection" value=""></label>
         </span>
         <span class="grow"></span>
         <span id="memCounts" class="chip"></span>
@@ -355,28 +359,36 @@
       <pre id="memDetailManifest">—</pre>
     </div>
 
-    <!-- ── PDF upload + scan status (ADR-048 PR-B5) ──────────────── -->
+    <!-- ── Upload, index, publish (ADR-048 PR-B5; SPEC webui corpus curator R4) ── -->
     <!-- PDFs land in the quarantine prefix and return HTTP 202 with
-         a scan_id. Markdown / non-PDF uploads still go through the
-         legacy synchronous path and are not surfaced here. -->
+         a scan_id. Markdown goes through the synchronous path (HTTP 200,
+         stored in the caller's private tier). Each stored document can
+         then be indexed privately or published to the shared corpus. -->
     <div class="panel" id="memPdfUploadPanel">
-      <h2>Upload PDF (ADR-048 content-control)</h2>
+      <h2>Upload, index and publish a document</h2>
       <p class="subtitle">
         PDF uploads land in <code>quarantine/&lt;user&gt;/&lt;scan_id&gt;/</code>
         and return HTTP 202. Content-control's sibling pod scans them
         and promotes clean files to <code>episodic/papers/</code>.
-        Status chip updates as the verdict consumer back-writes.
+        Status chip updates as the verdict consumer back-writes; a PDF can be
+        indexed only once it reads <code>scanned_clean</code> (until then: scan pending).
+        A markdown note is stored at once in your private tier.
+        <code>Publish to shared corpus</code> makes the document readable by every user
+        and needs the matching <code>memory:corpus:&lt;collection&gt;:write</code> scope
+        (a PDF needs <code>memory:corpus:ai_research_papers:write</code>);
+        without it the server answers 403 and the result chip shows its reason.
       </p>
       <div class="row">
         <div>
-          <label>PDF file</label>
-          <input type="file" id="pdfUploadFile" accept="application/pdf,.pdf">
+          <label>PDF or markdown file</label>
+          <input type="file" id="pdfUploadFile" accept="application/pdf,.pdf,.md,text/markdown">
         </div>
         <div>
           <label>&nbsp;</label>
           <button id="pdfUploadBtn">Upload</button>
         </div>
       </div>
+      <p id="pdfUploadMsg" class="err hidden"></p>
       <table class="memory-list mt-12" id="pdfUploadList">
         <thead>
           <tr>
@@ -384,12 +396,13 @@
             <th>scan_id</th>
             <th>Status</th>
             <th>Size</th>
+            <th>Index result</th>
             <th></th>
           </tr>
         </thead>
         <tbody></tbody>
       </table>
-      <p id="pdfUploadEmpty" class="subtitle">No PDF uploads in this session yet.</p>
+      <p id="pdfUploadEmpty" class="subtitle">No uploads in this session yet.</p>
     </div>
   </div>
 
@@ -406,13 +419,17 @@
           <div class="row">
             <div>
               <label>Collection</label>
-              <input type="text" id="memFormCollection" value="audittrace">
+              <input type="text" id="memFormCollection" value="decisions">
             </div>
             <div>
               <label>Document ID</label>
               <input type="text" id="memFormDocumentId">
             </div>
           </div>
+        </div>
+        <div id="memFormTierWrap">
+          <label><input type="checkbox" id="memFormTierCorpus"> Publish to the shared corpus (tier corpus)</label>
+          <p class="tier-note" id="memFormTierNote"></p>
         </div>
         <label>Title (optional)</label>
         <input type="text" id="memFormTitle">
@@ -461,6 +478,26 @@ function log(level, msg, extra) {
   const line = `[${ts}] ${level.toUpperCase()} ${msg}` + (extra ? ` — ${extra}` : '');
   logBuf.push(line);
   logEl.textContent = logBuf.slice(-30).join('\n');
+}
+
+// ── Hosted mode (SPEC webui corpus curator R4c) ─────────────────────────────
+// Served from a non-localhost origin (the pod behind the front door) the page is
+// same-origin with Keycloak and the API, so every default follows location.origin,
+// the client is the dedicated curator client, and the raw token is never rendered.
+const HOSTED = !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+const HOSTED_CLIENT_ID = 'audittrace-curator';
+// The curator client has no chat scope (R1): asking for audittrace:query would be refused.
+const HOSTED_SCOPES = 'openid memory:episodic:read memory:procedural:read memory:semantic:read '
+  + 'memory:episodic:write memory:procedural:write memory:semantic:write '
+  + 'memory:corpus:decisions:write memory:corpus:skills:write '
+  + 'memory:corpus:semantic:write memory:corpus:ai_research_papers:write';
+function applyHostedDefaults() {
+  if (!HOSTED) return;
+  $('issuer').value = `${location.origin}/realms/audittrace`;
+  $('apiBase').value = location.origin;
+  $('redirectUri').value = `${location.origin}/curator/`;
+  $('clientId').value = HOSTED_CLIENT_ID;
+  $('scopes').value = HOSTED_SCOPES;
 }
 
 // ── Config + state ──────────────────────────────────────────────────────────
@@ -608,12 +645,17 @@ function showToken(token) {
   $('tokenPanel').classList.remove('hidden');
   $('chatPanel').classList.remove('hidden');
   $('topTabs').classList.remove('hidden');
-  $('accessToken').value = token;
+  $('accessTokenWrap').classList.toggle('hidden', HOSTED);
+  if (!HOSTED) $('accessToken').value = token;
   const claims = decodeJwt(token);
   $('decodedClaims').textContent = JSON.stringify(claims, null, 2);
   $('userChip').textContent = jwtUserLabel();
   log('ok', 'token received', `sub=${claims.sub} iss=${claims.iss}`);
   applyScopeGuards();
+  // The Chat tab needs audittrace:query; without it the tab is hidden, not left to answer 403.
+  const canChat = jwtScopes().has('audittrace:query');
+  $('tabChatBtn').classList.toggle('hidden', !canChat);
+  if (!canChat) activateTab('memory');
 }
 
 // ── Phase 4: chat probe ──────────────────────────────────────────────────────
@@ -649,6 +691,7 @@ $('chatBtn').addEventListener('click', async () => {
     log(r.ok ? 'ok' : 'err', `chat HTTP ${r.status}`,
         r.ok ? `model=${data.model || '?'}` : (data.error?.message || ''));
   } catch (e) {
+    console.error(e);
     log('err', 'chat fetch threw', String(e));
     $('chatResponse').textContent = String(e);
   }
@@ -665,16 +708,18 @@ $('logoutBtn').addEventListener('click', () => {
 });
 
 // ── Top-level tab switch ─────────────────────────────────────────────────────
-$('topTabs').addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-tab]');
-  if (!btn) return;
-  const tab = btn.dataset.tab;
+function activateTab(tab) {
   for (const b of $('topTabs').querySelectorAll('button')) {
-    b.classList.toggle('active', b === btn);
+    b.classList.toggle('active', b.dataset.tab === tab);
   }
   $('tab-chat').classList.toggle('hidden', tab !== 'chat');
   $('tab-memory').classList.toggle('hidden', tab !== 'memory');
   if (tab === 'memory') memoryRefresh();
+}
+$('topTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-tab]');
+  if (!btn) return;
+  activateTab(btn.dataset.tab);
 });
 
 // ── Memory tab — state + helpers ────────────────────────────────────────────
@@ -765,8 +810,9 @@ async function memoryRefresh() {
     const data = await memApi('GET', path);
     memCurrentItems = data.items || [];
     renderList(memCurrentItems);
-    $('memCounts').textContent = `${memCurrentItems.length} item(s)`;
+    $('memCounts').textContent = Number.isInteger(data.total) ? `${memCurrentItems.length} of ${data.total} item(s)` : `${memCurrentItems.length} item(s)`;
   } catch (e) {
+    console.error(e);
     log('err', `list ${memCurrentLayer} failed`, String(e));
     $('memCounts').textContent = `error: ${e.message}`;
   }
@@ -838,11 +884,11 @@ function renderList(items) {
     const deletedChip = it.deleted_at_ms ? '<span class="chip warn">deleted</span>' : '';
     const editable = canWrite && !it.deleted_at_ms;
     tr.innerHTML = `
-      <td class="key"><a href="#" data-key="${escapeAttr(it.key)}" class="memViewLink">${escapeHtml(it.key)}</a> ${discoveredChip} ${deletedChip}</td>
+      <td class="key"><a href="#" data-key="${escapeAttr(it.key)}" class="memViewLink">${escapeHtml(it.key)}</a> ${discoveredChip} ${deletedChip} ${tierChip(it.tier)}</td>
       <td>${escapeHtml(it.title || '')}</td>
       <td>${fmtUtcMs(it.modified_at_ms)}</td>
       <td>${escapeHtml((it.modified_by_user_id || '').slice(0, 8))}${it.modified_by_user_id ? '…' : ''}</td>
-      <td>${it.size_bytes != null ? it.size_bytes : ''}</td>
+      <td>${it.size_bytes != null ? escapeHtml(it.size_bytes) : ''}</td>
       <td>${signatureChip(it.signature_status)}</td>
       <td class="actions">
         <button class="small secondary" data-act="edit" data-key="${escapeAttr(it.key)}" ${editable ? '' : 'disabled'}>Edit</button>
@@ -858,6 +904,14 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 function escapeAttr(s) { return escapeHtml(s); }
+
+// Which tier a row lives in (SPEC webui corpus curator R4a). A row without a
+// tier key shows no chip rather than a guess.
+function tierChip(tier) {
+  if (tier == null || tier === '') return '';
+  if (tier === 'corpus') return '<span class="chip warn">corpus</span>';
+  return '<span class="chip">' + escapeHtml(tier) + '</span>';
+}
 
 // signature_status → coloured chip per the 10-class taxonomy (ADR-052
 // §1 + ADR-054 §1 + #460). PDFs not yet indexed (or non-PDF rows) carry a
@@ -940,6 +994,7 @@ async function memoryView(key) {
       }, null, 2);
     }
   } catch (e) {
+    console.error(e);
     log('err', `view ${key} failed`, String(e));
   }
 }
@@ -957,6 +1012,7 @@ async function memoryDelete(key) {
     log('ok', `deleted ${key}`);
     memoryRefresh();
   } catch (e) {
+    console.error(e);
     log('err', `delete ${key} failed`, String(e));
     alert(`Delete failed: ${e.message}`);
   }
@@ -985,9 +1041,22 @@ function memoryOpenForm(mode, key) {
   $('memFormMetadata').classList.toggle('hidden', !(isSemantic));
   $('memFormContentLabel').textContent = isSemantic ? 'Text' : 'Content (markdown)';
 
+  // Tier switch (SPEC webui corpus curator R4a): a semantic New may be published to the
+  // shared corpus. A PUT keeps the stored tier and the file layers have no corpus tier
+  // (the server answers 400 there), so the switch is disabled with the reason in words.
+  const mayWriteCorpus = [...jwtScopes()].some(
+    (sc) => sc.startsWith('memory:corpus:') && sc.endsWith(':write'));
+  let tierNote = '';
+  if (!isSemantic) tierNote = 'The shared corpus exists on the Semantic layer only; the file layers refuse it.';
+  else if (mode !== 'new') tierNote = 'An edit keeps the tier the document already has.';
+  else if (!mayWriteCorpus) tierNote = 'This sign-in carries no corpus write scope; sign in as the curator to publish.';
+  $('memFormTierCorpus').checked = false;
+  $('memFormTierCorpus').disabled = tierNote !== '';
+  $('memFormTierNote').textContent = tierNote;
+
   if (mode === 'new') {
     $('memFormFilename').value = '';
-    $('memFormCollection').value = $('semanticCollection').value || 'audittrace';
+    $('memFormCollection').value = $('semanticCollection').value.trim() || 'decisions';
     $('memFormDocumentId').value = '';
     $('memFormTitle').value = '';
     $('memFormContent').value = '';
@@ -1012,7 +1081,7 @@ function memoryOpenForm(mode, key) {
         $('memFormContent').value = doc.content || '';
         if (doc.manifest && doc.manifest.title) $('memFormTitle').value = doc.manifest.title;
       })
-      .catch(e => log('err', `prefill ${key} failed`, String(e)));
+      .catch((e) => { console.error(e); log('err', `prefill ${key} failed`, String(e)); });
   }
   $('memModalBg').classList.remove('hidden');
 }
@@ -1041,6 +1110,7 @@ $('memForm').addEventListener('submit', async (e) => {
         path = '/memory/semantic';
         method = 'POST';
         body = { collection, document_id: documentId, text: content, title, metadata };
+        if ($('memFormTierCorpus').checked) body.tier = 'corpus';
       } else {
         path = `/memory/semantic/${collection}/${documentId}`;
         method = 'PUT';
@@ -1065,13 +1135,14 @@ $('memForm').addEventListener('submit', async (e) => {
     $('memModalBg').classList.add('hidden');
     memoryRefresh();
   } catch (err) {
+    console.error(err);
     $('memFormError').classList.remove('hidden');
     $('memFormError').textContent = err.message;
     log('err', `form submit failed`, String(err));
   }
 });
 
-// ── PDF upload + scan-status (ADR-048 PR-B5) ────────────────────────────────
+// ── Upload, index, publish (ADR-048 PR-B5; SPEC webui corpus curator R4b) ───
 // Closed-set chip mapping per migration 012's scan_status enum.
 const SCAN_STATUS_CHIPS = {
   'pending_scan':       { cls: 'scan-pending',      label: 'pending_scan' },
@@ -1082,42 +1153,83 @@ const SCAN_STATUS_CHIPS = {
   'scan_unrecoverable': { cls: 'scan-unrecoverable', label: 'scan_unrecoverable' },
 };
 
-// In-session list of {scan_id, filename, status, size_bytes, created_at_ms}.
-// Lives only in the browser tab — refresh wipes it. The backing
-// truth is memory_items in Postgres; this is the operator's view.
-const pdfUploads = [];
+// In-session list of uploads: {id, scan_id, filename, kind, status, size_bytes,
+// key, result, busy}. `kind` is 'pdf' (quarantine, 202, id = scan_id) or 'markdown'
+// (stored at once, id = its private key). Lives only in the browser tab; the
+// backing truth is memory_items in Postgres. `key` is what /memory/index takes.
+let uploads = [];
 
 function renderScanChip(status) {
-  const cfg = SCAN_STATUS_CHIPS[status] || { cls: 'warn', label: status || '—' };
-  return `<span class="chip ${cfg.cls}">${cfg.label}</span>`;
+  const entry = SCAN_STATUS_CHIPS[status] || { cls: 'warn', label: status || '—' };
+  return `<span class="chip ${entry.cls}">${escapeHtml(entry.label)}</span>`;
 }
 
-function renderPdfUploadList() {
+function renderStatusChip(item) {
+  return item.kind === 'markdown' ? '<span class="chip ok">stored</span>' : renderScanChip(item.status);
+}
+
+// What the server's index route takes: a bucket-relative key. The scan row's
+// object_uri is s3://BUCKET/KEY after promotion.
+function bucketRelativeKey(uri) {
+  const text = String(uri || '');
+  return text.startsWith('s3://') ? text.slice(5).split('/').slice(1).join('/') : text;
+}
+
+function indexableUpload(item) {
+  return Boolean(item.key) && !item.busy && (item.kind === 'markdown' || item.status === 'scanned_clean');
+}
+
+function holdReason(item) {
+  if (item.busy) return 'request in flight';
+  if (item.kind === 'markdown') return '';
+  if (item.status === 'pending_scan' || item.status === 'scanning') return 'scan pending';
+  if (item.status === 'scanned_clean') return item.key ? '' : 'no stored key yet: poll again';
+  return `not publishable: ${item.status || 'unknown status'}`;
+}
+
+function renderResultChip(result) {
+  if (!result) return '';
+  const cls = result.ok ? 'ok' : 'err';
+  return `<span class="chip ${cls}">${escapeHtml(result.text)}</span>`;
+}
+
+function renderUploadList() {
   const tbody = document.querySelector('#pdfUploadList tbody');
   tbody.innerHTML = '';
-  $('pdfUploadEmpty').classList.toggle('hidden', !!(pdfUploads.length));
-  for (const item of pdfUploads) {
+  $('pdfUploadEmpty').classList.toggle('hidden', !!(uploads.length));
+  for (const item of uploads) {
     const tr = document.createElement('tr');
+    const hold = indexableUpload(item) ? '' : `disabled title="${escapeAttr(holdReason(item))}"`;
+    const pollHidden = item.kind === 'pdf' ? '' : 'hidden';
     tr.innerHTML = `
-      <td><code>${item.filename}</code></td>
-      <td><code class="scan-id">${item.scan_id}</code></td>
-      <td>${renderScanChip(item.status)}</td>
-      <td>${item.size_bytes ?? '—'}</td>
-      <td><button class="secondary small" data-poll="${item.scan_id}">Poll</button></td>
+      <td><code>${escapeHtml(item.filename)}</code></td>
+      <td><code class="scan-id">${escapeHtml(item.scan_id || '—')}</code></td>
+      <td>${renderStatusChip(item)}</td>
+      <td>${escapeHtml(item.size_bytes ?? '—')}</td>
+      <td>${renderResultChip(item.result)}</td>
+      <td class="actions">
+        <button class="secondary small ${pollHidden}" data-up="poll" data-id="${escapeAttr(item.id)}">Poll</button>
+        <button class="secondary small" data-up="index" data-id="${escapeAttr(item.id)}" ${hold}>Index (private)</button>
+        <button class="small" data-up="publish" data-id="${escapeAttr(item.id)}" ${hold}>Publish to shared corpus</button>
+      </td>
     `;
     tbody.appendChild(tr);
   }
-  for (const btn of tbody.querySelectorAll('button[data-poll]')) {
-    btn.addEventListener('click', () => pollScanStatus(btn.dataset.poll));
-  }
 }
 
-async function uploadPdf() {
+function setUploadMessage(text) {
+  $('pdfUploadMsg').textContent = text;
+  $('pdfUploadMsg').classList.toggle('hidden', text === '');
+}
+
+async function uploadDocument() {
   const file = $('pdfUploadFile').files[0];
   if (!file) {
-    log('warn', 'pdf upload', 'no file selected');
+    log('warn', 'upload', 'no file selected');
+    setUploadMessage('Choose a file first.');
     return;
   }
+  setUploadMessage('');
   const form = new FormData();
   form.append('file', file, file.name);
   const c = cfg();
@@ -1131,45 +1243,107 @@ async function uploadPdf() {
       body: form,
     });
   } catch (err) {
-    log('err', 'pdf upload network failure', String(err));
+    console.error(err);
+    log('err', 'upload network failure', String(err));
+    setUploadMessage(`Upload failed: ${err.message}`);
     return;
   }
   let body;
   try { body = await r.json(); } catch { body = null; }
-  if (r.status !== 202) {
+  let added;
+  if (r.status === 202 && body && body.scan_id) {
+    added = {
+      id: body.scan_id,
+      scan_id: body.scan_id,
+      filename: file.name,
+      kind: 'pdf',
+      status: body.status || 'pending_scan',
+      size_bytes: body.size_bytes ?? file.size,
+      key: null,
+      result: null,
+      busy: false,
+    };
+  } else if (r.status === 200 && body && body.key) {
+    added = {
+      id: body.key,
+      scan_id: '',
+      filename: file.name,
+      kind: 'markdown',
+      status: 'stored',
+      size_bytes: body.size_bytes ?? file.size,
+      key: body.key,
+      result: null,
+      busy: false,
+    };
+  } else {
     const detail = (body && (body.detail || JSON.stringify(body))) || `HTTP ${r.status}`;
-    log('err', 'pdf upload failed', `status=${r.status} detail=${detail}`);
+    log('err', 'upload failed', `status=${r.status} detail=${detail}`);
+    setUploadMessage(`Upload refused (HTTP ${r.status}): ${detail}`);
     return;
   }
-  pdfUploads.unshift({
-    scan_id: body.scan_id,
-    filename: file.name,
-    status: body.status || 'pending_scan',
-    size_bytes: body.size_bytes ?? file.size,
-    created_at_ms: Date.now(),
-  });
-  renderPdfUploadList();
-  log('ok', 'pdf upload accepted', `scan_id=${body.scan_id} status=${body.status}`);
-  // Auto-poll once after ~1s — usually enough for a clean PDF in dev.
-  setTimeout(() => pollScanStatus(body.scan_id), 1000);
+  uploads = [added, ...uploads.filter((u) => u.id !== added.id)];
+  renderUploadList();
+  log('ok', 'upload accepted', `id=${added.id} status=${added.status}`);
+  // PDFs: auto-poll once after ~1s — usually enough for a clean PDF in dev.
+  if (added.kind === 'pdf') setTimeout(() => pollScanStatus(added.id), 1000);
 }
 
-async function pollScanStatus(scanId) {
+async function pollScanStatus(id) {
+  const item = uploads.find((u) => u.id === id);
+  if (!item || item.kind !== 'pdf') return;
   try {
-    const data = await memApi('GET', `/memory/upload/status?scan_id=${encodeURIComponent(scanId)}`);
-    const item = pdfUploads.find(u => u.scan_id === scanId);
-    if (item) {
-      item.status = data.status;
-      renderPdfUploadList();
-    }
-    log('info', 'scan status', `scan_id=${scanId} status=${data.status}`);
+    const data = await memApi('GET', `/memory/upload/status?scan_id=${encodeURIComponent(item.scan_id)}`);
+    item.status = data.status;
+    item.key = data.status === 'scanned_clean' ? bucketRelativeKey(data.object_uri) : null;
+    renderUploadList();
+    log('info', 'scan status', `scan_id=${item.scan_id} status=${data.status}`);
   } catch (err) {
+    console.error(err);
     log('err', 'scan status fetch failed', String(err));
   }
 }
 
-$('pdfUploadBtn').addEventListener('click', uploadPdf);
-renderPdfUploadList();
+// POST /memory/index?file=KEY[&promote=corpus] on the caller's own stored key: R2. The
+// answer carries status, tier and the chunk count; a refusal shows the server's
+// detail (403 names the missing scope). A publish whose answer does not say
+// tier corpus is reported as a failure, never as a success.
+async function indexUpload(id, publish) {
+  const item = uploads.find((u) => u.id === id);
+  if (!item || !indexableUpload(item)) {
+    log('warn', 'index', 'nothing to index yet');
+    return;
+  }
+  let target = `/memory/index?file=${encodeURIComponent(item.key)}`;
+  if (publish) target += '&promote=corpus';
+  log('info', `POST ${target}`);
+  item.busy = true;
+  item.result = null;
+  renderUploadList();
+  try {
+    const res = await memApi('POST', target);
+    if (publish && res.tier !== 'corpus') {
+      throw new Error(`publish was not confirmed: the server reports tier ${res.tier}`);
+    }
+    item.result = { ok: true, text: `${res.status}, tier ${res.tier}, ${res.total_chunks} chunk(s)` };
+    log('ok', `${publish ? 'published' : 'indexed'} ${item.filename}`, `tier=${res.tier}`);
+  } catch (err) {
+    console.error(err);
+    item.result = { ok: false, text: err.message };
+    log('err', `${publish ? 'publish' : 'index'} ${item.filename} failed`, String(err));
+  }
+  item.busy = false;
+  renderUploadList();
+}
+
+$('pdfUploadList').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-up]');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  if (btn.dataset.up === 'poll') return pollScanStatus(id);
+  return indexUpload(id, btn.dataset.up === 'publish');
+});
+$('pdfUploadBtn').addEventListener('click', uploadDocument);
+renderUploadList();
 
 // ── Bootstrap ────────────────────────────────────────────────────────────────
 const existing = SS_get('access_token');
@@ -1184,6 +1358,7 @@ if (existing && tokenIsValid(existing)) {
       `exp=${claims?.exp} now=${Math.floor(Date.now() / 1000)}`);
   SS_clear();
 }
+applyHostedDefaults();
 log('info', 'webui ready', `now=${new Date().toISOString()}`);
 handleCallback();
 </script>

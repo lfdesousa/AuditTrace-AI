@@ -1,0 +1,38 @@
+meta {
+  name: POST /memory/index?file=... — index ONE stored document (private tier)
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/memory/index?file={{publishFileKey}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+query {
+  file: {{publishFileKey}}
+}
+
+tests {
+  test("returns 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("the answer says it wrote the private tier", function() {
+    const body = res.getBody();
+    expect(body.status).to.equal("indexed");
+    expect(body.tier).to.equal("private");
+    expect(body.total_chunks).to.be.at.least(1);
+  });
+}
+
+docs {
+  The plain index of a stored document, the same call the web page's "Index (private)"
+  button makes. `publishFileKey` is the FULL key exactly as `POST /memory/upload` returned
+  it (`<your sub>/<layer>/<filename>`); there is no default, pass it with
+  `--env-var publishFileKey=<key>`. Needs the layer write scope of the key's layer.
+}
