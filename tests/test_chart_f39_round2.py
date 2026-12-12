@@ -45,6 +45,17 @@ CONSOLE_SA = "audittrace-librechat"
 AP = "audittrace-allow-vault"
 
 
+def _is_vault_annotation(key: str) -> bool:
+    """True for a ``vault.hashicorp.com/<name>`` annotation key.
+
+    A Kubernetes annotation key is ``<prefix>/<name>``, not a URL: the prefix is
+    compared structurally (exact first segment) instead of by substring, so the
+    CodeQL URL-substring rule has nothing to flag. Same truth table as
+    a plain string-prefix test of ``vault.hashicorp.com/``.
+    """
+    return key.partition("/")[:2] == ("vault.hashicorp.com", "/")
+
+
 def _render(sets: tuple[str, ...], *files: Path) -> list[dict[str, Any]]:
     return list(helm_template(sets, files=tuple(files)))
 
@@ -170,7 +181,7 @@ def _redis_objects(docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if d["kind"] == "StatefulSet":
             ann = d["spec"]["template"]["metadata"]["annotations"]
             ann.pop("checksum/secret", None)
-            for k in [k for k in ann if k.startswith("vault.hashicorp.com/")]:
+            for k in [k for k in ann if _is_vault_annotation(k)]:
                 ann.pop(k)
         out.append(d)
     return sorted(out, key=lambda d: (d["kind"], d["metadata"]["name"]))
@@ -197,8 +208,7 @@ class TestRevertOverlayUnderReuseValues:
         assert all(
             v == ""
             for k, v in ann.items()
-            if k.startswith("vault.hashicorp.com/")
-            and k != "vault.hashicorp.com/agent-inject"
+            if _is_vault_annotation(k) and k != "vault.hashicorp.com/agent-inject"
         )
 
     def test_acl_then_off_leaves_no_acl_principal_or_policy(
@@ -222,3 +232,19 @@ class TestRevertOverlayUnderReuseValues:
         )
         ann = sts["spec"]["template"]["metadata"]["annotations"]
         assert ann["vault.hashicorp.com/role"] == "redis"
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("vault.hashicorp.com/agent-inject", True),
+        ("vault.hashicorp.com/", True),
+        ("vault.hashicorp.com", False),
+        ("vault.hashicorp.com.evil/x", False),
+        ("x/vault.hashicorp.com/y", False),
+        ("vault", False),
+        ("", False),
+    ],
+)
+def test_is_vault_annotation_truth_table(key: str, expected: bool) -> None:
+    assert _is_vault_annotation(key) is expected
