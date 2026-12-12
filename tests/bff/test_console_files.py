@@ -179,7 +179,7 @@ class TestExactNarrowScope:
         )
         assert len(backend.exchange_request_bodies) == 1
         parsed = parse_qs(backend.exchange_request_bodies[0])
-        assert parsed["scope"] == [INGEST_SCOPE_STRING]
+        assert parsed["scope"] == [f"{INGEST_SCOPE_STRING} openid"]
         assert parsed["scope"] != [MEMORY_SCOPE_STRING]
 
     def test_ingest_scope_is_a_single_scope_no_admin_no_durable(
@@ -197,7 +197,7 @@ class TestExactNarrowScope:
         )
         parsed = parse_qs(backend.exchange_request_bodies[0])
         requested_scopes = parsed["scope"][0].split(" ")
-        assert requested_scopes == ["memory:session:write"]
+        assert requested_scopes == ["memory:session:write", "openid"]
         assert "audittrace:admin" not in requested_scopes
         assert not any(s.startswith("memory:corpus:") for s in requested_scopes)
 

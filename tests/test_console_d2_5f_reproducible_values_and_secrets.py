@@ -209,8 +209,8 @@ class TestZeroLocalhost5000InRenderedChart:
             c for c in hook_pod["spec"]["containers"] if c["name"] == "tests"
         )
         assert tests_container["image"] == (
-            "docker.io/lfds/audittrace-tests:1.35.0"
-            "@sha256:6ab0ac29d030d08f9cc72f7003a8499650b76034e639b67b44a9b8ffcbff1e82"
+            "docker.io/lfds/audittrace-tests:1.36.0"
+            "@sha256:40a42685e4476fb7f91b5d7d179451fb203297f1ca8b334f3be3c66bd68ad0cd"
         )
 
     def test_tests_image_renders_as_repository_tag_digest(self) -> None:

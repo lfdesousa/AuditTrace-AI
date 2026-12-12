@@ -167,8 +167,10 @@ class TestExactDurableScope:
         )
         assert len(backend.exchange_request_bodies) == 1
         parsed = parse_qs(backend.exchange_request_bodies[0])
-        assert parsed["scope"] == [promote_scope_string_for_layer("episodic")]
-        assert parsed["scope"] == ["memory:episodic:write"]
+        assert parsed["scope"] == [
+            f"{promote_scope_string_for_layer('episodic')} openid"
+        ]
+        assert parsed["scope"] == ["memory:episodic:write openid"]
 
     def test_promote_scope_is_never_session_or_broad(
         self, console_promote_client
@@ -181,7 +183,7 @@ class TestExactDurableScope:
         )
         parsed = parse_qs(backend.exchange_request_bodies[0])
         requested_scopes = parsed["scope"][0].split(" ")
-        assert requested_scopes == ["memory:episodic:write"]
+        assert requested_scopes == ["memory:episodic:write", "openid"]
         assert "memory:session:write" not in requested_scopes
         assert "audittrace:admin" not in requested_scopes
         assert requested_scopes != [INGEST_SCOPE_STRING]
@@ -206,7 +208,7 @@ class TestExactDurableScope:
                 headers={"Authorization": f"Bearer {token}"},
             )
         parsed = parse_qs(backend.exchange_request_bodies[0])
-        assert parsed["scope"] == ["memory:semantic:write"]
+        assert parsed["scope"] == ["memory:semantic:write openid"]
 
 
 class TestForcedTargetLayer:

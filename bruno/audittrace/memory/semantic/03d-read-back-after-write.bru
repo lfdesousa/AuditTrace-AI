@@ -1,0 +1,51 @@
+meta {
+  name: GET /memory/semantic/{collection}/{doc_id}?whole_document=true&write_verification=true — read-back after a write
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/memory/semantic/{{exampleCollection}}/{{exampleDocId}}?whole_document=true&write_verification=true
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+query {
+  whole_document: true
+  write_verification: true
+}
+
+tests {
+  test("returns the expected status (expectedReadStatus, default 200)", function() {
+    expect(res.getStatus()).to.equal(Number(bru.getEnvVar("expectedReadStatus")));
+  });
+  test("a refused read carries no content, title, size or deleted marker", function() {
+    if (res.getStatus() === 200) { return; }
+    const text = JSON.stringify(res.getBody());
+    expect(res.getBody()).to.not.have.property("content");
+    expect(res.getBody()).to.not.have.property("manifest");
+    expect(text).to.not.contain("deleted");
+  });
+  test("returns reassembled content + chunk_count (a 200 only)", function() {
+    if (res.getStatus() !== 200) { return; }
+    const body = res.getBody();
+    expect(body.content).to.be.a("string");
+    expect(body.chunk_count).to.be.at.least(1);
+  });
+}
+
+docs {
+  `expectedReadStatus` (default 200), as 03b.
+
+  Post-write verification read used by bru_memory.py `log`: byte-exact whole-document
+  read to compare the server copy with the uploaded bytes. It declares itself with the
+  literal `write_verification=true` query parameter and carries NO attribution headers
+  (the collection script sends none unless agentRole / agentSource are set, and the
+  tool does not set them for this request), so it is never counted as a fleet recall.
+  The server ignores the parameter until WU-1b (PR-2) is deployed; until then this
+  read is counted as backoffice.
+}

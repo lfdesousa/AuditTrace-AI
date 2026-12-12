@@ -735,7 +735,7 @@ class TestMemoryProxyScopeSelection:
         client.get("/memory/episodic", headers={"Authorization": f"Bearer {token}"})
         assert len(backend.exchange_request_bodies) == 1
         parsed = parse_qs(backend.exchange_request_bodies[0])
-        assert parsed["scope"] == [MEMORY_SCOPE_STRING]
+        assert parsed["scope"] == [f"{MEMORY_SCOPE_STRING} openid"]
 
     def test_memory_scope_never_includes_admin(self, memory_app_client) -> None:
         from urllib.parse import parse_qs

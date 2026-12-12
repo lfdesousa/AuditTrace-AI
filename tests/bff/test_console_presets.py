@@ -146,7 +146,7 @@ class TestExactScopePair:
         client.get("/console/presets", headers={"Authorization": f"Bearer {token}"})
         assert len(backend.exchange_request_bodies) == 1
         parsed = parse_qs(backend.exchange_request_bodies[0])
-        assert parsed["scope"] == [CONSOLE_PRESETS_SCOPE_STRING]
+        assert parsed["scope"] == [f"{CONSOLE_PRESETS_SCOPE_STRING} openid"]
         assert parsed["scope"] != [MEMORY_SCOPE_STRING]
 
     def test_scope_pair_has_no_admin_no_corpus(self, console_presets_client) -> None:
@@ -158,6 +158,7 @@ class TestExactScopePair:
         assert set(requested_scopes) == {
             "memory:presets:read-own",
             "memory:presets:write",
+            "openid",
         }
         assert "audittrace:admin" not in requested_scopes
         assert not any(s.startswith("memory:corpus:") for s in requested_scopes)

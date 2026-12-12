@@ -158,7 +158,7 @@ class TestExactScopePair:
         )
         assert len(backend.exchange_request_bodies) == 1
         parsed = parse_qs(backend.exchange_request_bodies[0])
-        assert parsed["scope"] == [CONSOLE_FILE_RECORDS_SCOPE_STRING]
+        assert parsed["scope"] == [f"{CONSOLE_FILE_RECORDS_SCOPE_STRING} openid"]
         assert parsed["scope"] != [MEMORY_SCOPE_STRING]
         assert parsed["scope"] != [INGEST_SCOPE_STRING]
 
@@ -175,6 +175,7 @@ class TestExactScopePair:
         assert set(requested_scopes) == {
             "memory:files:read-own",
             "memory:files:write",
+            "openid",
         }
         assert "audittrace:admin" not in requested_scopes
         assert "memory:session:write" not in requested_scopes

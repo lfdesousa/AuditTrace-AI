@@ -10,7 +10,9 @@ WU-1 already put on that client — see ``bff/README.md``).
 The exchange's ``scope`` is per-caller, not fixed. What Keycloak 24's legacy
 exchange grants (measured, LC10A-CHAT-EXCHANGE-SCOPE): the target client's
 DEFAULT scopes, plus the requested scopes that are optional on the target and
-held by the subject token, plus ``openid``; when the ``scope`` field is
+held by the subject token. Keycloak does NOT add ``openid`` by itself when
+the audience is the login client (measured: the minted token lacks it), so
+:func:`exchange_token` appends it for that audience. When the ``scope`` field is
 OMITTED the requested set is the subject token's own scope set (since the
 2026-11-08 ruling the login token carries every BFF write scope, so an omitted
 field mints all of them). The chat path (``bff/app.py::chat_completions``)
@@ -57,6 +59,10 @@ logger = logging.getLogger(__name__)
 # these two names to the recorded measurement and to the pinned Keycloak.
 SUBJECT_REFUSAL_STATUS = 400
 SUBJECT_REFUSAL_ERROR = "invalid_token"
+
+# Keeps the login client's refresh grant returning an id_token (see
+# ``exchange_token``).
+OPENID_SCOPE = "openid"
 
 
 class TokenExchangeError(Exception):
@@ -110,6 +116,7 @@ async def exchange_token(
     malformed/unsigned response, or a ``sub`` mismatch between the
     inbound and exchanged tokens.
     """
+    login_audience = audience is None
     data = {
         "grant_type": settings.exchange_grant_type,
         "client_id": settings.exchange_client_id,
@@ -119,6 +126,14 @@ async def exchange_token(
         "requested_token_type": settings.exchange_requested_token_type,
         "audience": audience if audience is not None else settings.exchange_audience,
     }
+    if requested_scope and login_audience:
+        # The legacy exchange rewrites the scope of the TARGET client's session.
+        # With the login client as audience, a scope without ``openid`` makes
+        # the console's next refresh grant answer without an id_token
+        # (measured, Keycloak 24.0.5; PILOT-IDLE-SESSION-LOGIN ADDENDUM-1 M4).
+        # ``openid`` carries no privilege at the memory server (it is not in the
+        # scope registry). Dedicated-audience exchanges are unchanged.
+        requested_scope = _with_openid(requested_scope)
     if requested_scope:
         data["scope"] = requested_scope
     try:
@@ -170,6 +185,14 @@ async def exchange_token(
             )
     _log_scope_outcome(requested_scope, minted_claims)
     return minted
+
+
+def _with_openid(requested_scope: str) -> str:
+    """``requested_scope`` plus ``openid`` (once), order of the rest kept."""
+    names = requested_scope.split()
+    if OPENID_SCOPE not in names:
+        names.append(OPENID_SCOPE)
+    return " ".join(names)
 
 
 def _log_scope_outcome(requested_scope: str | None, claims: dict[str, Any]) -> None:
