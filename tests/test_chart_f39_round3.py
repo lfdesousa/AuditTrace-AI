@@ -16,11 +16,13 @@ LibreChat labels: connect failures to the Vault pod; control with the
 memory-server labels: HTTP 200). The invariant pinned here: every Vault-injected
 pod the console egress policy selects has an 8200 rule to the Vault server pods.
 
-D5 -- one overlay must switch the clients over: ``values-redis-acl.yaml`` and
-``values-redis-acl-monitoring.yaml`` set ``memoryServer.redis.username`` and
-``console.librechat.redis.enabled``; the off overlay turns both back off. Step C
-without the client switch would leave memory-server logging in as the
-monitoring-only ``default`` user.
+D5 -- the client switches (``memoryServer.redis.username``,
+``console.librechat.redis.enabled``) stay OUT of the overlays: they need Vault, and
+every values file in the chart directory must render alone with Vault off
+(``tests/test_chart_postgres_single_image.py``; the first attempt to fold them in
+broke it). The overlay headers name the two ``--set`` flags, and the tests pin what
+each overlay turns on, what it leaves off, and that the documented sets switch both
+clients on and (with the off overlay) back off.
 
 D3 -- ``scripts/setup-vault.sh`` reads the Vault policies and roles from the
 in-cluster ConfigMap, which carries the F39 ones only after the chart upgrade that
@@ -187,7 +189,16 @@ def test_d2_the_8200_rule_selects_the_rendered_vault_server_pods() -> None:
     assert _selects(selector, labels)
 
 
-# ---- D5: one overlay switches the clients over ------------------------------
+# ---- D5: what each overlay turns on (the client switches are separate) -----
+
+CLIENT_SETS = (
+    "memoryServer.redis.username=memory-server",
+    "console.librechat.redis.enabled=true",
+)
+CLIENT_REVERT_SETS = (
+    "memoryServer.redis.username=",
+    "console.librechat.redis.enabled=false",
+)
 
 
 def _env(deploy: dict[str, Any], container: str) -> dict[str, Any]:
@@ -196,41 +207,61 @@ def _env(deploy: dict[str, Any], container: str) -> dict[str, Any]:
     return {e["name"]: e for e in c.get("env", [])}
 
 
+def _client_switches(docs: list[dict[str, Any]]) -> tuple[bool, bool]:
+    """(console uses Redis, memory-server uses its ACL user)."""
+    lc = _env(_one(docs, "Deployment", "audittrace-librechat"), "librechat")
+    ms = _env(_one(docs, "Deployment", "audittrace-memory-server"), "memory-server")
+    return ("USE_REDIS" in lc, "AUDITTRACE_REDIS_USERNAME" in ms)
+
+
 @OVERLAYS
-def test_d5_overlay_alone_switches_both_clients_over(overlay: Path) -> None:
+def test_d5_the_overlay_alone_turns_on_the_redis_side_only(overlay: Path) -> None:
     docs = _render(CONSOLE, overlay)
-    lc = _env(_one(docs, "Deployment", "audittrace-librechat"), "librechat")
-    assert lc["USE_REDIS"]["value"] == "true"
-    ms = _env(_one(docs, "Deployment", "audittrace-memory-server"), "memory-server")
-    assert ms["AUDITTRACE_REDIS_USERNAME"]["value"] == "memory-server"
+    assert _client_switches(docs) == (False, False)
+    assert _redis_token_flags(docs) == (True, True)
+    sts = _one(docs, "StatefulSet", "audittrace-redis-master")
+    ann = sts["spec"]["template"]["metadata"]["annotations"]
+    assert ann["vault.hashicorp.com/role"] == "redis"
 
 
 @OVERLAYS
-def test_d5_off_overlay_alone_switches_both_clients_back(overlay: Path) -> None:
-    docs = _render(CONSOLE, overlay, OFF)
-    lc = _env(_one(docs, "Deployment", "audittrace-librechat"), "librechat")
-    assert "USE_REDIS" not in lc
-    ms = _env(_one(docs, "Deployment", "audittrace-memory-server"), "memory-server")
-    assert "AUDITTRACE_REDIS_USERNAME" not in ms
+def test_d5_overlay_plus_the_two_documented_sets_switches_both_clients(
+    overlay: Path,
+) -> None:
+    assert _client_switches(_render((*CONSOLE, *CLIENT_SETS), overlay)) == (True, True)
+
+
+@OVERLAYS
+def test_d5_off_overlay_plus_the_two_revert_sets_switches_both_clients_back(
+    overlay: Path,
+) -> None:
+    docs = _render((*CONSOLE, *CLIENT_SETS, *CLIENT_REVERT_SETS), overlay, OFF)
+    assert _client_switches(docs) == (False, False)
 
 
 def test_d5_default_render_switches_nothing_over() -> None:
-    docs = _render(CONSOLE)
-    lc = _env(_one(docs, "Deployment", "audittrace-librechat"), "librechat")
-    ms = _env(_one(docs, "Deployment", "audittrace-memory-server"), "memory-server")
-    assert "USE_REDIS" not in lc
-    assert "AUDITTRACE_REDIS_USERNAME" not in ms
+    assert _client_switches(_render(CONSOLE)) == (False, False)
 
 
 @OVERLAYS
-def test_d5_the_switches_live_in_the_overlay_files(overlay: Path) -> None:
-    """The two switches live in the file (data), never only on a hand-typed --set."""
-    data = yaml.safe_load(overlay.read_text())
-    assert data["memoryServer"]["redis"]["username"] == "memory-server"
-    assert data["console"]["librechat"]["redis"]["enabled"] is True
-    off = yaml.safe_load(OFF.read_text())
-    assert off["memoryServer"]["redis"]["username"] == ""
-    assert off["console"]["librechat"]["redis"]["enabled"] is False
+def test_d5_the_overlay_header_documents_the_two_client_sets(overlay: Path) -> None:
+    header = overlay.read_text().split("\nredisAcl:", 1)[0]
+    for item in CLIENT_SETS:
+        assert f"--set {item}" in header
+
+
+def test_d5_the_off_overlay_header_documents_the_two_revert_sets() -> None:
+    header = OFF.read_text().split("\nredisAcl:", 1)[0]
+    assert "--set console.librechat.redis.enabled=false" in header
+    assert '--set memoryServer.redis.username=""' in header
+
+
+def test_d5_overlays_do_not_carry_the_client_switches() -> None:
+    """Every values file must render alone with Vault off; the switches need Vault."""
+    for path in (OVERLAY_A, OVERLAY_C, OFF):
+        data = yaml.safe_load(path.read_text())
+        assert "memoryServer" not in data, path.name
+        assert "console" not in data, path.name
 
 
 # ---- D3: the ConfigMap-only step delivers what the Redis restart needs ------
@@ -263,7 +294,7 @@ def _policies_only(sets: tuple[str, ...], *files: Path) -> list[dict[str, Any]]:
 def test_d3_policies_only_render_carries_the_f39_policies_and_roles(
     overlay: Path,
 ) -> None:
-    docs = _policies_only(CONSOLE, overlay)
+    docs = _policies_only((*CONSOLE, *CLIENT_SETS), overlay)
     assert [(d["kind"], d["metadata"]["name"]) for d in docs] == [
         ("ConfigMap", "audittrace-vault-policies")
     ]

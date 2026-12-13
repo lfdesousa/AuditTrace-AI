@@ -15,25 +15,18 @@
 #   console       -- ~lc::* only (the keyPrefix), pub/sub &stream:* only,
 #                    no @dangerous, no flushall/flushdb/keys
 # The two overlays differ ONLY in the `user default` line (pinned by a test).
-# The overlay is the WHOLE switch (nothing else to pass by hand):
-#   - the Redis master pod and its ServiceAccount mount the ServiceAccount token
-#     (the bitnami default is false; the Vault injector refuses a pod without the
-#     token volume: "failed to find service account volume mount");
-#   - memoryServer.redis.username=memory-server and console.librechat.redis.enabled
-#     switch the two clients to their own ACL users (without this, step C would leave
-#     memory-server logging in as the monitoring-only `default` user).
+# This overlay turns on the Redis side ONLY (ACL file, Vault Agent, the master pod's
+# ServiceAccount token mount: the bitnami default is false and the Vault injector
+# refuses a pod without the token volume, "failed to find service account volume
+# mount"). It does NOT switch the clients over: they need Vault, and every file
+# here must render alone with Vault off (tests/test_chart_postgres_single_image.py).
+# Pass the client switches with this overlay (same upgrade; step C needs them too,
+# or memory-server logs in as the monitoring-only `default` user):
+#   --set memoryServer.redis.username=memory-server
+#   --set console.librechat.redis.enabled=true
 # Overlays are sticky: pass this file on EVERY helm upgrade.
 redisAcl:
   enabled: true
-
-memoryServer:
-  redis:
-    username: "memory-server"
-
-console:
-  librechat:
-    redis:
-      enabled: true
 
 redis:
   commonConfiguration: |-
