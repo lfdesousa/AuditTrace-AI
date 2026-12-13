@@ -12,7 +12,7 @@
 # Users (passwords are Vault references, never literals):
 #   default       -- monitoring only (ping/info/config get/client list/slowlog/latency/memory/dbsize/scan/xinfo/type/pttl/llen/xlen)
 #   memory-server -- ~audittrace:* only, explicit command list, no @dangerous
-#   console       -- ~lc::* (the keyPrefix) plus the two raw fence families ~tools:global:write-fence:* and ~tools:mcp:write-fence:* (the fork sends them through its node-redis client, which has no keyPrefix; fixture unprefixed_keys), pub/sub &stream:* and &subagent-task-control:* only (measured fork surface: tests/fixtures/f39_console_redis_surface.json; +time +multi +exec are explicit, outside the granted categories),
+#   console       -- ~lc::* (the keyPrefix) plus the two raw fence families ~tools:global:write-fence:* and ~tools:mcp:write-fence:* (the fork sends them through its node-redis client, which has no keyPrefix; fixture unprefixed_keys), plus the rate-limiter family ~*_limiter:* (the fork's limiterCache sends rate-limit-redis commands through ioredis call(), which is not key-prefixed: 25 families <name>_limiter:<ip or user id>, fixture limiter_keys), pub/sub &stream:* and &subagent-task-control:* only (measured fork surface: tests/fixtures/f39_console_redis_surface.json; +time +multi +exec are explicit, outside the granted categories),
 #                    no @dangerous, no flushall/flushdb/keys
 # The two overlays differ ONLY in the `user default` line (pinned by a test).
 # This overlay turns on the Redis side ONLY (ACL file, Vault Agent, the master pod's
@@ -54,5 +54,5 @@ redis:
         user memory-server on >{{ "{{ .Data.data.password }}" }} ~audittrace:* -@all +get +set +setex +del +scan +expire +ttl +xadd +xgroup +xreadgroup +xclaim +xack +xpending +xlen +xrange +xautoclaim +xinfo +ping +hello +select +client|setinfo +client|setname
         {{ "{{ end }}" }}
         {{ "{{ with secret \"kv/data/audittrace/redis/console\" }}" }}
-        user console on >{{ "{{ .Data.data.password }}" }} ~lc::* ~tools:global:write-fence:* ~tools:mcp:write-fence:* &stream:* &subagent-task-control:* -@all +@read +@write +@stream +@pubsub +@scripting +@list +@set +@hash +@sortedset +@keyspace +@connection -@dangerous +time +multi +exec
+        user console on >{{ "{{ .Data.data.password }}" }} ~lc::* ~tools:global:write-fence:* ~tools:mcp:write-fence:* ~*_limiter:* &stream:* &subagent-task-control:* -@all +@read +@write +@stream +@pubsub +@scripting +@list +@set +@hash +@sortedset +@keyspace +@connection -@dangerous +time +multi +exec
         {{ "{{ end }}" }}

@@ -203,11 +203,13 @@ def test_acl_users_are_isolated_by_key_pattern(overlay: Path) -> None:
     users = _acl_users(_docs(CONSOLE_ON, (overlay,)))
     assert set(users) == {"default", "memory-server", "console"}
     assert _keys(users["memory-server"]) == ["~audittrace:*"]
-    # the prefix plus the two raw fence families (round 6, node-redis has no keyPrefix)
+    # the prefix, the two raw fence families (round 6, node-redis has no keyPrefix) and
+    # the rate-limiter family (round 8, limiterCache goes through ioredis call())
     assert _keys(users["console"]) == [
         "~lc::*",
         "~tools:global:write-fence:*",
         "~tools:mcp:write-fence:*",
+        "~*_limiter:*",
     ]
     for name in ("memory-server", "console"):
         assert "+@all" not in _cmds(users[name])

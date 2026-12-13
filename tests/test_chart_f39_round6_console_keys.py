@@ -59,6 +59,7 @@ def _all_samples() -> list[str]:
     return [
         *(u["sample"] for u in s["unprefixed_keys"]),
         *(p["sample"] for p in s["prefixed_samples"]),
+        s["limiter_keys"]["live_denied"],
     ]
 
 
