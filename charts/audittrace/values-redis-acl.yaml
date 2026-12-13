@@ -15,9 +15,25 @@
 #   console       -- ~lc::* only (the keyPrefix), pub/sub &stream:* only,
 #                    no @dangerous, no flushall/flushdb/keys
 # The two overlays differ ONLY in the `user default` line (pinned by a test).
+# The overlay is the WHOLE switch (nothing else to pass by hand):
+#   - the Redis master pod and its ServiceAccount mount the ServiceAccount token
+#     (the bitnami default is false; the Vault injector refuses a pod without the
+#     token volume: "failed to find service account volume mount");
+#   - memoryServer.redis.username=memory-server and console.librechat.redis.enabled
+#     switch the two clients to their own ACL users (without this, step C would leave
+#     memory-server logging in as the monitoring-only `default` user).
 # Overlays are sticky: pass this file on EVERY helm upgrade.
 redisAcl:
   enabled: true
+
+memoryServer:
+  redis:
+    username: "memory-server"
+
+console:
+  librechat:
+    redis:
+      enabled: true
 
 redis:
   commonConfiguration: |-
@@ -27,6 +43,9 @@ redis:
     save ""
     aclfile /vault/secrets/users.acl
   master:
+    automountServiceAccountToken: true
+    serviceAccount:
+      automountServiceAccountToken: true
     podAnnotations:
       traffic.sidecar.istio.io/excludeInboundPorts: "9121"
       vault.hashicorp.com/agent-inject: "true"

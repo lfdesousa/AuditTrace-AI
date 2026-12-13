@@ -93,6 +93,7 @@ SEED_VALUES = sorted({_value(f) for f in ALL_FILES} | {REDIS_FROM_K8S})
 #: Every OTHER external command the script runs is a recording pass-through shim.
 _KUBECTL = r"""
 case "$*" in
+  *"get nodes"*) echo "node-test" ;;
   *"get configmap"*kv-mount*) echo "mount=kv" ;;
   *"get configmap"*go-template*) printf 'p1.hcl\nrole-r1.env\n' ;;
   *"get configmap"*'p1\.hcl'*) echo 'path "x" { capabilities = ["read"] }' ;;
@@ -169,6 +170,7 @@ def _run(
         capture_stdin=("kubectl",),
         env={
             "VAULT_TOKEN": TOKEN,
+            "AUDITTRACE_EXPECTED_NODE": "node-test",
             "SECRETS_DIR": str(secrets),
             "REDIS_B64": base64.b64encode(REDIS_FROM_K8S.encode()).decode(),
         },

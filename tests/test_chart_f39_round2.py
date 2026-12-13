@@ -107,7 +107,12 @@ class TestAllowVaultCoversF39Workloads:
     def test_console_principal_absent_when_console_redis_off(
         self, overlay: Path
     ) -> None:
-        sets = (*VAULT_ON, "console.enabled=true")
+        # F39 r3 (D5): the overlay switches the console on; an explicit --set wins.
+        sets = (
+            *VAULT_ON,
+            "console.enabled=true",
+            "console.librechat.redis.enabled=false",
+        )
         principals = _ap_principals(_render(sets, overlay), AP)
         assert _sa_principal(REDIS_SA) in principals
         assert _sa_principal(CONSOLE_SA) not in principals
@@ -143,7 +148,13 @@ class TestConsoleEgressRedis:
         assert 6379 not in _egress_ports(docs)
 
     def test_6379_absent_when_console_redis_off_even_with_acl_overlay(self) -> None:
-        docs = _render((*VAULT_ON, "console.enabled=true"), LAPTOP, OVERLAY_A)
+        # F39 r3 (D5): the overlay switches the console on; an explicit --set wins.
+        sets = (
+            *VAULT_ON,
+            "console.enabled=true",
+            "console.librechat.redis.enabled=false",
+        )
+        docs = _render(sets, LAPTOP, OVERLAY_A)
         assert 6379 not in _egress_ports(docs)
 
     def test_master_label_matches_the_rendered_redis_pods(self) -> None:

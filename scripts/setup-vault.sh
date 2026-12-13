@@ -18,7 +18,19 @@
 #   export VAULT_TOKEN="<root-token-from-init>"
 #   export AUDITTRACE_NAMESPACE="audittrace"      # default
 #   export AUDITTRACE_RELEASE="audittrace"        # default
+#   export KUBECONFIG=<the cluster you mean>      # pin it, never inherit it
+#   export AUDITTRACE_EXPECTED_NODE=<node name>   # REQUIRED (and/or
+#                                                 # AUDITTRACE_EXPECTED_CONTEXT);
+#                                                 # mismatch = exit 2, no Vault call
 #   ./scripts/setup-vault.sh
+#
+# ORDER with a chart change that adds Vault policies/roles (F39: redis-server,
+# librechat; roles redis, librechat). This script reads them from the in-cluster
+# ConfigMap <release>-vault-policies, but the same upgrade restarts workloads that
+# log in with the new roles. So the ConfigMap goes in FIRST, alone:
+#   helm template <release> charts/audittrace -n <ns> <the upgrade's -f/--set args> \
+#     -s templates/vault/configmap-policies.yaml | kubectl apply -f -
+# then this script, then the full helm upgrade (helm adopts the same ConfigMap).
 #
 # Idempotent. Safe to re-run. Each step checks current Vault state
 # before applying.
@@ -42,6 +54,41 @@ if [[ -z "${VAULT_TOKEN:-}" ]]; then
   echo "❌ VAULT_TOKEN not set. Export the root token from vault operator init."
   exit 1
 fi
+
+# --- target guard (fail closed; runs before ANY cluster or Vault call) ------
+# This script acts on whatever cluster kubectl reaches (the KUBECONFIG of the
+# shell). 2026-12-13: a terminal carried another cluster's KUBECONFIG and a whole
+# afternoon of Vault commands went to the wrong Vault. So the operator must name
+# the target, and it must match the live one:
+#   AUDITTRACE_EXPECTED_NODE     a node name that must be in the live node list
+#   AUDITTRACE_EXPECTED_CONTEXT  the live `kubectl config current-context`
+# At least one is required; each one that is set must match; a kubectl that
+# fails counts as a mismatch. Exit 2, no Vault call.
+EXPECTED_NODE="${AUDITTRACE_EXPECTED_NODE:-}"
+EXPECTED_CONTEXT="${AUDITTRACE_EXPECTED_CONTEXT:-}"
+if [[ -z "${EXPECTED_NODE}" && -z "${EXPECTED_CONTEXT}" ]]; then
+  echo "❌ refusing to run: set AUDITTRACE_EXPECTED_NODE (and/or AUDITTRACE_EXPECTED_CONTEXT) to the cluster you mean, and pin KUBECONFIG." >&2
+  exit 2
+fi
+if [[ -n "${EXPECTED_CONTEXT}" ]]; then
+  live_context="$(kubectl config current-context 2>/dev/null || true)"
+  if [[ "${live_context}" != "${EXPECTED_CONTEXT}" ]]; then
+    echo "❌ refusing to run: expected kubectl context '${EXPECTED_CONTEXT}', live context is '${live_context}'." >&2
+    exit 2
+  fi
+fi
+if [[ -n "${EXPECTED_NODE}" ]]; then
+  live_nodes="$(kubectl get nodes -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)"
+  node_ok=0
+  for live_node in ${live_nodes}; do
+    if [[ "${live_node}" == "${EXPECTED_NODE}" ]]; then node_ok=1; fi
+  done
+  if [[ "${node_ok}" -ne 1 ]]; then
+    echo "❌ refusing to run: expected node '${EXPECTED_NODE}', live nodes are '${live_nodes}'." >&2
+    exit 2
+  fi
+fi
+# --- end target guard -------------------------------------------------------
 
 # kubectl exec helpers. NO secret is ever placed on an argv (the host's, kubectl's
 # or the pod's): the root token travels as the FIRST LINE of the exec's stdin, and

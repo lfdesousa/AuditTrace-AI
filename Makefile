@@ -347,7 +347,7 @@ deploy-preflight: ## Pre-deploy gate: helm lint + template + kubectl dry-run + V
 verify-deploy: ## Post-deploy gate: pods Ready, helm status deployed, /health, /metrics, pg_isready, Tempo traces, Loki ERROR threshold (Phase C.12)
 	@RELEASE=$(RELEASE) NAMESPACE=$(NAMESPACE) scripts/post-deploy-verify.sh
 
-k8s-bootstrap-secrets: ## Post-helm bootstrap: Vault provisioning + Keycloak memory scopes (idempotent; run after every helm install/upgrade that touches operator-bound infra). Requires VAULT_TOKEN exported. SECRETS_DIR defaults to ~/work/audittrace-private/secrets/ — override to point elsewhere.
+k8s-bootstrap-secrets: ## Post-helm bootstrap: Vault provisioning + Keycloak memory scopes (idempotent; run after every helm install/upgrade that touches operator-bound infra). Requires VAULT_TOKEN exported and a named target (AUDITTRACE_EXPECTED_NODE and/or AUDITTRACE_EXPECTED_CONTEXT, with KUBECONFIG pinned): setup-vault.sh refuses a mismatch with exit 2. SECRETS_DIR defaults to ~/work/audittrace-private/secrets/ — override to point elsewhere.
 	@SECRETS_DIR=$${SECRETS_DIR:-$$HOME/work/audittrace-private/secrets} scripts/setup-vault.sh
 	@scripts/setup-memory-scopes.sh
 

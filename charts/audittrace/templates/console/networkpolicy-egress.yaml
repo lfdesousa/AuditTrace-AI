@@ -22,12 +22,15 @@
 #   Keycloak :8080 (bff)        AUDITTRACE_BFF_KEYCLOAK_*
 #   MongoDB :27017 (librechat)  MONGO_URI
 #   istiod :15012 (both)        the three Istio sidecars' xDS/CA
-#   Vault :8200 (bff)           (F39: the librechat pod's own Vault Agent also needs
-#                               it when the console uses Redis; it is covered only
-#                               because this rule is a union over both pods)
-#                               ONLY when the BFF renders with the Vault agent
-#                               (audittrace.console.bff.useVault); dormant
-#                               under console.bff.secretSource=values
+#   Vault :8200 (both)          ONLY when a pod this policy selects renders with the
+#                               Vault agent: the BFF (audittrace.console.bff.useVault;
+#                               dormant under console.bff.secretSource=values) OR the
+#                               librechat pod (audittrace.console.redisEnabled, F39).
+#                               The two are independent: a BFF on values with a
+#                               librechat on Vault needs the rule (measured live
+#                               2026-12-13: without it the cluster's NetworkPolicy
+#                               controller rejects the agent's login, Envoy reports
+#                               503 "Connection refused", the pod stays in init).
 #   Redis :6379 (librechat)     ONLY when the console uses Redis
 #                               (audittrace.console.redisEnabled, F39): the
 #                               session store and caches; peer = the Redis
@@ -132,8 +135,8 @@ spec:
         - protocol: TCP
           port: 6379
 {{- end }}
-{{- if eq (include "audittrace.console.bff.useVault" .) "true" }}
-    # Vault :8200 (the BFF's agent sidecar) -- only under useVault
+{{- if or (eq (include "audittrace.console.bff.useVault" .) "true") (eq (include "audittrace.console.redisEnabled" .) "true") }}
+    # Vault :8200 (the Vault agent of the BFF under useVault, of librechat under F39 Redis)
     - to:
         - podSelector:
             matchLabels:
