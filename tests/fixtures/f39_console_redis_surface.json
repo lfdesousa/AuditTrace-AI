@@ -1,18 +1,93 @@
 {
-  "_doc": "Redis surface the console LibreChat fork needs, measured at fork commit 9afd7c06f (read-only git show/grep) and against redis 7.2.5 (bitnamilegacy/redis:7.2.5-debian-12-r4) with the console ACL line.",
+  "_doc": "Redis surface the console LibreChat fork needs, measured at fork commit 9afd7c06f (read-only git show/grep) and against redis 7.2.5 (bitnamilegacy/redis:7.2.5-debian-12-r4) with the console ACL line. Round 6 adds unprefixed_keys: keys the fork builds itself and sends through the node-redis (@keyv/redis) client, which has NO keyPrefix (redisClients.ts:151-152 warning, :216 createClient), so they do not start with lc::.",
   "fork_commit": "9afd7c06f",
   "channels": [
-    {"pattern": "stream:*", "sample": "stream:{abc}:events", "source": "packages/api/src/stream/implementations/RedisEventTransport.ts:23 (events), PUBLISH in Lua :189 :209 :216"},
-    {"pattern": "subagent-task-control:*", "sample": "subagent-task-control:<hash>:<instanceId>", "source": "packages/api/src/agents/subagentTaskRouting.ts:765 subscribe, :1301 publish, :1425-1426 channel()"}
+    {
+      "pattern": "stream:*",
+      "sample": "stream:{abc}:events",
+      "source": "packages/api/src/stream/implementations/RedisEventTransport.ts:23 (events), PUBLISH in Lua :189 :209 :216"
+    },
+    {
+      "pattern": "subagent-task-control:*",
+      "sample": "subagent-task-control:<hash>:<instanceId>",
+      "source": "packages/api/src/agents/subagentTaskRouting.ts:765 subscribe, :1301 publish, :1425-1426 channel()"
+    }
   ],
-  "key_prefix": {"pattern": "lc::*", "source": "packages/api/src/cache/redisClients.ts:46 (ioredis keyPrefix REDIS_KEY_PREFIX + '::'), cacheFactory.ts:55-56 (keyv namespace + '::'), :145 session prefix, :186 limiter prefix"},
-  "categories": ["@read", "@write", "@stream", "@pubsub", "@scripting", "@list", "@set", "@hash", "@sortedset", "@keyspace", "@connection"],
+  "key_prefix": {
+    "pattern": "lc::*",
+    "source": "packages/api/src/cache/redisClients.ts:46 (ioredis keyPrefix REDIS_KEY_PREFIX + '::'), cacheFactory.ts:55-56 (keyv namespace + '::'), :145 session prefix, :186 limiter prefix; applies to ioredis (all KEYS incl. EVAL) and to Keyv stores (keyvRedis.namespace = REDIS_KEY_PREFIX, cacheFactory.ts:55-56); every other key the node-redis client touches goes through rawKey() (mcp/catalog/store.ts:308-313), which adds lc:: too"
+  },
+  "categories": [
+    "@read",
+    "@write",
+    "@stream",
+    "@pubsub",
+    "@scripting",
+    "@list",
+    "@set",
+    "@hash",
+    "@sortedset",
+    "@keyspace",
+    "@connection"
+  ],
   "explicit_commands": [
-    {"name": "+time", "source": "packages/api/src/stream/implementations/RedisJobStore.ts:129 and agents/subagentTaskRouting.ts:46,55,75 (redis.call('TIME') inside EVAL); in no granted category (measured: 'ACL failure in script ... time')"},
-    {"name": "+multi", "source": "@keyv/redis 5.1.6 dist/index.cjs setMany :411 (client.multi()); package-lock.json:10035; @transaction is not granted"},
-    {"name": "+exec", "source": "@keyv/redis 5.1.6 dist/index.cjs setMany :418 (multi.exec())"}
+    {
+      "name": "+time",
+      "source": "packages/api/src/stream/implementations/RedisJobStore.ts:129 and agents/subagentTaskRouting.ts:46,55,75 (redis.call('TIME') inside EVAL); in no granted category (measured: 'ACL failure in script ... time')"
+    },
+    {
+      "name": "+multi",
+      "source": "@keyv/redis 5.1.6 dist/index.cjs setMany :411 (client.multi()); package-lock.json:10035; @transaction is not granted"
+    },
+    {
+      "name": "+exec",
+      "source": "@keyv/redis 5.1.6 dist/index.cjs setMany :418 (multi.exec())"
+    }
   ],
   "left_denied": [
-    {"name": "+info", "why": "ioredis ready check; non-fatal ('Skipping the ready check', client reports ready); INFO is @dangerous, kept denied"}
+    {
+      "name": "+info",
+      "why": "ioredis ready check; non-fatal ('Skipping the ready check', client reports ready); INFO is @dangerous, kept denied"
+    }
+  ],
+  "unprefixed_keys": [
+    {
+      "pattern": "tools:global:write-fence:*",
+      "sample": "tools:global:write-fence:{lc::TOOL_CACHE:tools:global}",
+      "live_denied_run3": true,
+      "source": "packages/api/src/mcp/catalog/store.ts:352 (globalFenceKey, hash tag = rawKey of the global catalog); sent raw by keyvRedisClient.eval at :403 :414 (withOwnershipFence), :487 :505 (write/delete global if owner)"
+    },
+    {
+      "pattern": "tools:mcp:write-fence:*",
+      "sample": "tools:mcp:write-fence:{alice%40example.org:demo-server}",
+      "live_denied_run3": false,
+      "source": "packages/api/src/mcp/catalog/store.ts:433 (fenceKey, hash tag = encoded userId:serverName); passed as fence.key to keyvRedisClient.eval at :584 :682 and to :403 :414"
+    }
+  ],
+  "prefixed_samples": [
+    {
+      "sample": "lc::TOOL_CACHE:tools:mcp:app:v2:demo-server:gen1",
+      "source": "store.ts:131 via rawKey() (:308), node-redis eval :794-842"
+    },
+    {
+      "sample": "lc::TOOL_CACHE:tools:metadata:mcp:user-generation:{alice%40example.org:demo-server}",
+      "source": "store.ts:137 via rawKey(), eval :457 :584 :747"
+    },
+    {
+      "sample": "lc::SESSIONS:abc",
+      "source": "cacheFactory.ts:145, Keyv + ioredis keyPrefix"
+    },
+    {
+      "sample": "lc::stream:{abc}:seq",
+      "source": "RedisEventTransport.ts:31, ioredis keyPrefix"
+    }
+  ],
+  "foreign_samples": [
+    "tools:global:other",
+    "tools:mcp:other",
+    "tools:write-fence:x",
+    "other:thing",
+    "audittrace:x",
+    "lc:x"
   ]
 }

@@ -203,7 +203,12 @@ def test_acl_users_are_isolated_by_key_pattern(overlay: Path) -> None:
     users = _acl_users(_docs(CONSOLE_ON, (overlay,)))
     assert set(users) == {"default", "memory-server", "console"}
     assert _keys(users["memory-server"]) == ["~audittrace:*"]
-    assert _keys(users["console"]) == ["~lc::*"]
+    # the prefix plus the two raw fence families (round 6, node-redis has no keyPrefix)
+    assert _keys(users["console"]) == [
+        "~lc::*",
+        "~tools:global:write-fence:*",
+        "~tools:mcp:write-fence:*",
+    ]
     for name in ("memory-server", "console"):
         assert "+@all" not in _cmds(users[name])
         assert "-@dangerous" in _cmds(users[name]) or name == "memory-server"
@@ -272,7 +277,7 @@ def test_key_prefix_default_matches_the_acl_pattern() -> None:
     values = yaml.safe_load((CHART_DIR / "values.yaml").read_text())
     prefix = values["console"]["librechat"]["redis"]["keyPrefix"]
     users = _acl_users(_docs(CONSOLE_ON, (OVERLAY_A,)))
-    assert _keys(users["console"]) == [f"~{prefix}::*"]
+    assert _keys(users["console"])[0] == f"~{prefix}::*"
 
 
 # ---- refusals (fail closed at template time) -------------------------------

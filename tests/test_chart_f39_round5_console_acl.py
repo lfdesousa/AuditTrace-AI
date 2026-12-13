@@ -72,10 +72,16 @@ def test_every_measured_channel_is_granted_and_nothing_else(overlay: Path) -> No
 
 
 @OVERLAYS
-def test_key_pattern_is_the_console_prefix_only(overlay: Path) -> None:
+def test_key_patterns_are_the_prefix_and_the_measured_unprefixed_families(
+    overlay: Path,
+) -> None:
+    s = _surface()
     tokens = _console_tokens(overlay)
     keys = [t for t in tokens if t[0] in "~%"]
-    assert keys == [f"~{_surface()['key_prefix']['pattern']}"]
+    assert keys == [
+        f"~{s['key_prefix']['pattern']}",
+        *(f"~{u['pattern']}" for u in s["unprefixed_keys"]),
+    ]
     assert "allkeys" not in tokens
 
 
