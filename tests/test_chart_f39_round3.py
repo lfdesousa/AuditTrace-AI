@@ -275,8 +275,40 @@ F39_POLICY_KEYS = {
 }
 
 
-def _policies_only(sets: tuple[str, ...], *files: Path) -> list[dict[str, Any]]:
-    """Render ONLY the policies ConfigMap, as the rollout's first step does."""
+#: The laptop upgrade's own flags (it takes vault.enabled and every secrets.* value
+#: from the stored release under --reset-then-reuse-values, so none are passed).
+LAPTOP_FILES = (
+    CHART_DIR / "values-laptop.yaml",
+    CHART_DIR / "values-langfuse-vault-off.yaml",
+)
+LAPTOP_SWITCHES = (
+    "memoryServer.redis.username=memory-server",
+    "console.librechat.redis.enabled=true",
+)
+#: What the single-template render needs on top: helm evaluates every template
+#: before ``-s`` filters, so the stored-release values must be given again. The
+#: ConfigMap holds no secret; the placeholders are render-only.
+RENDER_ONLY_SETS = (
+    "vault.enabled=true",
+    "secrets.minio.secretKey=render-only",
+    "secrets.minio.kmsKey=render-only",
+    "secrets.chromadb.token=render-only",
+    "secrets.keycloak.adminPassword=render-only",
+    "secrets.postgres.appPassword=render-only",
+    "secrets.postgres.password=render-only",
+    "secrets.redis.password=render-only",
+    "secrets.summariser.password=render-only",
+    "externalLLM.host=llm.test.invalid",
+    "observability.external.langfuseHost=langfuse.test.invalid",
+    "observability.external.tempoHost=tempo.test.invalid",
+    "observability.external.lokiHost=loki.test.invalid",
+)
+
+
+def _policies_only(
+    sets: tuple[str, ...], files: tuple[Path, ...]
+) -> subprocess.CompletedProcess[str]:
+    """Run the rollout's first step (``helm template ... -s``) with exactly these flags."""
     helm = shutil.which("helm")
     assert helm is not None, "helm is required on PATH for the chart tests"
     argv = [helm, "template", "audittrace", str(CHART_DIR), "-n", "audittrace"]
@@ -285,25 +317,48 @@ def _policies_only(sets: tuple[str, ...], *files: Path) -> list[dict[str, Any]]:
     for item in sets:
         argv += ["--set", item]
     argv += ["-s", POLICIES_TEMPLATE]
-    proc = subprocess.run(argv, capture_output=True, text=True, check=False)
+    return subprocess.run(argv, capture_output=True, text=True, check=False)
+
+
+def _policies_docs(
+    sets: tuple[str, ...], files: tuple[Path, ...]
+) -> list[dict[str, Any]]:
+    proc = _policies_only(sets, files)
     assert proc.returncode == 0, proc.stderr[-600:]
     return [d for d in yaml.safe_load_all(proc.stdout) if d]
 
 
 @OVERLAYS
-def test_d3_policies_only_render_carries_the_f39_policies_and_roles(
+def test_d3_laptop_shape_render_carries_the_f39_policies_and_roles(
     overlay: Path,
 ) -> None:
-    docs = _policies_only((*CONSOLE, *CLIENT_SETS), overlay)
+    """The documented command: laptop files, both switches, the render-only sets."""
+    docs = _policies_docs(
+        (*LAPTOP_SWITCHES, *RENDER_ONLY_SETS), (*LAPTOP_FILES, overlay)
+    )
     assert [(d["kind"], d["metadata"]["name"]) for d in docs] == [
         ("ConfigMap", "audittrace-vault-policies")
     ]
     assert F39_POLICY_KEYS <= set(docs[0]["data"])
 
 
-def test_d3_policies_only_render_without_the_overlay_carries_none_of_them() -> None:
-    docs = _policies_only(CONSOLE)
+def test_d3_laptop_shape_render_without_the_overlay_carries_none_of_them() -> None:
+    docs = _policies_docs(RENDER_ONLY_SETS, LAPTOP_FILES)
     assert F39_POLICY_KEYS.isdisjoint(docs[0]["data"])
+
+
+def test_d3_the_upgrades_own_flags_alone_cannot_render_the_configmap() -> None:
+    """Why the render-only sets are documented: the first version of step 2a omitted them."""
+    proc = _policies_only(LAPTOP_SWITCHES, (*LAPTOP_FILES, OVERLAY_A))
+    assert proc.returncode != 0
+    assert "secrets.summariser.password is required" in proc.stderr
+
+
+def test_d3_the_script_header_documents_every_render_only_set() -> None:
+    header = (CHART_DIR.parent.parent / "scripts" / "setup-vault.sh").read_text()
+    header = header.split("set -euo pipefail")[0]
+    for item in RENDER_ONLY_SETS:
+        assert f"--set {item}" in header, item
 
 
 def test_d3_the_configmap_name_is_the_one_setup_vault_reads() -> None:

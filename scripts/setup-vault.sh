@@ -28,8 +28,25 @@
 # librechat; roles redis, librechat). This script reads them from the in-cluster
 # ConfigMap <release>-vault-policies, but the same upgrade restarts workloads that
 # log in with the new roles. So the ConfigMap goes in FIRST, alone:
-#   helm template <release> charts/audittrace -n <ns> <the upgrade's -f/--set args> \
+#   helm template <release> charts/audittrace -n <ns> \
+#     <the upgrade's -f files and the two client --set switches> \
+#     --set vault.enabled=true \
+#     --set secrets.minio.secretKey=render-only --set secrets.minio.kmsKey=render-only \
+#     --set secrets.chromadb.token=render-only \
+#     --set secrets.keycloak.adminPassword=render-only \
+#     --set secrets.postgres.appPassword=render-only \
+#     --set secrets.postgres.password=render-only \
+#     --set secrets.redis.password=render-only \
+#     --set secrets.summariser.password=render-only \
+#     --set externalLLM.host=llm.test.invalid \
+#     --set observability.external.langfuseHost=langfuse.test.invalid \
+#     --set observability.external.tempoHost=tempo.test.invalid \
+#     --set observability.external.lokiHost=loki.test.invalid \
 #     -s templates/vault/configmap-policies.yaml | kubectl apply -f -
+# The extra --set lines are needed because helm evaluates every template before -s
+# filters, and the laptop upgrade takes vault.enabled and the secrets.* values from
+# the stored release (--reset-then-reuse-values), not from its own flags. The
+# ConfigMap holds no secret, so the render-only placeholders are safe.
 # then this script, then the full helm upgrade (helm adopts the same ConfigMap).
 #
 # Idempotent. Safe to re-run. Each step checks current Vault state
