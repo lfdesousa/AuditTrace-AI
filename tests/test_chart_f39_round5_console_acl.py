@@ -81,7 +81,7 @@ def test_key_patterns_are_the_prefix_and_the_measured_unprefixed_families(
     assert keys == [
         f"~{s['key_prefix']['pattern']}",
         *(f"~{u['pattern']}" for u in s["unprefixed_keys"]),
-        f"~{s['limiter_keys']['pattern']}",
+        *(f"~{f['prefix']}:*" for f in s["limiter_keys"]["families"]),
     ]
     assert "allkeys" not in tokens
 

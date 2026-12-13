@@ -11,7 +11,8 @@ comment that said otherwise.
 The expectation comes from ``tests/fixtures/f39_console_redis_surface.json``
 (``limiter_keys``: the 25 ``limiterCache`` call sites at fork 9afd7c06f with file and
 line). Every family, with an IP and a user-id identifier, plus the live object, must
-match a console key pattern under Redis glob rules, in both overlays. The real-Redis
+match a console key pattern under Redis glob rules, in both overlays; round 10 made
+the patterns one anchored ``<family>:*`` each (no leading ``*``). The real-Redis
 replay of rate-limit-redis's own scripts is
 ``tests/test_chart_f39_round8_limiter_redis.py``.
 Mocks: none, ``helm template`` renders the overlays.
@@ -68,10 +69,22 @@ def test_every_limiter_family_is_covered_for_ip_and_user_identifiers(
 
 
 @OVERLAYS
-def test_limiter_pattern_is_the_narrow_glob_not_a_wildcard(overlay: Path) -> None:
+def test_limiter_patterns_are_one_anchored_pattern_per_family(overlay: Path) -> None:
     patterns = _key_patterns(overlay)
-    lim = _limiter()
-    assert lim["pattern"] in patterns
+    families = [f["prefix"] for f in _limiter()["families"]]
+    assert "pattern" not in _limiter(), "the unanchored *_limiter:* glob is gone"
+    for fam in families:
+        assert f"{fam}:*" in patterns, fam
+    assert "*_limiter:*" not in patterns
     assert "*" not in patterns and "*:*" not in patterns
+    assert not any(p.startswith("*") for p in patterns)
     for foreign in ("limiter:x", "mylimiter:x", "x_limiter_y:1", "x_limiter"):
         assert not any(_redis_glob(p, foreign) for p in patterns), foreign
+    # the round 8 hole: a memory-server key that merely contains "_limiter:"
+    for hole in (
+        "audittrace:layer-cache:episodic:private:bob_limiter:list",
+        "audittrace:tool-result:x_limiter:y",
+        "x_limiter:1",
+        "a_login_limiter:1",
+    ):
+        assert not any(_redis_glob(p, hole) for p in patterns), hole

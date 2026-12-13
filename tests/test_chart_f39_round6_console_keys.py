@@ -60,6 +60,7 @@ def _all_samples() -> list[str]:
         *(u["sample"] for u in s["unprefixed_keys"]),
         *(p["sample"] for p in s["prefixed_samples"]),
         s["limiter_keys"]["live_denied"],
+        *(f"{f['prefix']}:10.42.0.193" for f in s["limiter_keys"]["families"]),
     ]
 
 

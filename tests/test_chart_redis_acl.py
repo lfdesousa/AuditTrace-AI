@@ -14,6 +14,7 @@ Mocks: none. ``helm template`` is the system under test (helm must be on PATH).
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,14 @@ import pytest
 import yaml
 
 from tests._chart_cells import BASE_SET, CELLS, CHART_DIR, helm_run
+
+_SURFACE = Path(__file__).parent / "fixtures" / "f39_console_redis_surface.json"
+
+
+def _limiter_families() -> list[str]:
+    data = json.loads(_SURFACE.read_text())["limiter_keys"]["families"]
+    return [f["prefix"] for f in data]
+
 
 OVERLAY_A = CHART_DIR / "values-redis-acl.yaml"
 OVERLAY_C = CHART_DIR / "values-redis-acl-monitoring.yaml"
@@ -204,12 +213,13 @@ def test_acl_users_are_isolated_by_key_pattern(overlay: Path) -> None:
     assert set(users) == {"default", "memory-server", "console"}
     assert _keys(users["memory-server"]) == ["~audittrace:*"]
     # the prefix, the two raw fence families (round 6, node-redis has no keyPrefix) and
-    # the rate-limiter family (round 8, limiterCache goes through ioredis call())
+    # one anchored pattern per rate-limiter family (rounds 8 and 10, limiterCache goes
+    # through ioredis call(); a leading-star glob would reach audittrace:* keys)
     assert _keys(users["console"]) == [
         "~lc::*",
         "~tools:global:write-fence:*",
         "~tools:mcp:write-fence:*",
-        "~*_limiter:*",
+        *(f"~{fam}:*" for fam in _limiter_families()),
     ]
     for name in ("memory-server", "console"):
         assert "+@all" not in _cmds(users[name])

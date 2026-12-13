@@ -41,7 +41,7 @@
     },
     {
       "name": "+exec",
-      "source": "@keyv/redis 5.1.6 dist/index.cjs setMany :418 (multi.exec())"
+      "source": "@keyv/redis 5.1.6 dist/index.cjs setMany :420 (multi.exec())"
     }
   ],
   "left_denied": [
@@ -91,7 +91,6 @@
     "lc:x"
   ],
   "limiter_keys": {
-    "pattern": "*_limiter:*",
     "live_denied": "file_upload_ip_limiter:10.42.0.193",
     "live_denied_source": "run4 ACL LOG: user console, reason=key, object=file_upload_ip_limiter:10.42.0.193 (POST /api/files, NOPERM)",
     "why_unprefixed": "packages/api/src/cache/cacheFactory.ts:172-181 sends every rate-limit-redis command through ioredisClient.call(args[0], ...args.slice(1)); measured with the fork's ioredis 5.3.2 (package-lock) against a RESP capture server: call('EVALSHA', sha, '1', key, ...) reaches the wire with the key unchanged while eval()/set() on the same client send lc::<key>; the :166-168 comment saying the keyPrefix applies is wrong",
@@ -198,6 +197,7 @@
         "prefix": "verify_email_submission_limiter",
         "source": "api/server/middleware/limiters/verifyEmailSubmissionLimiter.js:34 limiterCache('verify_email_submission_limiter')"
       }
-    ]
+    ],
+    "patterns_doc": "one anchored console key pattern per family: '<prefix>:*' (never a leading '*': *_limiter:* also matched memory-server keys such as audittrace:layer-cache:episodic:private:bob_limiter:list, review 2026-12-14)"
   }
 }
