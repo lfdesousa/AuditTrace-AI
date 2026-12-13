@@ -12,7 +12,7 @@
 # Users (passwords are Vault references, never literals):
 #   default       -- full access (steps A/B only; step C replaces it)
 #   memory-server -- ~audittrace:* only, explicit command list, no @dangerous
-#   console       -- ~lc::* only (the keyPrefix), pub/sub &stream:* only,
+#   console       -- ~lc::* only (the keyPrefix), pub/sub &stream:* and &subagent-task-control:* only (measured fork surface: tests/fixtures/f39_console_redis_surface.json; +time +multi +exec are explicit, outside the granted categories),
 #                    no @dangerous, no flushall/flushdb/keys
 # The two overlays differ ONLY in the `user default` line (pinned by a test).
 # This overlay turns on the Redis side ONLY (ACL file, Vault Agent, the master pod's
@@ -54,5 +54,5 @@ redis:
         user memory-server on >{{ "{{ .Data.data.password }}" }} ~audittrace:* -@all +get +set +setex +del +scan +expire +ttl +xadd +xgroup +xreadgroup +xclaim +xack +xpending +xlen +xrange +xautoclaim +xinfo +ping +hello +select +client|setinfo +client|setname
         {{ "{{ end }}" }}
         {{ "{{ with secret \"kv/data/audittrace/redis/console\" }}" }}
-        user console on >{{ "{{ .Data.data.password }}" }} ~lc::* &stream:* -@all +@read +@write +@stream +@pubsub +@scripting +@list +@set +@hash +@sortedset +@keyspace +@connection -@dangerous
+        user console on >{{ "{{ .Data.data.password }}" }} ~lc::* &stream:* &subagent-task-control:* -@all +@read +@write +@stream +@pubsub +@scripting +@list +@set +@hash +@sortedset +@keyspace +@connection -@dangerous +time +multi +exec
         {{ "{{ end }}" }}

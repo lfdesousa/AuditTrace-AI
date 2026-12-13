@@ -1,0 +1,18 @@
+{
+  "_doc": "Redis surface the console LibreChat fork needs, measured at fork commit 9afd7c06f (read-only git show/grep) and against redis 7.2.5 (bitnamilegacy/redis:7.2.5-debian-12-r4) with the console ACL line.",
+  "fork_commit": "9afd7c06f",
+  "channels": [
+    {"pattern": "stream:*", "sample": "stream:{abc}:events", "source": "packages/api/src/stream/implementations/RedisEventTransport.ts:23 (events), PUBLISH in Lua :189 :209 :216"},
+    {"pattern": "subagent-task-control:*", "sample": "subagent-task-control:<hash>:<instanceId>", "source": "packages/api/src/agents/subagentTaskRouting.ts:765 subscribe, :1301 publish, :1425-1426 channel()"}
+  ],
+  "key_prefix": {"pattern": "lc::*", "source": "packages/api/src/cache/redisClients.ts:46 (ioredis keyPrefix REDIS_KEY_PREFIX + '::'), cacheFactory.ts:55-56 (keyv namespace + '::'), :145 session prefix, :186 limiter prefix"},
+  "categories": ["@read", "@write", "@stream", "@pubsub", "@scripting", "@list", "@set", "@hash", "@sortedset", "@keyspace", "@connection"],
+  "explicit_commands": [
+    {"name": "+time", "source": "packages/api/src/stream/implementations/RedisJobStore.ts:129 and agents/subagentTaskRouting.ts:46,55,75 (redis.call('TIME') inside EVAL); in no granted category (measured: 'ACL failure in script ... time')"},
+    {"name": "+multi", "source": "@keyv/redis 5.1.6 dist/index.cjs setMany :411 (client.multi()); package-lock.json:10035; @transaction is not granted"},
+    {"name": "+exec", "source": "@keyv/redis 5.1.6 dist/index.cjs setMany :418 (multi.exec())"}
+  ],
+  "left_denied": [
+    {"name": "+info", "why": "ioredis ready check; non-fatal ('Skipping the ready check', client reports ready); INFO is @dangerous, kept denied"}
+  ]
+}
