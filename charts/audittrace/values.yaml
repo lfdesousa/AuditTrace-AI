@@ -1347,6 +1347,10 @@ console:
       enabled: false
       db: 1
       keyPrefix: "lc"
+      # F39 D9 -- reconnection attempts before the fork's Redis clients give up
+      # (REDIS_RETRY_MAX_ATTEMPTS). 0 = retry forever, so the console recovers by
+      # itself after a Redis pod replacement; set a positive number to bound it.
+      retryMaxAttempts: 0
     # M3-WU-D2-5H (2026-09-02) — bounds for the OIDC discovery readiness
     # gate (the `wait-for-oidc-discovery` initContainer in
     # deployment-librechat.yaml). LibreChat's own `openid` passport

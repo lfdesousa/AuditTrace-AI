@@ -163,6 +163,12 @@ spec:
               value: "true"
             - name: REDIS_KEY_PREFIX
               value: {{ .Values.console.librechat.redis.keyPrefix | quote }}
+            # F39 D9 -- the fork gives up reconnecting after REDIS_RETRY_MAX_ATTEMPTS
+            # (default 10, about 20 s), shorter than a Redis pod replacement; the
+            # console then answers "Connection is closed" until restarted. 0 = retry
+            # forever (backoff capped by REDIS_RETRY_MAX_DELAY, left at its default).
+            - name: REDIS_RETRY_MAX_ATTEMPTS
+              value: {{ .Values.console.librechat.redis.retryMaxAttempts | quote }}
             {{- end }}
             - name: HOST
               value: "0.0.0.0"
