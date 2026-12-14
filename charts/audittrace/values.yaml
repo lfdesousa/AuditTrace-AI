@@ -51,6 +51,19 @@ global:
 
 # -- Memory Server (our app) -------------------------------------------------
 memoryServer:
+  # F39 -- the Redis ACL user the memory-server authenticates as. Empty (the
+  # default) = the Redis `default` user, byte-identical to before. Set to
+  # `memory-server` (step B) only together with an ACL overlay
+  # (values-redis-acl*.yaml, which sets redisAcl.enabled) and vault.enabled:
+  # the password then comes from Vault kv/audittrace/redis/memory-server.
+  redis:
+    username: ""
+    # F39 A2 -- the Redis database the memory-server uses (AUDITTRACE_REDIS_URL).
+    # Must differ from console.librechat.redis.db (which is 0): the console ACL
+    # user cannot SELECT, so a non-zero database here is out of its reach. The
+    # template refuses equal databases (audittrace.redisAcl.validate). Changing
+    # it starts the memory-server with empty caches in the new database.
+    db: 2
   # LC-5 / M3-WU-4 (llama endpoint isolation locks) -- deliver the ONE shared
   # llama API key (Vault kv/audittrace/llm/api-key, key `api_key`) to the
   # memory-server as AUDITTRACE_LLAMA_API_KEY / _EMBED_API_KEY /
@@ -663,6 +676,14 @@ postgresql:
   metrics:
     image:
       repository: bitnamilegacy/postgres-exporter
+
+# -- F39 Redis ACL users (set by values-redis-acl*.yaml, never by hand) -------
+# The bitnami redis subchart has no ACL values, so the Redis-side config (an
+# aclfile rendered by Vault Agent) lives in two overlays; this flag only tells
+# the parent templates that the overlay is on (Vault policy + role for the
+# Redis pod, and the template-time refusals). Default off.
+redisAcl:
+  enabled: false
 
 redis:
   enabled: true
@@ -1322,6 +1343,22 @@ console:
     # TLS certificate validation outright (`NODE_TLS_REJECT_UNAUTHORIZED=0`)
     # — never set true against anything but a throwaway/dev cluster.
     insecureTLS: false
+    # F39 -- console sessions (and the other USE_REDIS features: caches, rate
+    # limiters, resumable streams, leader election) in the SHARED cluster Redis
+    # in db 0, as the ACL user `console` (~<keyPrefix>::* only).
+    # Requires redisAcl.enabled (overlay) and vault.enabled; the console MUST be
+    # on db 0 (any other value is refused): its ACL user denies SELECT, so db 0 is
+    # the only database it can ever use, and the memory-server lives in a non-zero
+    # one (memoryServer.redis.db). keyPrefix MUST match the console user's ACL
+    # pattern in values-redis-acl*.yaml (pinned by a chart test).
+    redis:
+      enabled: false
+      db: 0
+      keyPrefix: "lc"
+      # F39 D9 -- reconnection attempts before the fork's Redis clients give up
+      # (REDIS_RETRY_MAX_ATTEMPTS). 0 = retry forever, so the console recovers by
+      # itself after a Redis pod replacement; set a positive number to bound it.
+      retryMaxAttempts: 0
     # M3-WU-D2-5H (2026-09-02) — bounds for the OIDC discovery readiness
     # gate (the `wait-for-oidc-discovery` initContainer in
     # deployment-librechat.yaml). LibreChat's own `openid` passport

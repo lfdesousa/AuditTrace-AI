@@ -205,6 +205,11 @@ class Settings(BaseSettings):
     # JWKS validation entirely.
     redis_url: str = "redis://localhost:6379/0"
     redis_password: str | None = None
+    # F39: the Redis ACL user this service authenticates as (None = the
+    # ``default`` user, today's behaviour). The chart sets it once Redis ACL
+    # users exist (charts/audittrace values-redis-acl.yaml); the password then
+    # comes from Vault for that user.
+    redis_username: str | None = None
     token_cache_ttl_seconds: int = 300
 
     # In-memory JWKS cache TTL. JWKS keys rotate slowly; refetching on

@@ -166,6 +166,7 @@ def get_tool_result_cache() -> ToolResultCache:
     client = Redis.from_url(
         settings.redis_url,
         password=settings.redis_password,
+        username=settings.redis_username,
         decode_responses=True,
     )
     _tool_result_cache = ToolResultCache(

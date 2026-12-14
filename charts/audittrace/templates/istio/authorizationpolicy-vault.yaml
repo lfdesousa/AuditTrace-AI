@@ -15,6 +15,8 @@
 #   - default                             → role summariser-job (post-install hook Job)
 #   - audittrace-memory-scopes-job        → role memory-scopes-job (post-upgrade hook Job)
 #   - audittrace-bucket-init              → role bucket-init (2026-05-13)
+#   - audittrace-redis-master             → role redis (F39; only when redisAcl.enabled)
+#   - audittrace-librechat                → role librechat (F39; only when the console uses Redis)
 #
 # The Vault Agent Injector itself does NOT reach :8200 — it only patches
 # pod specs at admission time. So the injector SA is intentionally absent
@@ -53,6 +55,14 @@ spec:
               # M3-WU-3b (D4) — the LibreChat BFF reads its RFC 8693
               # token-exchange confidential-client secret via Vault Agent.
               - "cluster.local/ns/{{ .Release.Namespace }}/sa/{{ .Values.console.bff.serviceAccount.name }}"
+              {{- end }}
+              {{- if .Values.redisAcl.enabled }}
+              # F39 -- the Redis master renders users.acl via Vault Agent (role redis).
+              - "cluster.local/ns/{{ .Release.Namespace }}/sa/{{ .Release.Name }}-redis-master"
+              {{- end }}
+              {{- if eq (include "audittrace.console.redisEnabled" .) "true" }}
+              # F39 -- the console LibreChat pod reads REDIS_URI via Vault Agent (role librechat).
+              - "cluster.local/ns/{{ .Release.Namespace }}/sa/{{ .Release.Name }}-librechat"
               {{- end }}
       to:
         - operation:
