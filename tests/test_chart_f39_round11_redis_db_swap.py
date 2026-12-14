@@ -36,8 +36,26 @@ from tests.test_chart_redis_acl import (
 
 ACL_ANNOTATION = "vault.hashicorp.com/agent-inject-template-users.acl"
 OVERLAYS = pytest.mark.parametrize("overlay", [OVERLAY_A, OVERLAY_C], ids=["A", "C"])
-#: Tokens that would hand ``select`` back to a user after a ``-select``.
-_REGRANTS = {"+select", "+@all", "+@connection", "+@fast"}
+#: Tokens that would hand ``select`` back to a user after a ``-select`` (A4: the
+#: render guard rejects ANY token after ``-select`` that is not a ``-`` denial; this
+#: list is only the set the guard's own self-test must reject).
+_REGRANTS = (
+    "allcommands",
+    "+@all",
+    "+@connection",
+    "+@fast",
+    "+select",
+    "+client|tracking",
+    "+@dangerous",
+    "~*",
+)
+
+
+def regrants_after_select(tokens: list[str]) -> list[str]:
+    """Tokens after the LAST ``-select`` that are not ``-`` command denials."""
+    assert "-select" in tokens, tokens
+    idx = len(tokens) - 1 - tokens[::-1].index("-select")
+    return [t for t in tokens[idx + 1 :] if not t.startswith("-")]
 
 
 def _acl_line(overlay: Path, user: str) -> list[str]:
@@ -81,9 +99,43 @@ def test_console_db_is_zero_and_memory_server_db_is_not(overlay: Path) -> None:
 def test_console_acl_denies_select_and_nothing_regrants_it(overlay: Path) -> None:
     tokens = _acl_line(overlay, "console")
     assert "-select" in tokens
-    after = tokens[len(tokens) - tokens[::-1].index("-select") :]
-    assert not (set(after) & _REGRANTS), after
+    assert regrants_after_select(tokens) == []
     assert "+select" not in tokens
+
+
+@pytest.mark.parametrize("regrant", _REGRANTS)
+def test_the_regrant_guard_rejects_every_regrant_after_select(regrant: str) -> None:
+    """Guard self-test (A4): a line with a re-grant after -select is flagged."""
+    assert regrants_after_select(["-@all", "+@read", "-select", regrant]) == [regrant]
+    assert regrants_after_select(["-select", "-move", regrant, "-copy"]) == [regrant]
+    assert regrants_after_select(["-select", "-move", "-copy"]) == []
+
+
+#: Round 12: cross-database channels the category grants still carry. Measured
+#: unused by the fork and its Redis libraries (CODE-INDEX @ 9afd7c06f; ioredis 5.3.2,
+#: @redis/client 5.10.0, @keyv/redis 5.1.6, rate-limit-redis).
+_R12_DENIALS = (
+    "-client|tracking",
+    "-client|caching",
+    "-move",
+    "-copy",
+    "-script|flush",
+    "-function",
+)
+
+
+@OVERLAYS
+@pytest.mark.parametrize("denial", _R12_DENIALS)
+def test_console_acl_denies_the_cross_database_channels_after_select(
+    overlay: Path, denial: str
+) -> None:
+    tokens = _acl_line(overlay, "console")
+    idx = len(tokens) - 1 - tokens[::-1].index("-select")
+    assert denial in tokens[idx + 1 :], (denial, tokens[idx:])
+
+
+def test_both_overlays_carry_the_same_console_line() -> None:
+    assert _acl_line(OVERLAY_A, "console") == _acl_line(OVERLAY_C, "console")
 
 
 @OVERLAYS

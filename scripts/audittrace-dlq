@@ -21,7 +21,7 @@ Postgres + Redis access goes via ``kubectl port-forward`` — the same
 pattern as ``make verify-deploy``. No HTTP admin endpoint added.
 
 Required env vars:
-  AUDITTRACE_REDIS_URL          — e.g. redis://localhost:16379/0
+  AUDITTRACE_REDIS_URL          — e.g. redis://localhost:16379/2
                                   (operator runs `kubectl port-forward
                                   svc/audittrace-redis-master 16379:6379`)
                                   The database number must be the chart's
@@ -54,7 +54,7 @@ logger = logging.getLogger("audittrace-dlq")
 
 
 def _redis_url() -> str:
-    return os.environ.get("AUDITTRACE_REDIS_URL") or "redis://localhost:6379/0"
+    return os.environ.get("AUDITTRACE_REDIS_URL") or "redis://localhost:6379/2"
 
 
 def _redis_password() -> str | None:
