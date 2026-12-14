@@ -131,7 +131,7 @@ def test_on_console_env_uri_db_prefix_and_vault_sourcing() -> None:
     assert ann["vault.hashicorp.com/role"] == "librechat"
     tpl = ann["vault.hashicorp.com/agent-inject-template-env"]
     assert "kv/data/audittrace/redis/console" in tpl
-    assert "redis://console:" in tpl and "audittrace-redis-master:6379/1" in tpl
+    assert "redis://console:" in tpl and "audittrace-redis-master:6379/0'" in tpl
     c = next(
         c
         for c in dep["spec"]["template"]["spec"]["containers"]
@@ -301,8 +301,9 @@ def _refused(sets: tuple[str, ...], files: tuple[Path, ...], needle: str) -> Non
     assert needle in proc.stderr, proc.stderr[-400:]
 
 
-def test_db_zero_is_refused() -> None:
-    _refused((*CONSOLE_ON, "console.librechat.redis.db=0"), (OVERLAY_A,), "db 0")
+def test_console_db_other_than_zero_is_refused() -> None:
+    # A2 (round 11) inverted the round-1 guard: the console is db 0, never 1+.
+    _refused((*CONSOLE_ON, "console.librechat.redis.db=1"), (OVERLAY_A,), "must be 0")
 
 
 def test_console_redis_requires_the_acl_overlay() -> None:

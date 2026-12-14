@@ -126,7 +126,7 @@ spec:
             - name: AUDITTRACE_CHROMA_URL
               value: "http://{{ .Release.Name }}-chromadb:8000"
             - name: AUDITTRACE_REDIS_URL
-              value: "redis://{{ .Release.Name }}-redis-master:6379/0"
+              value: "redis://{{ .Release.Name }}-redis-master:6379/{{ int .Values.memoryServer.redis.db }}"
             {{- if .Values.memoryServer.redis.username }}
             - name: AUDITTRACE_REDIS_USERNAME
               value: {{ .Values.memoryServer.redis.username | quote }}

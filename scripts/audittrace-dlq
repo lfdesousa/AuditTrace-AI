@@ -24,6 +24,9 @@ Required env vars:
   AUDITTRACE_REDIS_URL          — e.g. redis://localhost:16379/0
                                   (operator runs `kubectl port-forward
                                   svc/audittrace-redis-master 16379:6379`)
+                                  The database number must be the chart's
+                                  memoryServer.redis.db (default 2), not /0:
+                                  db 0 is the console's.
   AUDITTRACE_REDIS_PASSWORD     — fetch via vault on the operator's machine
   AUDITTRACE_DATABASE_URL       — postgres URL via port-forward
   AUDITTRACE_ASYNC_PERSIST_DLQ  — defaults to audittrace:persist:dlq

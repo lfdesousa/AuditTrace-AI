@@ -643,9 +643,12 @@ once from the memory-server Deployment, which always renders.
 {{- if not .Values.vault.enabled -}}
 {{- fail "console.librechat.redis.enabled needs vault.enabled=true: the console ACL password comes from Vault only" -}}
 {{- end -}}
-{{- if eq (int $lc.db) 0 -}}
-{{- fail "console.librechat.redis.db must not be 0: db 0 is the memory-server's (use 1 or higher)" -}}
+{{- if ne (int $lc.db) 0 -}}
+{{- fail "console.librechat.redis.db must be 0: the console ACL user denies SELECT, so db 0 is the only database it can use" -}}
 {{- end -}}
+{{- end -}}
+{{- if eq (int .Values.memoryServer.redis.db) (int $lc.db) -}}
+{{- fail "memoryServer.redis.db must differ from console.librechat.redis.db (0): the console user must never share a database with the memory-server" -}}
 {{- end -}}
 {{- end }}
 
