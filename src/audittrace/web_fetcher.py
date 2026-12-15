@@ -66,6 +66,15 @@ app = FastAPI(
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
+    # Native FastAPI telemetry OFF, as in the memory server (pinned by
+    # tests/test_fastapi_native_telemetry_off.py): the fetcher exports nothing.
+    telemetry={
+        "tracing": False,
+        "metrics": False,
+        "logs": False,
+        "operation_spans": False,
+        "auto_configure": False,
+    },
 )
 
 
