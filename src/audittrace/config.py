@@ -2,7 +2,7 @@ import logging
 import math
 import os
 from functools import lru_cache
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -126,6 +126,25 @@ class Settings(BaseSettings):
     # 504 and its audit row win the race (tests/test_images_route.py::TestACA3TheImageTimeoutIsBelowTheBffs).
     images_upstream_timeout_s: float = 90.0
     images_max_response_bytes: int = 16_000_000
+    # B6 WEB-SEARCH-AUDITED: ``POST /v1/web/search``. ``web_search_provider`` empty (the
+    # default) disables the route: every request gets an explicit 501 and an audit row.
+    # ``searxng`` | ``api`` selects ONE provider; any other value fails at load. What a page
+    # fetch may read is NOT a setting: it is the read-policy file in object storage.
+    web_search_provider: str = ""
+    web_search_searxng_url: str = ""
+    web_search_api_url: str = ""
+    web_search_api_key: str = Field(default="", repr=False)
+    # Plain http for page fetches exists for tests only: refused unless ``env == "test"``.
+    web_search_allow_http: bool = False
+    web_search_page_max_bytes: int = 1_000_000
+    web_search_page_timeout_s: float = 5.0
+    web_search_provider_timeout_s: float = 8.0
+    web_search_total_timeout_s: float = 25.0
+    web_search_page_excerpt_chars: int = 4000
+    web_search_excerpt_total_chars: int = 12000
+    # The fetcher workload (own Deployment and service account). Empty = fetch in process.
+    web_search_fetcher_url: str = ""
+    web_search_rate_per_hour: int = 30
     # LC-5 / M3-WU-4 (llama endpoint isolation locks) — the ONE shared bearer
     # key the three host llama-servers (chat :11435, embed :11436, summariser
     # :11437) are launched with (``--api-key-file``). It is delivered to the
@@ -707,6 +726,46 @@ class Settings(BaseSettings):
             raise ValueError("decision_temperature must be > 0 and finite")
         return v
 
+    @field_validator("web_search_provider")
+    @classmethod
+    def _web_search_provider_known(cls, v: str) -> str:
+        from audittrace.services.web_search.selection import PROVIDERS
+
+        if v not in PROVIDERS:
+            raise ValueError(
+                f"web_search_provider must be one of {list(PROVIDERS)}, got {v!r}"
+            )
+        return v
+
+    @field_validator("web_search_total_timeout_s")
+    @classmethod
+    def _web_search_total_timeout_in_range(cls, v: float) -> float:
+        if not 0 < v <= 120:
+            raise ValueError(
+                "web_search_total_timeout_s must be greater than 0 and at most 120"
+            )
+        return v
+
+    @field_validator(
+        "web_search_page_timeout_s",
+        "web_search_provider_timeout_s",
+        "web_search_page_max_bytes",
+        "web_search_page_excerpt_chars",
+        "web_search_excerpt_total_chars",
+    )
+    @classmethod
+    def _web_search_bound_positive(cls, v: float, info: Any) -> float:
+        if not math.isfinite(v) or v <= 0:
+            raise ValueError(f"{info.field_name} must be > 0 and finite")
+        return v
+
+    @field_validator("web_search_rate_per_hour")
+    @classmethod
+    def _web_search_rate_in_range(cls, v: int) -> int:
+        if not 1 <= v <= 1000:
+            raise ValueError("web_search_rate_per_hour must be between 1 and 1000")
+        return v
+
     @field_validator("memory_routing_mode")
     @classmethod
     def _memory_routing_mode_known(cls, v: str) -> str:
@@ -716,6 +775,14 @@ class Settings(BaseSettings):
                 f"('acting' is not available in this release), got {v!r}"
             )
         return v
+
+    @model_validator(mode="after")
+    def _web_search_cross_field(self) -> Self:
+        if self.web_search_allow_http and self.env != "test":
+            raise ValueError(
+                "web_search_allow_http is for tests only: it is refused unless env is 'test'"
+            )
+        return self
 
     @model_validator(mode="after")
     def _decision_cross_field(self) -> Self:

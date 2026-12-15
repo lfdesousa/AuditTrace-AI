@@ -134,7 +134,9 @@ class InteractionRecord(Base):
     # EPIC, ACL 2b-core-B) is every sovereign ACL write attempt —
     # granted or denied — written by ``services/console_acl/_audit.py``.
     # ``image_gen`` (IMAGES-AUDITED) is every call of ``POST /v1/images/generations``,
-    # successful or refused, written by ``routes/images.py``.
+    # successful or refused, written by ``routes/images.py``. ``web_search`` (B6) is every
+    # call of ``POST /v1/web/search``; ``policy_change`` (B6) is every write of the web-search
+    # read policy, both written by ``routes/web_search*.py``.
     # Pinned by ``tests/test_memory_routes.py::TestEventClassValues``.
     event_class: Mapped[str | None] = mapped_column(
         String(16), nullable=True, index=True
@@ -170,6 +172,11 @@ class InteractionRecord(Base):
     # decoded size, sha256) and the upstream host, never the bytes. Hashed only when set.
     # NULL on every other row and on every row older than 042.
     output_media: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Migration 043 (B6 WEB-SEARCH-AUDITED): canonical JSON of a web search (the results,
+    # each page read named by its SHA-256, the read policy that applied) or of a read-policy
+    # change; never a page. Hashed only when set. NULL on every other row, on a failed search
+    # and on every row older than 043.
+    web_search: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ToolCall(Base):

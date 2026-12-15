@@ -33,8 +33,16 @@ def _output_media(row: Any) -> dict[str, Any] | None:
     return parsed
 
 
+def _web_search(row: Any) -> dict[str, Any] | None:
+    """The stored canonical JSON of ``web_search`` (migration 043), returned parsed: the
+    results, each page read named by its SHA-256 and the policy that applied; never a page."""
+    raw = getattr(row, "web_search", None)
+    parsed: dict[str, Any] | None = json.loads(raw) if raw else None
+    return parsed
+
+
 def interaction_view(row: Any) -> dict[str, Any]:
-    """The 21 keys of the contract's ``interaction`` object (``content_hash`` lives
+    """The 22 keys of the contract's ``interaction`` object (``content_hash`` lives
     under ``integrity``)."""
     return {
         "id": row.id,
@@ -58,6 +66,7 @@ def interaction_view(row: Any) -> dict[str, Any]:
         "answer": row.answer,
         "input_media": _input_media(row),
         "output_media": _output_media(row),
+        "web_search": _web_search(row),
     }
 
 

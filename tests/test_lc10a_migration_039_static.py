@@ -26,6 +26,7 @@ _REVISION = "5b4bd766374f"
 _040 = "ae606b421cf9"  # 040_add_interactions_input_media.py
 _041 = "12128bc04e08"  # 041_console_evidence_correlation_and_recall_matches.py
 _HEAD = "540bf1e591bf"  # 042_add_interactions_output_media.py (IMAGES-AUDITED)
+_NEW_HEAD = "40953f3f6624"  # 043_add_interactions_web_search.py (B6 WEB-SEARCH-AUDITED)
 _PARENT = "c76f1b005b75"
 _INDEX = "ix_session_memory_items_user_session"
 
@@ -50,7 +51,9 @@ def test_single_head_sits_on_039_and_039_is_parented_on_034() -> None:
     # (``_HEAD``) sits on 040. 039 is no longer the head; every other part of the
     # original assertion is kept (still ONE head, 039 still parented on 034).
     script = _script()
-    assert script.get_heads() == [_HEAD]
+    assert script.get_heads() == [_NEW_HEAD]
+    newest = script.get_revision(_NEW_HEAD)
+    assert newest is not None and newest.down_revision == _HEAD
     head = script.get_revision(_HEAD)
     assert head is not None and head.down_revision == _041
     mid41 = script.get_revision(_041)

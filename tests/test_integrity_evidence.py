@@ -87,7 +87,11 @@ def test_the_fixture_bytes_are_the_frozen_ones(path: Path) -> None:
 class TestG4HashedFieldSetIsFrozen:
     def test_the_field_tuples(self) -> None:
         assert integrity._CONTENT_FIELDS == FROZEN_16
-        assert integrity._OPTIONAL_CONTENT_FIELDS == ("input_media", "output_media")
+        assert integrity._OPTIONAL_CONTENT_FIELDS == (
+            "input_media",
+            "output_media",
+            "web_search",
+        )
 
     def test_client_message_id_is_in_neither_tuple(self) -> None:
         assert "client_message_id" not in integrity._CONTENT_FIELDS
@@ -127,7 +131,10 @@ class TestG4HashedFieldSetIsFrozen:
 
 
 def _row(fields: dict[str, Any], **over: Any) -> SimpleNamespace:
-    row = {k: fields.get(k) for k in (*FROZEN_16, "input_media", "output_media")}
+    row = {
+        k: fields.get(k)
+        for k in (*FROZEN_16, "input_media", "output_media", "web_search")
+    }
     row["content_hash"] = content_hash(fields)
     row.update(over)
     return SimpleNamespace(**row)
@@ -227,6 +234,19 @@ class TestG8VerdictGrid:
             {**BASE, "input_media": MEDIA_TEXT, "output_media": MEDIA_TEXT}
         )
         assert hashed_field_names(with_both) == [
+            *integrity._CONTENT_FIELDS,
+            "input_media",
+            "output_media",
+        ]
+        with_all = _row(
+            {
+                **BASE,
+                "input_media": MEDIA_TEXT,
+                "output_media": MEDIA_TEXT,
+                "web_search": MEDIA_TEXT,
+            }
+        )
+        assert hashed_field_names(with_all) == [
             *integrity._CONTENT_FIELDS,
             *integrity._OPTIONAL_CONTENT_FIELDS,
         ]

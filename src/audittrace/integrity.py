@@ -40,10 +40,14 @@ _CONTENT_FIELDS: tuple[str, ...] = (
 )
 
 # Hashed ONLY when set: a row without them hashes exactly as before the columns existed
-# (migrations 040 and 042), so no existing row's ``content_hash`` moves. Moving a name
+# (migrations 040, 042 and 043), so no existing row's ``content_hash`` moves. Moving a name
 # into ``_CONTENT_FIELDS`` instead would put ``null`` in every old row's payload and move
 # every stored hash (tests/test_images_integrity.py pins this).
-_OPTIONAL_CONTENT_FIELDS: tuple[str, ...] = ("input_media", "output_media")
+_OPTIONAL_CONTENT_FIELDS: tuple[str, ...] = (
+    "input_media",
+    "output_media",
+    "web_search",
+)
 
 
 def content_hash(fields: dict[str, Any]) -> str:
