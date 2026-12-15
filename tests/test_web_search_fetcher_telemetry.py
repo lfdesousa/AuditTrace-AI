@@ -48,7 +48,7 @@ from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapProp
 
 from audittrace import telemetry
 from tests._web_search_modules import ROOT
-from tests._web_search_rig import FakeWeb, world
+from tests._web_search_rig import PUBLIC_V4, FakeWeb, world
 from tests.test_web_search_trace_headers import ALLOW_LIST, FORGED_TRACE, POISON, leaks
 
 FETCH = "/internal/fetch"
@@ -231,7 +231,7 @@ def test_no_formatted_fetcher_log_line_carries_a_url_and_each_carries_the_trace_
     assert leaks(mine, []) == []
     # K1 (gate r3): the address of the refused page AND the loopback address the rig
     # dials for the fetched page (bare and with its port) are in no record field.
-    forbidden = ("169.254.169.254", "127.0.0.1", dialled)
+    forbidden = ("169.254.169.254", "127.0.0.1", dialled, PUBLIC_V4)
     formatted = [
         record
         for record in mine

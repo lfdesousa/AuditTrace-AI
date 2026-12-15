@@ -62,7 +62,7 @@ def _v4_refused(ip: ipaddress.IPv4Address) -> bool:
 
 def address_refused(address: str) -> bool:
     """True when ``address`` must never be contacted. Anything that is not an address is
-    refused (fail closed). An IPv6 address carrying an IPv4 address (mapped, 6to4, Teredo,
+    refused (fail closed). An IPv6 address carrying an IPv4 address (6to4, Teredo,
     NAT64) is judged by the same rule on the IPv4 address."""
     try:
         ip = ipaddress.ip_address(address.split("%", 1)[0])
@@ -75,8 +75,6 @@ def address_refused(address: str) -> bool:
     if any(ip in network for network in _V6_NETWORKS):
         return True
     embedded: list[ipaddress.IPv4Address] = []
-    if ip.ipv4_mapped is not None:
-        embedded.append(ip.ipv4_mapped)
     if ip.sixtofour is not None:
         embedded.append(ip.sixtofour)
     if ip.teredo is not None:

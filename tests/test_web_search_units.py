@@ -655,3 +655,28 @@ def test_every_fetcher_log_line_carries_the_callers_trace_id_without_any_instrum
     assert mine and all(r.__dict__.get("trace_id") == trace for r in mine), [
         r.__dict__.get("trace_id") for r in mine
     ]
+
+
+# ------------------------------------------------------------------ the total deadline of the flow
+async def test_a_provider_slower_than_the_total_deadline_is_a_504_and_a_failed_row(
+    client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S5: the total deadline bounds the provider call too (provider timeout 8 s, total
+    0.3 s: only the total can end it). No elapsed-time assert: the status decides."""
+    from tests._evidence_rig import all_rows
+    from tests._web_search_rig import post_search, world
+
+    def slow() -> tuple[int, dict[str, str], bytes]:
+        time.sleep(2)
+        return 200, {"content-type": "application/json"}, b'{"results": []}'
+
+    with world(
+        monkeypatch,
+        web_search_provider_timeout_s="8",
+        web_search_total_timeout_s="0.3",
+    ) as web:
+        web.provider_answer = slow
+        response = post_search(client)
+    assert response.status_code == 504
+    (row,) = await all_rows()
+    assert (row.status, row.failure_class) == ("failed", "web_search_provider_timeout")

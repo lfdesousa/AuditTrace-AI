@@ -18,7 +18,6 @@ the query or a URL (they are in the audit row, under row-level security).
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import json
 import logging
@@ -55,7 +54,7 @@ from audittrace.services.web_search import (
     request_validation,
     selection,
 )
-from audittrace.services.web_search.errors import FAILURE_CLASSES, WebSearchError
+from audittrace.services.web_search.errors import WebSearchError
 from audittrace.services.web_search.fetch_limits import FetchLimits
 from audittrace.services.web_search.local_page_fetcher import LocalPageFetcher
 from audittrace.services.web_search.page_source import PageFetcher
@@ -159,11 +158,10 @@ async def _store_row(
     error_detail: str | None,
     web_search: str | None,
 ) -> int:
-    """The ONE place that calls the row writer. A failure class outside the closed set is a
-    programming error. A write the database did not accept is logged at ERROR with the
-    call's identifiers (never caller text) and raised as :class:`RowNotStoredError`."""
-    if failure_class is not None and failure_class not in FAILURE_CLASSES:
-        raise ValueError(f"unknown web_search failure_class: {failure_class!r}")
+    """The ONE place that calls the row writer. (A failure class outside the closed set cannot
+    reach it: ``WebSearchError`` refuses one at construction.) A write the database did not
+    accept is logged at ERROR with the call's identifiers (never caller text) and raised as
+    :class:`RowNotStoredError`."""
     status = "failed" if failure_class else "success"
     stored = await _persist_interaction(
         project,
@@ -313,17 +311,18 @@ async def _search(
                     error_detail="web_search_provider is empty",
                 )
             await rate_limit.spend(user.user_id, settings.web_search_rate_per_hour)
-            async with asyncio.timeout(settings.web_search_total_timeout_s):
-                results = await provider.search(
-                    client,
-                    search.query,
-                    max_results=search.max_results,
-                    language=search.language,
-                    timeout_s=min(
-                        settings.web_search_provider_timeout_s,
-                        settings.web_search_total_timeout_s,
-                    ),
-                )
+            # The total deadline bounds the whole flow: the provider call may not outlast
+            # it (min), and the page stage ends at ``deadline`` (pages.read_pages).
+            results = await provider.search(
+                client,
+                search.query,
+                max_results=search.max_results,
+                language=search.language,
+                timeout_s=min(
+                    settings.web_search_provider_timeout_s,
+                    settings.web_search_total_timeout_s,
+                ),
+            )
             read = await policy.current()
             records = pages.cap_excerpts(
                 await pages.read_pages(
