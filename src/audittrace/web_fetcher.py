@@ -20,11 +20,17 @@ from typing import Any
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from opentelemetry.trace import get_current_span
+from opentelemetry.trace import (
+    NonRecordingSpan,
+    SpanContext,
+    get_current_span,
+    use_span,
+)
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from pydantic import BaseModel, ConfigDict
 
 from audittrace.config import get_settings
+from audittrace.logging_config import setup_logging
 from audittrace.services.web_search import page_fetcher
 from audittrace.services.web_search.fetch_limits import FetchLimits
 from audittrace.services.web_search.remote_page_fetcher import build_client
@@ -43,6 +49,11 @@ class FetchRequest(BaseModel):
 
 @contextlib.asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    if not logging.root.handlers:
+        # Its own process under uvicorn: the root logger is bare, so lines would not reach
+        # stdout as structured JSON. A host that already configured logging is left alone.
+        setup_logging(settings.log_level, structured=settings.log_format == "json")
     async with build_client() as client:
         app.state.web_search_client = client
         yield
@@ -58,11 +69,11 @@ app = FastAPI(
 )
 
 
-def _caller_trace_id(request: Request) -> str | None:
-    """The trace id of the incoming ``traceparent``, or None when absent or invalid."""
+def _caller_span_context(request: Request) -> SpanContext | None:
+    """The span context of the incoming ``traceparent``, or None when absent or invalid."""
     context = TraceContextTextMapPropagator().extract(dict(request.headers))
     span_context = get_current_span(context).get_span_context()
-    return format(span_context.trace_id, "032x") if span_context.is_valid else None
+    return span_context if span_context.is_valid else None
 
 
 @app.get("/health")
@@ -72,6 +83,16 @@ async def health() -> dict[str, str]:
 
 @app.post("/internal/fetch")
 async def fetch(body: FetchRequest, request: Request) -> JSONResponse:
+    """Read one page. The caller's trace context is made current for the whole call, so every
+    log line carries the CALLER's trace id (read from ``traceparent``; nothing is exported)."""
+    caller = _caller_span_context(request)
+    with contextlib.ExitStack() as scope:
+        if caller is not None:
+            scope.enter_context(use_span(NonRecordingSpan(caller)))
+        return await _fetch(body, request)
+
+
+async def _fetch(body: FetchRequest, request: Request) -> JSONResponse:
     client: httpx.AsyncClient | None = getattr(
         request.app.state, "web_search_client", None
     )
@@ -87,8 +108,5 @@ async def fetch(body: FetchRequest, request: Request) -> JSONResponse:
         FetchLimits.from_settings(get_settings()),
     )
     document: dict[str, Any] = record.as_dict()
-    logger.info(
-        "page fetch answered",
-        extra={"trace_id": _caller_trace_id(request), "fetch": record.fetch},
-    )
+    logger.info("page fetch answered", extra={"fetch": record.fetch})
     return JSONResponse(document)
