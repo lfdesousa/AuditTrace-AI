@@ -116,5 +116,5 @@ def test_nothing_else_is_served(port: int, conf: str, path: str) -> None:
     """Deny-all default: only /curator/ and /healthz answer; everything else is 404 with headers."""
     reply = get(port, path)
     assert reply.status == 404, f"{path} answered {reply.status}"
-    assert b"<html" not in reply.body.lower() or b"404" in reply.body
+    assert b"<script" not in reply.body, f"{path} leaked the page"
     _assert_hardened(reply, conf)
