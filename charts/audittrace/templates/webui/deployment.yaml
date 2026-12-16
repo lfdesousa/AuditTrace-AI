@@ -24,7 +24,11 @@ spec:
         {{- include "audittrace.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: webui
       annotations:
-        # A changed page or config rolls the pod (a ConfigMap edit alone does not).
+        # A changed page or config rolls the pod (a ConfigMap edit alone does not). The nginx config
+        # is mounted with subPath, which the kubelet never refreshes in a running pod: without
+        # checksum/nginx a config-only change updates the ConfigMap and the old pod keeps serving
+        # the old config (rc1b rev 341, /curator/ stayed 500).
+        checksum/nginx: {{ include (print $.Template.BasePath "/webui/configmap-nginx.yaml") . | sha256sum }}
         checksum/page: {{ .Files.Get "files/webui/index.html" | sha256sum }}
         checksum/csp: {{ .Files.Get "files/webui/csp-hashes.json" | sha256sum }}
     spec:
