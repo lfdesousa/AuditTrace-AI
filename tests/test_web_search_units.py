@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import logging
 import time
 from collections.abc import Iterator
 from types import SimpleNamespace
@@ -708,3 +709,55 @@ async def test_a_provider_slower_than_the_total_deadline_is_a_504_and_a_failed_r
     assert response.status_code == 504
     (row,) = await all_rows()
     assert (row.status, row.failure_class) == ("failed", "web_search_provider_timeout")
+
+
+# ------------------------------------------------------------------ B6 S1 r2 F2: real branches
+def test_the_store_uses_the_container_provider_when_one_is_cached(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from audittrace import dependencies
+
+    cached = object()
+    monkeypatch.setitem(dependencies.container._instances, "object_storage", cached)
+    assert store._provider() is cached
+
+
+def test_the_store_creates_a_provider_from_the_settings_when_none_is_cached(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from audittrace import dependencies
+
+    created = object()
+    seen: list[Any] = []
+
+    def create(settings: Any) -> object:
+        seen.append(settings)
+        return created
+
+    monkeypatch.delitem(
+        dependencies.container._instances, "object_storage", raising=False
+    )
+    monkeypatch.setattr(dependencies, "_create_object_storage_provider", create)
+    assert store._provider() is created
+    assert len(seen) == 1
+
+
+def test_the_fetcher_lifespan_configures_logging_only_when_no_handler_is_installed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from audittrace import web_fetcher
+
+    configured: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(
+        web_fetcher, "setup_logging", lambda *args, **kw: configured.append(args)
+    )
+    monkeypatch.setattr(web_fetcher.logging.root, "handlers", [])
+    with TestClient(web_fetcher.app):
+        pass
+    assert len(configured) == 1, "a bare root logger is configured"
+    monkeypatch.setattr(web_fetcher.logging.root, "handlers", [logging.NullHandler()])
+    with TestClient(web_fetcher.app):
+        pass
+    assert len(configured) == 1, "an installed handler is left alone"

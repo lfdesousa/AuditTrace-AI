@@ -74,3 +74,22 @@ async def test_a_dns_answer_that_is_a_mapped_refused_address_refuses_the_host(
         scheme="https", host="pages.example", port=443, request_target="/"
     )
     assert await page_fetcher._validated_address(target) is None
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "2002:a00:1::1",  # 6to4 of 10.0.0.1
+        "2002:5db8:d822::1",  # 6to4 of a public address: still not a global IPv6 range
+        "2001:0:4136:e378:8000:63bf:3fff:fdd2",  # Teredo
+        "64:ff9b::a00:1",  # NAT64 of 10.0.0.1
+        "64:ff9b:1::a00:1",  # local-use NAT64
+    ],
+)
+def test_an_ipv6_address_that_carries_an_ipv4_address_is_refused(address: str) -> None:
+    assert resolver.address_refused(address) is True
+
+
+def test_a_nat64_address_of_a_public_ipv4_address_is_not_refused() -> None:
+    assert resolver.address_refused("64:ff9b::5db8:d822") is False
+    assert resolver.address_refused("2606:2800:220:1:248:1893:25c8:1946") is False

@@ -72,10 +72,9 @@ def address_refused(address: str) -> bool:
         return True
     if isinstance(ip, ipaddress.IPv4Address):
         return _v4_refused(ip)
-    if not ip.is_global or ip.is_multicast:
-        return True
-    if any(ip in network for network in _V6_NETWORKS):
-        return True
+    # The embedded IPv4 address is judged FIRST and on its own: the rule must not depend on
+    # which IPv6 ranges a given Python patch release calls global (the standard library
+    # changed that more than once, and delegates IPv4-mapped to the IPv4 rule).
     embedded: list[ipaddress.IPv4Address] = []
     if ip.ipv4_mapped is not None:
         embedded.append(ip.ipv4_mapped)
@@ -85,4 +84,10 @@ def address_refused(address: str) -> bool:
         embedded.extend(ip.teredo)
     if ip in _NAT64:
         embedded.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
-    return any(_v4_refused(v4) for v4 in embedded)
+    if any(_v4_refused(v4) for v4 in embedded):
+        return True
+    return (
+        not ip.is_global
+        or ip.is_multicast
+        or any(ip in network for network in _V6_NETWORKS)
+    )
