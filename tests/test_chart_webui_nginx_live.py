@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._nginx_ephemeral import Reply, ephemeral_nginx, get
+from tests._nginx_ephemeral import RUN_AS_USER, Reply, ephemeral_nginx, get
 from tests.test_chart_rendering import _find_workload, _render
 
 REPO = Path(__file__).resolve().parents[1]
@@ -65,6 +65,11 @@ def pod(rendered: str) -> dict:
     deployment = _find_workload(rendered, "Deployment", "audittrace-webui")
     (container,) = deployment["spec"]["template"]["spec"]["containers"]
     return dict(container)
+
+
+def test_helper_runs_as_the_pods_uid(pod: dict) -> None:
+    """The helper's uid is the rendered pod's: a chart change of ``runAsUser`` reddens here."""
+    assert str(pod["securityContext"]["runAsUser"]) == RUN_AS_USER
 
 
 @pytest.fixture(scope="module")

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import socket
 import subprocess
+import uuid
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,7 @@ import pytest
 import tests._nginx_ephemeral as ne
 
 REPO = Path(__file__).resolve().parents[1]
-PREFIX = "audittrace-test-nginx-cleanup-"
+BASE_PREFIX = "audittrace-test-nginx-cleanup-"
 CONF = "server { listen 8080; location = /healthz { return 200 'ok'; } }"
 
 
@@ -33,9 +34,14 @@ def _image() -> str:
     return line.split('"')[1]
 
 
-def _leftovers() -> list[str]:
+def _own_prefix() -> str:
+    """A name prefix no other test, worker, suite or older run shares: asserts see only OUR container."""
+    return f"{BASE_PREFIX}{uuid.uuid4().hex[:8]}-"
+
+
+def _leftovers(prefix: str) -> list[str]:
     out = subprocess.run(
-        ["docker", "ps", "-a", "--filter", f"name={PREFIX}", "--format", "{{.Names}}"],
+        ["docker", "ps", "-a", "--filter", f"name={prefix}", "--format", "{{.Names}}"],
         capture_output=True,
         text=True,
         check=True,
@@ -45,22 +51,24 @@ def _leftovers() -> list[str]:
 
 def test_failed_docker_run_leaves_no_container(monkeypatch: pytest.MonkeyPatch) -> None:
     """A taken port makes ``docker run`` fail after create: nothing may survive."""
+    prefix = _own_prefix()
     with socket.socket() as busy:
         busy.bind(("127.0.0.1", 0))
         busy.listen()
         monkeypatch.setattr(ne, "free_port", lambda: busy.getsockname()[1])
         with (
             pytest.raises(RuntimeError, match="docker run failed"),
-            ne.ephemeral_nginx(_image(), CONF, b"x", 8080, PREFIX),
+            ne.ephemeral_nginx(_image(), CONF, b"x", 8080, prefix),
         ):
             pytest.fail("the context manager must not be entered")
-    assert _leftovers() == []
+    assert _leftovers(prefix) == []
 
 
 def test_failing_body_leaves_no_container() -> None:
+    prefix = _own_prefix()
     with (
         pytest.raises(AssertionError, match="body failed"),
-        ne.ephemeral_nginx(_image(), CONF, b"x", 8080, PREFIX),
+        ne.ephemeral_nginx(_image(), CONF, b"x", 8080, prefix),
     ):
         raise AssertionError("body failed")
-    assert _leftovers() == []
+    assert _leftovers(prefix) == []

@@ -28,6 +28,9 @@ from pathlib import Path
 
 from tests._pg_ephemeral import free_port, owner_label_args, run_label_args
 
+#: The uid the container runs as; the live test asserts the rendered pod uses the same one.
+RUN_AS_USER = "101"
+
 
 @dataclass(frozen=True)
 class Reply:
@@ -102,7 +105,7 @@ def ephemeral_nginx(
             [
                 "docker", "run", "-d", "--name", name,
                 *run_label_args(), *owner_label_args(),
-                "--user", "101",
+                "--user", RUN_AS_USER,
                 "--read-only",
                 "--cap-drop", "ALL",
                 "--security-opt", "no-new-privileges",
