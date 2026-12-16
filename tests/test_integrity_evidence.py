@@ -31,6 +31,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -49,6 +50,7 @@ from tests._evidence_rig import (
     FIXTURE_V3,
     FIXTURE_V3_IMAGE,
     FIXTURE_V4,
+    FIXTURE_V5,
     load,
 )
 
@@ -58,6 +60,7 @@ FIXTURE_SHA = {
     FIXTURE_V3: "e444ce53dd0fe315ecc76b8321a5341039534bbdeaf6fb1383714d8bdc8c1001",
     FIXTURE_V3_IMAGE: "2dae13bd8010ea6a2649ca3e15c5d6fe957204b01b6373a3123cb5794c989864",
     FIXTURE_V4: "1b7af0f27d9728449c16e7e60ea2d4658fb01375dfba2542405fa404a90a5bbc",
+    FIXTURE_V5: "88c4d0b795516c1f7620b0a42617da876573490f5853485504aad43e137fdf9f",
 }
 FROZEN_16 = (
     "project",
@@ -332,20 +335,24 @@ def test_fixture_v4_lists_output_media_and_not_input_media() -> None:
 
 
 def test_hash_inputs_text_is_the_fixtures() -> None:
-    """Fixture v4 freezes the served recipe text. v3 / v3-image froze the one-field
-    predecessor: it stays a correct recipe for every row whose ``output_media`` is null
-    (``test_the_one_field_recipe_still_reproduces_v3``), so those bytes are never edited."""
-    assert load(FIXTURE_V4)["integrity"]["hash_inputs"] == HASH_INPUTS
+    """Fixture v5 freezes the served recipe text (B6 ADDENDUM-3 section 3.1). v3 / v3-image
+    and v4 froze the one- and two-field predecessors: each stays a correct recipe for every
+    row whose later optional fields are null (``test_the_one_field_recipe_still_reproduces_v3``,
+    ``test_the_two_field_recipe_still_reproduces_v4``), so those bytes are never edited."""
+    assert load(FIXTURE_V5)["integrity"]["hash_inputs"] == HASH_INPUTS
 
 
 def test_hash_inputs_names_both_optional_fields() -> None:
-    """Gate r3 O4: the substring pin of the one-field text, re-pinned (never deleted) to
-    text that names BOTH optional fields and the stored-text serialisation of each."""
-    assert "for name in ('input_media', 'output_media'):" in HASH_INPUTS
+    """Gate r3 O4, re-pinned (never deleted): the served text names EVERY optional hashed
+    field (the identity pin to ``integrity._OPTIONAL_CONTENT_FIELDS``, so a fourth field that
+    is not added to the text is RED) and the stored-text serialisation of each."""
+    found = re.search(r"for name in (\([^)]*\))", HASH_INPUTS)
+    assert found is not None
+    assert tuple(ast.literal_eval(found.group(1))) == integrity._OPTIONAL_CONTENT_FIELDS
     assert "payload[name] = json.dumps(interaction[name], sort_keys=True" in HASH_INPUTS
-    assert (
-        "hashed_fields lists 'input_media' and 'output_media' only when" in HASH_INPUTS
-    )
+    listed = ", ".join(f"'{n}'" for n in integrity._OPTIONAL_CONTENT_FIELDS[:-1])
+    last = integrity._OPTIONAL_CONTENT_FIELDS[-1]
+    assert f"hashed_fields lists {listed} and '{last}' only when" in HASH_INPUTS
 
 
 @pytest.mark.parametrize("path", [FIXTURE_V3, FIXTURE_V3_IMAGE], ids=lambda p: p.name)
@@ -361,5 +368,22 @@ def test_the_one_field_recipe_still_reproduces_v3(path: Path) -> None:
         payload["input_media"] = json.dumps(
             interaction["input_media"], sort_keys=True, separators=(",", ":")
         )
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    assert hashlib.sha256(canonical.encode()).hexdigest() == served["content_hash"]
+
+
+def test_the_two_field_recipe_still_reproduces_v4() -> None:
+    """The text served before B6 (kept in fixture v4) is still correct for a row without
+    ``web_search``: a third party holding an old document is not stranded."""
+    fixture = load(FIXTURE_V4)
+    old_text = fixture["integrity"]["hash_inputs"]
+    assert "'web_search'" not in old_text
+    interaction, served = fixture["interaction"], fixture["integrity"]
+    payload = {k: interaction[k] for k in served["hashed_fields"]}
+    for name in ("input_media", "output_media"):
+        if interaction.get(name) is not None:
+            payload[name] = json.dumps(
+                interaction[name], sort_keys=True, separators=(",", ":")
+            )
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     assert hashlib.sha256(canonical.encode()).hexdigest() == served["content_hash"]

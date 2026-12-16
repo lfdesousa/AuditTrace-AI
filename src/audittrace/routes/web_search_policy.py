@@ -1,12 +1,20 @@
 """``PUT /system/web-search/read-policy``: the operator's way to change what a web search may
 read (ADDENDUM-1 section 4, operator rulings of 2026-12-15).
 
-The policy is a FILE in the shared bucket; this route validates a candidate document with
-the same schema the reader uses, stores the canonical JSON, resets the reader (so the next
-search sees it at once on this replica; the others follow within the refresh period) and
-leaves ONE ``policy_change`` row holding the old and the new policy. An invalid document is a
-400, stores nothing and leaves a failed row. Scope: ``audittrace:admin`` only. Never routed
+The policy is a FILE in the shared bucket. The order of one request (ADDENDUM-3 and its
+delta-1): validate the candidate document with the schema the reader uses, read the policy
+in force (``old``), write ONE ``policy_change`` row that records the REQUEST, and only when
+that row is stored store the canonical JSON and reset the reader (so the next search sees it
+at once on this replica; the others follow within the refresh period). An invalid document is
+a 400, stores nothing and leaves a failed row. Scope: ``audittrace:admin`` only. Never routed
 through the BFF.
+
+Reading rule: a ``policy_change`` row of this route (``web_search.kind`` is
+``"policy_change"``) with ``status = success`` proves that the caller asked for that document
+and that the server recorded the request before it applied anything. That the policy took
+effect is proven by a later search row whose ``policy.sha256`` equals ``requested.sha256``,
+or by the object in the bucket. A failed row of the same kind with the same
+``requested.sha256`` says the request was not recorded or the store did not confirm it.
 """
 
 from __future__ import annotations
@@ -36,6 +44,17 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 INVALID = "web_search_policy_invalid"
+NOT_RECORDED = "web_search_policy_not_recorded"
+STORE_FAILED = "web_search_policy_store_failed"
+#: The closed set of ``failure_class`` values this route writes (String(32) column).
+FAILURE_CLASSES = frozenset({INVALID, NOT_RECORDED, STORE_FAILED})
+_MESSAGES = {
+    NOT_RECORDED: "The read policy change could not be recorded, so it was not applied.",
+    STORE_FAILED: (
+        "The read policy change was recorded, but the store did not confirm it. "
+        "Read the policy in force before you retry."
+    ),
+}
 _SOURCE = "admin"
 _PROJECT = "default"
 _RECORD_VERSION = 1
@@ -74,6 +93,29 @@ async def _row(
     )
 
 
+async def _failed_row(
+    user: UserContext,
+    started: float,
+    question: str,
+    failure_class: str,
+    error_detail: str,
+    requested: dict[str, str],
+) -> None:
+    """The failed row of a request: names the document asked for, never holds it."""
+    await _row(
+        user,
+        started,
+        question=question,
+        failure_class=failure_class,
+        error_detail=error_detail,
+        record={
+            "version": _RECORD_VERSION,
+            "kind": "policy_change",
+            "requested": requested,
+        },
+    )
+
+
 def _invalid() -> JSONResponse:
     return JSONResponse(
         status_code=400,
@@ -87,6 +129,15 @@ def _invalid() -> JSONResponse:
     )
 
 
+def _unavailable(code: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content=_openai_error_body(
+            _MESSAGES[code], code, type_="api_error", param=None, status=503
+        ),
+    )
+
+
 @router.put("/web-search/read-policy", response_model=None)
 async def put_read_policy(
     request: Request,
@@ -94,7 +145,12 @@ async def put_read_policy(
     user: UserContext = Depends(require_user),
 ) -> JSONResponse:
     """Replace the read policy. 200 ``{outcome, sha256, etag, previous_sha256}``; 400 for a
-    document that is not valid; 403 without ``audittrace:admin``."""
+    document that is not valid; 403 without ``audittrace:admin``; 503 when the change could
+    not be recorded (nothing is applied) or the store did not confirm it.
+
+    The ``policy_change`` row of this route is written BEFORE the policy is stored and
+    records the request: ``status = success`` means the request was recorded. The policy in
+    force is the one named by ``policy.sha256`` of later search rows."""
     # An operator write names its caller: no bearer token is 401 even where the
     # deployment runs without JWT enforcement (the sentinel identity never writes policy).
     if not request.headers.get("authorization"):
@@ -122,9 +178,9 @@ async def put_read_policy(
             )
             return _invalid()
         old = await policy.current()
-        etag = await asyncio.to_thread(store.write_object, policy.BUCKET_KEY, data)
-        policy.READER.reset()
         sha = hashlib.sha256(data).hexdigest()
+        requested = {"outcome": candidate.outcome, "sha256": sha}
+        who = {"user_id": user.user_id, "trace_id": telemetry.current_trace_id_hex()}
         stored = await _row(
             user,
             started,
@@ -135,18 +191,45 @@ async def put_read_policy(
                 "version": _RECORD_VERSION,
                 "kind": "policy_change",
                 "old": {"outcome": old.outcome, "sha256": old.sha256},
-                "new": {"outcome": candidate.outcome, "sha256": sha, "etag": etag},
+                "requested": requested,
                 "document": body,
             },
         )
+        if stored is None:
+            logger.error("read policy change not recorded; nothing applied", extra=who)
+            await _failed_row(
+                user,
+                started,
+                "read policy change not recorded",
+                NOT_RECORDED,
+                "the policy_change row was not stored; nothing was applied",
+                requested,
+            )
+            return _unavailable(NOT_RECORDED)
+        try:
+            etag = await asyncio.to_thread(store.write_object, policy.BUCKET_KEY, data)
+        except Exception:  # noqa: BLE001 - any store failure: the stored state is unknown
+            policy.READER.reset()
+            # message and stack go to the logger, never into the answer or a row
+            logger.exception(
+                "read policy change recorded but not confirmed by the store", extra=who
+            )
+            await _failed_row(
+                user,
+                started,
+                "read policy change not confirmed",
+                STORE_FAILED,
+                "the object store did not confirm the write",
+                requested,
+            )
+            return _unavailable(STORE_FAILED)
+        policy.READER.reset()
         logger.info(
             "read policy changed",
             extra={
-                "user_id": user.user_id,
-                "trace_id": telemetry.current_trace_id_hex(),
+                **who,
                 "old_outcome": old.outcome,
                 "new_outcome": candidate.outcome,
-                "recorded": stored is not None,
             },
         )
     return JSONResponse(

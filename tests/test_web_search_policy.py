@@ -527,7 +527,7 @@ class TestTheWritePath:
             "version": 1,
             "kind": "policy_change",
             "old": {"outcome": "listed", "sha256": old_sha},
-            "new": {"outcome": "all", "sha256": sha256(data), "etag": '"new-etag"'},
+            "requested": {"outcome": "all", "sha256": sha256(data)},
             "document": new,
         }
         assert verify_content_hash(row) is True

@@ -15,19 +15,21 @@ from typing import Any
 
 from audittrace.integrity import _CONTENT_FIELDS, _OPTIONAL_CONTENT_FIELDS, content_hash
 
-#: Served verbatim as ``integrity.hash_inputs`` and frozen in fixture v4 (IMAGES-AUDITED
-#: ADDENDUM-2 section 2; fixtures v3 / v3-image froze the one-field recipe this one
-#: supersedes, which stays a correct recipe for every row whose ``output_media`` is null):
-#: the recipe a third party holding the served object follows.
+#: Served verbatim as ``integrity.hash_inputs`` and frozen in fixture v5 (B6 ADDENDUM-3 section
+#: 3.1; fixtures v3 / v3-image / v4 froze the one- and two-field recipes this one supersedes,
+#: each still a correct recipe for every row whose later optional fields are null): the recipe
+#: a third party holding the served object follows. Its optional names equal
+#: ``integrity._OPTIONAL_CONTENT_FIELDS`` (pinned by a test).
 HASH_INPUTS = (
-    "interaction[hashed_fields] — every hashed field is served; input_media and "
-    "output_media are served as objects and are hashed as their STORED TEXT: payload "
-    "= {k: interaction[k] for k in hashed_fields}; for name in ('input_media', "
-    "'output_media'): if interaction.get(name) is not None: payload[name] = "
-    "json.dumps(interaction[name], sort_keys=True, separators=(',', ':')); recompute "
-    "= sha256(json.dumps(payload, sort_keys=True, separators=(',', ':'), "
-    "default=str)). hashed_fields lists 'input_media' and 'output_media' only when "
-    "they are not null (docs/reference/audittrace/audit-record-integrity.md)."
+    "interaction[hashed_fields] — every hashed field is served; input_media, "
+    "output_media and web_search are served as objects and are hashed as their STORED "
+    "TEXT: payload = {k: interaction[k] for k in hashed_fields}; for name in "
+    "('input_media', 'output_media', 'web_search'): if interaction.get(name) is not "
+    "None: payload[name] = json.dumps(interaction[name], sort_keys=True, "
+    "separators=(',', ':')); recompute = sha256(json.dumps(payload, sort_keys=True, "
+    "separators=(',', ':'), default=str)). hashed_fields lists 'input_media', "
+    "'output_media' and 'web_search' only when they are not null "
+    "(docs/reference/audittrace/audit-record-integrity.md)."
 )
 
 

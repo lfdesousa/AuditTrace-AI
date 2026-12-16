@@ -6793,7 +6793,16 @@ paths:
     put:
       description: 'Replace the read policy. 200 ``{outcome, sha256, etag, previous_sha256}``; 400 for a
 
-        document that is not valid; 403 without ``audittrace:admin``.'
+        document that is not valid; 403 without ``audittrace:admin``; 503 when the change could
+
+        not be recorded (nothing is applied) or the store did not confirm it.
+
+
+        The ``policy_change`` row of this route is written BEFORE the policy is stored and
+
+        records the request: ``status = success`` means the request was recorded. The policy in
+
+        force is the one named by ``policy.sha256`` of later search rows.'
       operationId: put_read_policy_system_web_search_read_policy_put
       responses:
         '200':
