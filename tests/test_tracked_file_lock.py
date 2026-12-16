@@ -152,7 +152,7 @@ def test_session_restores_the_true_modes(tracked_root: Path, workers: str) -> No
     _set_modes(tracked_root, (EXEC_MODE, DATA_MODE))
     run = _session(tracked_root, "-n", workers)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert "9 passed" in run.stdout, run.stdout
+    assert "10 passed" in run.stdout, run.stdout
     assert tuple(_mode(p) for p in _files(tracked_root)) == (EXEC_MODE, DATA_MODE)
 
 
@@ -189,7 +189,7 @@ def test_a_forged_owner_env_does_not_disable_the_lock(tracked_root: Path) -> Non
     forged = {"TRACKED_FILE_LOCK_OWNER": "1", "TRACKED_FILE_LOCK_ROOT": "/nonexistent"}
     run = _session(tracked_root, "-n", "2", env_extra=forged)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert "9 passed" in run.stdout, run.stdout
+    assert "10 passed" in run.stdout, run.stdout
     assert tuple(_mode(p) for p in _files(tracked_root)) == (EXEC_MODE, DATA_MODE)
 
 
@@ -264,8 +264,71 @@ def test_a_nested_session_logs_why_it_skipped_the_lock(
 
     _set_modes(tracked_root, (EXEC_MODE, DATA_MODE))
     monkeypatch.setattr(_tfl, "live_ancestor_owner", lambda paths: 4242)
+    monkeypatch.setattr(
+        conftest, "_ACL_WU2C_PATHS", []
+    )  # this process owns the real lock
     config = SimpleNamespace(getoption=lambda name, default=None: str(tracked_root))
     with caplog.at_level("WARNING", logger="tests._tracked_file_lock"):
         conftest._acl_wu2c_lock_tracked_files(config)  # type: ignore[arg-type]
     assert "nested session inside owner pid 4242" in caplog.text
     assert tuple(_mode(p) for p in _files(tracked_root)) == (EXEC_MODE, DATA_MODE)
+
+
+def test_a_nested_pytest_in_a_real_session_does_not_unlock_it(
+    tracked_root: Path,
+) -> None:
+    """F2, end to end and with NO forged owner file: the outer session's own
+    owner file is what makes the nested pytest (started by a probe test with the
+    inherited environment) skip the lock. Fails if the owning session never
+    writes it, or never releases it."""
+    _set_modes(tracked_root, (EXEC_MODE, DATA_MODE))
+    paths = _files(tracked_root)
+    run = _session(tracked_root, "-n", "0", "-k", "nested_pytest_keeps")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "1 passed" in run.stdout, run.stdout
+    assert tuple(_mode(p) for p in paths) == (EXEC_MODE, DATA_MODE)
+    assert not _tfl.owner_file(paths).exists()
+
+
+def test_an_owner_file_whose_pid_was_reused_is_ignored(tracked_root: Path) -> None:
+    """A8: an ancestor's pid with the wrong process start time is a recycled
+    pid, not the owner. The session locks and restores."""
+    _set_modes(tracked_root, (EXEC_MODE, DATA_MODE))
+    paths = _files(tracked_root)
+    _tfl.owner_file(paths).write_text(f"{os.getpid()} 1")
+    try:
+        run = _session(tracked_root, "-n", "0")
+    finally:
+        _tfl.owner_file(paths).unlink(missing_ok=True)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert tuple(_mode(p) for p in paths) == (EXEC_MODE, DATA_MODE)
+
+
+def test_a_reentrant_configure_in_the_owner_does_not_relock(
+    tracked_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A10: calling the hook again in the process that already owns the lock
+    must not re-lock and rewrite the recorded original (a 755 script would be
+    restored as 775)."""
+    from types import SimpleNamespace
+
+    from tests import conftest
+
+    _set_modes(tracked_root, (0o755, 0o644))
+    paths = _files(tracked_root)
+    monkeypatch.setattr(conftest, "_ACL_WU2C_LOCKED", {})
+    monkeypatch.setattr(conftest, "_ACL_WU2C_PATHS", [])
+    config = SimpleNamespace(
+        getoption=lambda name, default=None: (
+            str(tracked_root) if name == "tracked_file_lock_root" else default
+        )
+    )
+    with caplog.at_level("INFO", logger="tests._tracked_file_lock"):
+        conftest._acl_wu2c_lock_tracked_files(config)  # type: ignore[arg-type]
+        conftest._acl_wu2c_lock_tracked_files(config)  # type: ignore[arg-type]
+    assert "already owns the lock" in caplog.text
+    conftest.pytest_unconfigure(None)  # type: ignore[arg-type]
+    assert tuple(_mode(p) for p in paths) == (0o755, 0o644)
+    assert not _tfl.owner_file(paths).exists()

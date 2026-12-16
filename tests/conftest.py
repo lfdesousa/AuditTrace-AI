@@ -790,8 +790,10 @@ _ACL_WU2C_PATHS: list[tuple[Path, ...]] = []
 def _acl_wu2c_tracked_paths(config: pytest.Config) -> tuple[Path, ...]:
     """The files to lock: the real ones, unless the test-only plugin
     (``tests/_tracked_file_lock_plugin.py``) registered the root option. The
-    environment is never consulted, so nothing exported in a shell or a CI step
-    can redirect or disable the lock."""
+    environment is never consulted, so no variable exported in a shell or a CI
+    step can redirect or disable the lock (``make test`` and CI also refuse
+    PYTEST_ADDOPTS; passing the plugin and option on a command line is a
+    deliberate override)."""
     root = config.getoption("tracked_file_lock_root", default=None)
     return _tfl.tracked_files(Path(root) if root else None)
 
@@ -801,13 +803,17 @@ def _acl_wu2c_lock_tracked_files(config: pytest.Config) -> None:
 
     A pytest-xdist worker never locks or restores (the old per-worker session
     fixture let a late worker record 555/444 as "the original"). A pytest nested
-    inside the owning session leaves the files alone (live-ancestor owner file).
-    Every skip is logged with its reason. Residue of a SIGKILLed run is not
+    inside the owning session leaves the files alone (live-ancestor owner file),
+    and a second call in the owning process is a no-op. Every skip is logged
+    with its reason. Residue of a SIGKILLed run is not
     adopted as the original (``_tracked_file_lock.original_mode``). See
     ``tests/_tracked_file_lock.py``.
     """
     if hasattr(config, "workerinput"):
         _tfl.logger.info("tracked-file lock: xdist worker, the controller owns it")
+        return
+    if _ACL_WU2C_PATHS:
+        _tfl.logger.info("tracked-file lock: this process already owns the lock")
         return
     paths = _acl_wu2c_tracked_paths(config)
     owner = _tfl.live_ancestor_owner(paths)
