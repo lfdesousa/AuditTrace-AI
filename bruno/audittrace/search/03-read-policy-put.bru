@@ -1,0 +1,58 @@
+meta {
+  name: PUT /system/web-search/read-policy (listed hosts)
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/system/web-search/read-policy
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "schema": 1,
+    "read_pages": true,
+    "hosts": ["{{searchPolicyHosts}}"]
+  }
+}
+
+script:pre-request {
+  // The document is built from the comma-separated list in `searchPolicyHosts`, so no JSON
+  // lives in an environment file. A single `*` is the whole-web policy; an empty list is
+  // refused here before a request is sent (the invalid case is search/04).
+  const hosts = bru.getEnvVar("searchPolicyHosts")
+    .split(",").map(function(h) { return h.trim(); }).filter(function(h) { return h.length > 0; });
+  if (hosts.length === 0) {
+    throw new Error("searchPolicyHosts must list at least one host (or *)");
+  }
+  req.setBody({ schema: 1, read_pages: true, hosts: hosts });
+}
+
+tests {
+  test("200 with the outcome, the document hash and the previous hash", function() {
+    expect(res.getStatus()).to.equal(200);
+    const body = res.getBody();
+    expect(body.outcome).to.be.oneOf(["all", "listed"]);
+    expect(body.sha256).to.match(/^[0-9a-f]{64}$/);
+    expect(body).to.have.property("previous_sha256");
+    expect(body).to.have.property("etag");
+  });
+}
+
+docs {
+  B6 WU-L (ADDENDUM-1 section 4.4, ADDENDUM-3 delta-1). The operator changes what a web
+  search may read. Scope `audittrace:admin` (held by the default login); never routed
+  through the BFF. The route writes ONE `policy_change` row that records the REQUEST before
+  it stores the document. `status = success` on that row means the request was recorded;
+  that the policy took effect is shown by a later search row whose `policy.sha256` equals the
+  `sha256` answered here. A change is seen by the next search within the reader's refresh
+  period (60 s on another replica).
+
+  Input: `searchPolicyHosts` (comma-separated exact lowercase DNS names, or `*`).
+}

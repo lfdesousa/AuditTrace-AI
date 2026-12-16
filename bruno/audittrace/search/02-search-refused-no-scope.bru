@@ -1,0 +1,39 @@
+meta {
+  name: POST /v1/web/search - restricted client (no audittrace:web_search)
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/v1/web/search
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{tokenUserA}}
+}
+
+body:json {
+  {
+    "query": "{{searchQuery}}"
+  }
+}
+
+tests {
+  test("exactly 403, the missing scope named, nothing searched", function() {
+    expect(res.getStatus()).to.equal(403);
+    expect(res.getBody()).to.deep.equal({ detail: "Required scope: audittrace:web_search" });
+  });
+}
+
+docs {
+  B6 WU-L, SC-09. The restricted client never holds `audittrace:web_search`, so the route
+  refuses before any provider call or row: exactly 403
+  `{"detail":"Required scope: audittrace:web_search"}`.
+
+  Token slot: `{{tokenUserA}}`, filled by
+  `CLIENT_ID=audittrace-restricted scripts/audittrace-login --env-key tokenUserA`.
+  `--env-key` leaves the default pair (`accessToken`) untouched. Restore the default login
+  afterwards as described in identities/13.
+}

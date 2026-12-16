@@ -1,0 +1,39 @@
+meta {
+  name: GET /evidence/interactions/{id} (the web search row, hash verdict)
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/evidence/interactions/{{searchInteractionId}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  const id = bru.getVar("searchInteractionId") || bru.getEnvVar("searchInteractionId");
+  test("200 for the row search/01 stored, a web_search event with its record", function() {
+    expect(res.getStatus()).to.equal(200);
+    const body = res.getBody();
+    expect(body.contract).to.equal("audittrace.evidence.v1");
+    expect(String(body.interaction.id)).to.equal(String(id));
+    expect(body.interaction.event_class).to.equal("web_search");
+    expect(body.interaction.web_search).to.be.an("object");
+    expect(body.interaction.web_search.pages).to.be.an("array");
+  });
+  test("the integrity verdict recomputed from the stored row is a match", function() {
+    expect(res.getBody().integrity.recomputed).to.equal("match");
+  });
+}
+
+docs {
+  B6 WU-L, Reconstruction. Reads back the audit row of search/01 through the public
+  evidence route (scope `audittrace:audit`): the recomputed hash of the stored row, with the
+  `web_search` record parsed. The id is `searchInteractionId` (stashed by 01; pass
+  `--env-var searchInteractionId=<id>` when running this request alone, then the test reads
+  the env form).
+}
