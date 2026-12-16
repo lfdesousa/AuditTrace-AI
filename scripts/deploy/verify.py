@@ -253,6 +253,10 @@ _LOG_LEVEL_BY_STATUS: dict[str, int] = {
 ISTIO_PROXY_CONTAINER = "istio-proxy"
 VAULT_AGENT_CONTAINER = "vault-agent"
 VAULT_INJECT_ANNOTATION = "vault.hashicorp.com/agent-inject"
+# Pre-populate-only pods (e.g. the redis overlays) get NO vault-agent sidecar by
+# design: the init container renders the secret once and exits 0.
+VAULT_PREPOPULATE_ANNOTATION = "vault.hashicorp.com/agent-pre-populate-only"
+VAULT_AGENT_INIT_CONTAINER = "vault-agent-init"
 # entrypoint.sh trips VAULT_AGENT_REQUIRED and exits 79 when /vault/secrets/env is
 # absent (mode 4, fail-closed BY DESIGN). A 79 in lastState is the smoking gun.
 VAULT_FAILCLOSED_EXIT_CODE = 79
@@ -766,6 +770,38 @@ def sidecar_cert_findings(pods: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return findings
 
 
+def _init_container_status(pod: dict[str, Any], name: str) -> dict[str, Any] | None:
+    """The ``initContainerStatuses`` entry named ``name``, or None when absent."""
+    status = pod.get("status", {})
+    entries = status.get("initContainerStatuses") if isinstance(status, dict) else None
+    if isinstance(entries, list):
+        for cs in entries:
+            if isinstance(cs, dict) and cs.get("name") == name:
+                return cs
+    return None
+
+
+def _prepopulate_render_reasons(pod: dict[str, Any]) -> list[str]:
+    """Render proof for a pre-populate-only pod: init exit 0 AND the pod Ready."""
+    reasons: list[str] = []
+    init = _init_container_status(pod, VAULT_AGENT_INIT_CONTAINER)
+    if init is None:
+        reasons.append(
+            f"{VAULT_AGENT_INIT_CONTAINER} init container missing "
+            "(pre-populate-only secret not rendered)"
+        )
+    else:
+        terminated = (init.get("state", {}) or {}).get("terminated", {}) or {}
+        if terminated.get("exitCode") != 0:
+            reasons.append(
+                f"{VAULT_AGENT_INIT_CONTAINER} did not terminate with exit 0 "
+                "(pre-populate-only secret not rendered)"
+            )
+    if not pod_ready(pod):
+        reasons.append("pre-populate-only pod not Ready")
+    return reasons
+
+
 def vault_render_findings(pods: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Vault-annotated pods whose secret was not rendered fail-closed.
 
@@ -773,6 +809,9 @@ def vault_render_findings(pods: list[dict[str, Any]]) -> list[dict[str, Any]]:
     must be Ready (an annotated pod with NO ready vault-agent is the mode-4a
     silent-non-injection signature), no container may have exited 79
     (``/vault/secrets/env`` absent), and no container may be in CrashLoopBackOff.
+    A pod annotated ``agent-pre-populate-only: "true"`` (exactly) has no sidecar by
+    design; its proof is the ``vault-agent-init`` init container terminated with
+    exit 0 and the pod Ready. Any other annotation value keeps the sidecar rule.
     Evidence is container status only — secret VALUES are never read or emitted.
 
     Named ``vault_render_findings`` (not ``*_secret_*``): it returns render/readiness
@@ -786,7 +825,9 @@ def vault_render_findings(pods: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if pod_annotations(pod).get(VAULT_INJECT_ANNOTATION) != "true":
             continue
         reasons: list[str] = []
-        if not container_is_ready(pod, VAULT_AGENT_CONTAINER):
+        if pod_annotations(pod).get(VAULT_PREPOPULATE_ANNOTATION) == "true":
+            reasons.extend(_prepopulate_render_reasons(pod))
+        elif not container_is_ready(pod, VAULT_AGENT_CONTAINER):
             reasons.append(
                 "vault-agent sidecar missing or not Ready "
                 "(secret not rendered / silent non-injection)"

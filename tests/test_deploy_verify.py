@@ -1837,6 +1837,118 @@ def test_vault_render_findings_clean_and_all_failure_modes():
     assert any("CrashLoopBackOff" in r for r in f3[0]["reasons"])
 
 
+def _prepopulate_pod(
+    *,
+    annotation="true",
+    init_state="ok",
+    pod_is_ready=True,
+    name="audittrace-redis-master-0",
+):
+    """A vault pre-populate-only pod (shape of the redis master, run 4 live evidence).
+
+    No vault-agent sidecar by design; the render proof is the ``vault-agent-init``
+    init container terminated with exit 0. ``init_state``: ok | fail | missing |
+    running. Annotation/status shapes only, no secret.
+    """
+    init_statuses = [
+        {
+            "name": "istio-init",
+            "ready": True,
+            "state": {"terminated": {"exitCode": 0, "reason": "Completed"}},
+        },
+        {"name": "istio-proxy", "ready": True, "state": {"running": {}}},
+    ]
+    if init_state == "ok":
+        init_statuses.append(
+            {
+                "name": "vault-agent-init",
+                "ready": True,
+                "state": {"terminated": {"exitCode": 0, "reason": "Completed"}},
+            }
+        )
+    elif init_state == "fail":
+        init_statuses.append(
+            {
+                "name": "vault-agent-init",
+                "ready": False,
+                "state": {"terminated": {"exitCode": 1, "reason": "Error"}},
+            }
+        )
+    elif init_state == "running":
+        init_statuses.append(
+            {"name": "vault-agent-init", "ready": False, "state": {"running": {}}}
+        )
+    return {
+        "metadata": {
+            "name": name,
+            "annotations": {
+                "vault.hashicorp.com/agent-inject": "true",
+                "vault.hashicorp.com/agent-pre-populate-only": annotation,
+            },
+        },
+        "status": {
+            "phase": "Running",
+            "conditions": [
+                {"type": "Ready", "status": "True" if pod_is_ready else "False"}
+            ],
+            "initContainerStatuses": init_statuses,
+            "containerStatuses": [
+                {"name": "redis", "ready": True, "state": {"running": {}}},
+                {"name": "metrics", "ready": True, "state": {"running": {}}},
+            ],
+        },
+    }
+
+
+def test_vault_render_findings_prepopulate_only_init_ok_and_ready_is_clean():
+    assert vault_render_findings([_prepopulate_pod()]) == []
+
+
+def test_vault_render_findings_prepopulate_only_init_nonzero_exit_is_finding():
+    f = vault_render_findings([_prepopulate_pod(init_state="fail")])
+    assert len(f) == 1 and f[0]["pod"] == "audittrace-redis-master-0"
+    assert f[0]["reasons"] == [
+        "vault-agent-init did not terminate with exit 0 "
+        "(pre-populate-only secret not rendered)"
+    ]
+
+
+def test_vault_render_findings_prepopulate_only_init_missing_is_finding():
+    f = vault_render_findings([_prepopulate_pod(init_state="missing")])
+    assert len(f) == 1
+    assert f[0]["reasons"] == [
+        "vault-agent-init init container missing "
+        "(pre-populate-only secret not rendered)"
+    ]
+
+
+def test_vault_render_findings_prepopulate_only_init_still_running_is_finding():
+    f = vault_render_findings([_prepopulate_pod(init_state="running")])
+    assert len(f) == 1 and "did not terminate with exit 0" in f[0]["reasons"][0]
+
+
+def test_vault_render_findings_prepopulate_only_not_ready_is_finding():
+    f = vault_render_findings([_prepopulate_pod(pod_is_ready=False)])
+    assert len(f) == 1
+    assert f[0]["reasons"] == ["pre-populate-only pod not Ready"]
+
+
+@pytest.mark.parametrize("value", ["false", "True", "", "yes"])
+def test_vault_render_findings_non_true_annotation_keeps_sidecar_rule(value):
+    f = vault_render_findings([_prepopulate_pod(annotation=value)])
+    assert len(f) == 1
+    assert any("vault-agent sidecar missing" in r for r in f[0]["reasons"])
+
+
+def test_vault_render_findings_prepopulate_pod_still_flags_crashloop():
+    pod = _prepopulate_pod()
+    pod["status"]["containerStatuses"][0]["state"] = {
+        "waiting": {"reason": "CrashLoopBackOff"}
+    }
+    f = vault_render_findings([pod])
+    assert len(f) == 1 and any("CrashLoopBackOff" in r for r in f[0]["reasons"])
+
+
 def test_count_unhealthy_upstream():
     logs = (
         "ok\nupstream connect error: no healthy upstream\nfine\nno healthy upstream\n"
