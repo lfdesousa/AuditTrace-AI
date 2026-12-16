@@ -20,12 +20,18 @@ COMMAND_MESSAGE = (
 )
 
 
-def _shape() -> WebSearchError:
+def _bad_body(detail: str) -> WebSearchError:
     return WebSearchError(
         "web_search_bad_provider_body",
         502,
         "The search provider answered something this service cannot read.",
-        error_detail="the provider reports its engines in a shape this service does not know",
+        error_detail=detail,
+    )
+
+
+def _shape() -> WebSearchError:
+    return _bad_body(
+        "the provider reports its engines in a shape this service does not know"
     )
 
 
@@ -99,12 +105,7 @@ class SearxngProvider(SearchProvider):
         if engines is not None:
             answered, unresponsive = _reported(document)
             if not (answered | unresponsive) <= set(engines):
-                raise WebSearchError(
-                    "web_search_bad_provider_body",
-                    502,
-                    "The search provider answered something this service cannot read.",
-                    error_detail="the provider reports an engine that was not selected",
-                )
+                raise _bad_body("the provider reports an engine that was not selected")
         return ProviderAnswer(
             provider_http.cap_results(
                 document.get("results"),

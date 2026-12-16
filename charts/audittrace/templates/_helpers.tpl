@@ -730,7 +730,7 @@ that is stale, unsafe or incomplete. Called from templates/web-search/ (every re
 {{- $names := list }}
 {{- $claimed := list }}
 {{- $contact := $ws.searxng.contactUrl | default "" }}
-{{- if and $contact (or (not (kindIs "string" $contact)) (not (regexMatch "^(mailto:[^\\s\\x00-\\x1f\\x7f@]+@[^\\s\\x00-\\x1f\\x7f@]+|https://[^\\s\\x00-\\x1f\\x7f]+)$" (toString $contact))) (gt (len (toString $contact)) 254)) }}{{ fail (printf "webSearch.searxng.contactUrl: %q must be mailto:<address> or https://<url>, without whitespace or control characters" (toString $contact)) }}{{ end }}
+{{- if and $contact (or (not (kindIs "string" $contact)) (not (regexMatch "^(mailto:[!-?A-~]+@[!-?A-~]+|https://[!-~]+)$" (toString $contact))) (gt (len (toString $contact)) 254)) }}{{ fail (printf "webSearch.searxng.contactUrl: %q must be mailto:<address> or https://<url>, without whitespace or control characters" (toString $contact)) }}{{ end }}
 {{- range $engines }}
 {{- if and (kindIs "map" .) (has .name (list "ahmia" "torch")) }}{{ fail (printf "webSearch.searxng.engines: %q is an onion engine; this chart configures no Tor proxy, so it can never load" .name) }}{{ end }}
 {{- if and (kindIs "map" .) (has .name (list "openstreetmap" "wikidata" "wikipedia")) (not $contact) }}{{ fail (printf "webSearch.searxng.engines: %q needs webSearch.searxng.contactUrl (SearXNG refuses to load it without a contact)" .name) }}{{ end }}
