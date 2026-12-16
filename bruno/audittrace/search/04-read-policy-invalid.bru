@@ -29,7 +29,7 @@ tests {
     expect(body.error.code).to.equal("web_search_policy_invalid");
     expect(body.error.type).to.equal("invalid_request_error");
     expect(body.error.param).to.equal("body");
-    expect(body.error.status).to.be.oneOf([400, 422]);
+    expect(body.error.status).to.equal(400);
   });
 }
 

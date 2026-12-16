@@ -24,13 +24,16 @@ body:json {
 
 script:pre-request {
   // The document is built from the comma-separated list in `searchPolicyHosts`, so no JSON
-  // lives in an environment file. A single `*` is the whole-web policy; an empty list is
-  // refused here before a request is sent (the invalid case is search/04).
+  // lives in an environment file. The default is a listed set (en.wikipedia.org,
+  // fr.wikipedia.org); a single `*` is the whole-web policy and runs only when asked for
+  // (--env-var searchPolicyHosts=*, outcome "all"). An empty list is refused here before a
+  // request is sent (the invalid case is search/04).
   const hosts = bru.getEnvVar("searchPolicyHosts")
     .split(",").map(function(h) { return h.trim(); }).filter(function(h) { return h.length > 0; });
   if (hosts.length === 0) {
     throw new Error("searchPolicyHosts must list at least one host (or *)");
   }
+  bru.setVar("searchPolicyExpectedOutcome", hosts.indexOf("*") >= 0 ? "all" : "listed");
   req.setBody({ schema: 1, read_pages: true, hosts: hosts });
 }
 
@@ -38,7 +41,8 @@ tests {
   test("200 with the outcome, the document hash and the previous hash", function() {
     expect(res.getStatus()).to.equal(200);
     const body = res.getBody();
-    expect(body.outcome).to.be.oneOf(["all", "listed"]);
+    // the default hosts are a LISTED set; `*` (outcome "all") is an explicit opt-in
+    expect(body.outcome).to.equal(bru.getVar("searchPolicyExpectedOutcome"));
     expect(body.sha256).to.match(/^[0-9a-f]{64}$/);
     expect(body).to.have.property("previous_sha256");
     expect(body).to.have.property("etag");
@@ -54,5 +58,7 @@ docs {
   `sha256` answered here. A change is seen by the next search within the reader's refresh
   period (60 s on another replica).
 
-  Input: `searchPolicyHosts` (comma-separated exact lowercase DNS names, or `*`).
+  Input: `searchPolicyHosts` (comma-separated exact lowercase DNS names; default
+  `en.wikipedia.org,fr.wikipedia.org`, answered outcome `listed`). `*` is an explicit opt-in
+  that answers outcome `all`; the request asserts the outcome that matches the list it sent.
 }
