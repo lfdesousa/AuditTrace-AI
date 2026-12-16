@@ -190,7 +190,14 @@ def test_the_fetchers_sidecar_imports_istio_system_only_so_no_service_entry_reac
     of the namespace. Without ``egress.hosts`` the fetcher's Envoy would route a page on an
     engine host by SNI to that entry's own DNS cluster, and ``pages[].address`` would not
     be the address used."""
-    (sidecar,) = [d for d in docs if d["kind"] == "Sidecar"]
+    # Round 2: SearXNG's own REGISTRY_ONLY Sidecar (tests/test_chart_web_search_searxng.py) is
+    # not the fetcher's; the fetcher's is the one that passes unknown destinations.
+    (sidecar,) = [
+        d
+        for d in docs
+        if d["kind"] == "Sidecar"
+        and d["spec"]["outboundTrafficPolicy"]["mode"] != "REGISTRY_ONLY"
+    ]
     assert (
         sidecar["metadata"]["name"] == FETCHER
         and sidecar["metadata"].get("namespace", NAMESPACE) == NAMESPACE

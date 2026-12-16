@@ -1794,9 +1794,37 @@ webSearch:
   enabled: false
   provider: ""
   searxng:
+    # true: the chart ships an in-cluster SearXNG (Deployment, Service, settings, own
+    # identity) and the memory server calls it at http://<release>-searxng:<port> unless
+    # `url` is set. false with `url`: an SearXNG you run yourself.
     enabled: false
     url: ""
+    # The engines SearXNG may query, as DNS names (no wildcard, no IP literal, no port).
+    # One ServiceEntry each; its sidecar is REGISTRY_ONLY, so nothing else is reachable.
     engineHosts: []
+    port: 8080
+    replicaCount: 1
+    # Pinned by digest, resolved from the registry (tag 2026.12.12-24d2ed53d = latest at
+    # 2026-12-16). An empty digest fails the render: a tag alone is a moving image.
+    image:
+      repository: docker.io/searxng/searxng
+      tag: "2026.12.12-24d2ed53d"
+      digest: "sha256:2c7656ab9a5f6d50783c9345174d126c070de859ac784045b603b90db7effcd0"
+      pullPolicy: IfNotPresent
+    # The image's own non-root user (searxng, uid 977).
+    runAsUser: 977
+    strategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxSurge: 0
+        maxUnavailable: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
   api:
     host: ""
   # The page fetcher: the ONLY workload that reads pages from the public internet. Its

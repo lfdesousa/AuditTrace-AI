@@ -1,0 +1,22 @@
+{{- if and .Values.webSearch.enabled (eq .Values.webSearch.provider "searxng") .Values.webSearch.searxng.enabled .Values.istio.enabled }}
+# B6 WEB-SEARCH-AUDITED -- SearXNG may reach only what is REGISTERED: the engineHosts
+# ServiceEntries (exportTo ".") and the mesh control plane. REGISTRY_ONLY refuses every other
+# name, so a compromised SearXNG cannot dial an arbitrary host.
+apiVersion: networking.istio.io/v1
+kind: Sidecar
+metadata:
+  name: {{ .Release.Name }}-searxng
+  labels:
+    {{- include "audittrace.labels" . | nindent 4 }}
+spec:
+  workloadSelector:
+    labels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: searxng
+  egress:
+    - hosts:
+        - "./*"
+        - "istio-system/*"
+  outboundTrafficPolicy:
+    mode: REGISTRY_ONLY
+{{- end }}

@@ -720,6 +720,7 @@ that is stale, unsafe or incomplete. Called from templates/web-search/ (every re
 {{- if eq $ws.provider "searxng" }}
 {{- if $ws.searxng.enabled }}
 {{- if not $ws.searxng.engineHosts }}{{ fail "webSearch.searxng.engineHosts must list at least one host when webSearch.searxng.enabled=true" }}{{ end }}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" (toString $ws.searxng.image.digest)) }}{{ fail "webSearch.searxng.image.digest must be a sha256 digest (sha256:<64 hex>): the SearXNG image is pinned by digest, never by tag alone" }}{{ end }}
 {{- range $ws.searxng.engineHosts }}
 {{- if or (not (kindIs "string" .)) (not (regexMatch $hostPattern .)) }}{{ fail (printf "webSearch.searxng.engineHosts: %q must be a lowercase DNS name (no wildcard, no IP literal, no port)" (toString .)) }}{{ end }}
 {{- end }}

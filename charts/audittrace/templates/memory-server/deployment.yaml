@@ -272,9 +272,13 @@ spec:
             # endpoint and key arrive from Vault (the env file), never as a value.
             - name: AUDITTRACE_WEB_SEARCH_PROVIDER
               value: {{ .Values.webSearch.provider | quote }}
-            {{- if and (eq .Values.webSearch.provider "searxng") .Values.webSearch.searxng.url }}
+            {{- if and (eq .Values.webSearch.provider "searxng") (or .Values.webSearch.searxng.url .Values.webSearch.searxng.enabled) }}
             - name: AUDITTRACE_WEB_SEARCH_SEARXNG_URL
+              {{- if .Values.webSearch.searxng.url }}
               value: {{ .Values.webSearch.searxng.url | quote }}
+              {{- else }}
+              value: "http://{{ .Release.Name }}-searxng:{{ .Values.webSearch.searxng.port }}"
+              {{- end }}
             {{- end }}
             - name: AUDITTRACE_WEB_SEARCH_FETCHER_URL
               value: "http://{{ .Release.Name }}-web-fetcher:{{ .Values.webSearch.fetcher.port }}"

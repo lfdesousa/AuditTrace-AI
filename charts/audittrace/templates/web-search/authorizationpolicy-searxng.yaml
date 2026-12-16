@@ -1,0 +1,22 @@
+{{- if and .Values.webSearch.enabled (eq .Values.webSearch.provider "searxng") .Values.webSearch.searxng.enabled .Values.istio.enabled }}
+# B6 WEB-SEARCH-AUDITED -- only the memory server's identity may call SearXNG.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ .Release.Name }}-allow-searxng
+  labels:
+    {{- include "audittrace.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: searxng
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/{{ .Release.Namespace }}/sa/{{ .Values.memoryServer.serviceAccount.name }}"
+      to:
+        - operation:
+            ports: ["{{ .Values.webSearch.searxng.port }}"]
+{{- end }}

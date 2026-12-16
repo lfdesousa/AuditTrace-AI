@@ -219,7 +219,15 @@ def test_only_the_memory_server_may_call_the_fetcher(
 def test_only_the_fetchers_sidecar_passes_unknown_destinations(
     docs: list[dict[str, Any]],
 ) -> None:
-    sidecars = [d for d in docs if d["kind"] == "Sidecar"]
+    # Round 2: the in-cluster SearXNG has its own Sidecar, REGISTRY_ONLY (it refuses every
+    # unregistered name; pinned in tests/test_chart_web_search_searxng.py). The invariant here
+    # is that only the fetcher's Sidecar passes unknown destinations.
+    sidecars = [
+        d
+        for d in docs
+        if d["kind"] == "Sidecar"
+        and d["spec"]["outboundTrafficPolicy"]["mode"] != "REGISTRY_ONLY"
+    ]
     assert [d["metadata"]["name"] for d in sidecars] == [FETCHER]
     spec = sidecars[0]["spec"]
     labels = _one(docs, "Deployment", FETCHER)["spec"]["template"]["metadata"]["labels"]
