@@ -50,7 +50,10 @@ from tests._pg_ephemeral import (  # noqa: E402
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    _acl_wu2c_lock_tracked_files(config)
+    # Real configs only: tests call this hook with a bare SimpleNamespace to
+    # exercise the cleanup half, and that must never lock (or re-lock) the files.
+    if isinstance(config, pytest.Config):
+        _acl_wu2c_lock_tracked_files(config)
     if not hasattr(config, "workerinput"):  # an xdist worker never cleans
         _cleanup_neuter_test_evidence()
         # Throwaway containers whose owner process is provably gone (a SIGKILLed
