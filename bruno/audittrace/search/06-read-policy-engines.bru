@@ -1,0 +1,64 @@
+meta {
+  name: PUT /system/web-search/read-policy (engine selection)
+  type: http
+  seq: 6
+}
+
+put {
+  url: {{baseUrl}}/system/web-search/read-policy
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "schema": 1,
+    "read_pages": true,
+    "hosts": ["{{searchPolicyHosts}}"],
+    "engines": ["{{searchPolicyEngines}}"]
+  }
+}
+
+script:pre-request {
+  // Both lists are comma-separated env variables, so no JSON lives in an environment file.
+  // `searchPolicyEngines` must name engines the deployment's chart ceiling allows (the
+  // refusal case is search/07). An empty list is refused here before a request is sent.
+  const split = function(name) {
+    return bru.getEnvVar(name).split(",")
+      .map(function(v) { return v.trim(); }).filter(function(v) { return v.length > 0; });
+  };
+  const hosts = split("searchPolicyHosts");
+  const engines = split("searchPolicyEngines");
+  if (hosts.length === 0 || engines.length === 0) {
+    throw new Error("searchPolicyHosts and searchPolicyEngines must each list at least one name");
+  }
+  req.setBody({ schema: 1, read_pages: true, hosts: hosts, engines: engines });
+}
+
+tests {
+  test("200 with the outcome, the document hash and the previous hash", function() {
+    expect(res.getStatus()).to.equal(200);
+    const body = res.getBody();
+    expect(body.outcome).to.be.oneOf(["listed", "all"]);
+    expect(body.sha256).to.match(/^[0-9a-f]{64}$/);
+    expect(body).to.have.property("previous_sha256");
+    expect(body).to.have.property("etag");
+  });
+}
+
+docs {
+  B6 ADDENDUM-4. The operator narrows which search engines the deployment asks, inside the
+  chart ceiling (`webSearch.searxng.engines`). Scope `audittrace:admin` (held by the default
+  login); never routed through the BFF. The document is the one of search/03 plus the
+  optional key `engines`; the `policy_change` row records it (`requested.sha256` covers the
+  selection). A search after the reader's refresh period (60 s on another replica) sends
+  exactly these engines and its row records `engines` sent, answered and unresponsive.
+
+  Input: `searchPolicyEngines` (comma-separated engine names inside the ceiling; default
+  `duckduckgo`). This request NARROWS the live selection: run search/03 again at the end of
+  a run, it stores a document without `engines` and restores every engine of the ceiling.
+}

@@ -288,8 +288,22 @@ whose `web_search` field has `kind` `policy_change` and holds the old policy, th
 requested policy and the whole document. That row is written BEFORE the change is
 applied and its `status` `success` means: the request was recorded. The policy in
 force is the one named by the `policy.sha256` of later search rows. A failed row of
-the same `kind` with the same `requested.sha256` means the request was not recorded
-or the store did not confirm it. This reading applies to rows of this `kind` only.
+that `kind` is read by its `failure_class`: `web_search_engine_not_supported` means
+the document was refused before anything was stored; `web_search_policy_not_recorded`
+and `web_search_policy_store_failed` mean the request was not recorded or the store
+did not confirm it. This reading applies to rows of this `kind` only.
+
+The read-policy document may carry one optional key, `engines`: the SearXNG engines
+the deployment may ask, a subset of the ceiling the operator set in the chart
+(`webSearch.searxng.engines`). It sits inside `document`, so `requested.sha256`
+covers it and the recipe below covers it with no change. A search row of a deployment
+with a ceiling gains `engines` inside `web_search`, with the sorted lists `sent`,
+`answered` and `unresponsive`; rows of earlier releases lack it and stay valid.
+After a document with `engines` is stored, a rollback to a release before this one
+reads it as an invalid document (no pages are read and no `engines` are sent) until a
+document with the three original keys is stored. A SearXNG process logs one expected
+ERROR line at start, "X-Forwarded-For nor X-Real-IP header is set!", together with a
+warning about `limiter.toml`: the limiter is off and the line is not a fault.
 
 `web_search` joins `input_media` and `output_media` as an **optional** hashed field:
 it is hashed, as its stored text, **only when it is not null**. A row whose

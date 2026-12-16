@@ -16,7 +16,10 @@ route's required scope in the code -> the scope cells; change a CONTRACT or ``IN
 constant in the code -> the contract cells; delete a request -> the folder-set cell; swap
 02's token slot for ``{{accessToken}}`` -> the token cell; change an asserted exact status
 to ``oneOf`` -> the status cell; drop a default from one environment file, or make the
-default policy ``*`` -> that env's cell.
+default policy ``*`` -> that env's cell; delete 06 -> the folder-set cell; change 07's
+status to ``oneOf`` -> its status cell; drop ``searchPolicyEngines`` from one environment ->
+that env's cell; rename a route scope to a prefix of itself (``audittrace:audit`` to
+``audittrace:aud``) -> the scope cells (whole-token match, reviewer advisory B1).
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ from typing import Any
 import pytest
 
 from audittrace.routes.web_search import CONTRACT as SEARCH_CONTRACT
-from audittrace.routes.web_search_policy import INVALID
+from audittrace.routes.web_search_policy import ENGINE_NOT_SUPPORTED, INVALID
 from audittrace.server import create_app
 from audittrace.services.evidence.compose import CONTRACT as EVIDENCE_CONTRACT
 from tests._bruno_blocks import _block, _code_lines
@@ -41,6 +44,7 @@ ENV_VARS = (
     "searchMaxResults",
     "searchFetchPages",
     "searchPolicyHosts",
+    "searchPolicyEngines",
     "searchInteractionId",
 )
 
@@ -51,6 +55,8 @@ REQUESTS = {
     "03-read-policy-put.bru": (3, "put", "accessToken"),
     "04-read-policy-invalid.bru": (4, "put", "accessToken"),
     "05-interaction-readback.bru": (5, "get", "accessToken"),
+    "06-read-policy-engines.bru": (6, "put", "accessToken"),
+    "07-read-policy-engine-outside.bru": (7, "put", "accessToken"),
 }
 
 DEFAULT_POLICY_HOSTS = "en.wikipedia.org,fr.wikipedia.org"
@@ -62,6 +68,8 @@ STATUS = {
     "03-read-policy-put.bru": 200,
     "04-read-policy-invalid.bru": 400,
     "05-interaction-readback.bru": 200,
+    "06-read-policy-engines.bru": 200,
+    "07-read-policy-engine-outside.bru": 400,
 }
 
 
@@ -106,7 +114,7 @@ def _scope(openapi: dict[str, Any], name: str) -> str:
     return str(required[0][0])
 
 
-def test_folder_holds_exactly_the_five_requests_and_no_throwaway() -> None:
+def test_folder_holds_exactly_the_seven_requests_and_no_throwaway() -> None:
     found = sorted(p.name for p in SEARCH.iterdir())
     assert found == sorted(REQUESTS)
     assert not [n for n in found if n.startswith("_tmp")]
@@ -132,7 +140,12 @@ def test_the_requests_that_share_a_route_share_the_app_operation(
     openapi: dict[str, Any],
 ) -> None:
     assert _url("01-search.bru") == _url("02-search-refused-no-scope.bru")
-    assert _url("03-read-policy-put.bru") == _url("04-read-policy-invalid.bru")
+    for name in (
+        "04-read-policy-invalid.bru",
+        "06-read-policy-engines.bru",
+        "07-read-policy-engine-outside.bru",
+    ):
+        assert _url("03-read-policy-put.bru") == _url(name)
     assert _operation(openapi, "01-search.bru")["operationId"]
 
 
@@ -140,7 +153,11 @@ def test_the_requests_that_share_a_route_share_the_app_operation(
 def test_each_request_names_the_scope_the_app_requires(
     name: str, openapi: dict[str, Any]
 ) -> None:
-    assert _scope(openapi, name) in _block(_text(name), "docs")
+    scope = _scope(openapi, name)
+    # a whole token: not preceded or followed by a letter, digit, ':', '_' or '-', so a
+    # route scope renamed to a prefix of itself (audittrace:audit -> audittrace:aud) is red
+    token = rf"(?<![A-Za-z0-9:_-]){re.escape(scope)}(?![A-Za-z0-9:_-])"
+    assert re.search(token, _block(_text(name), "docs")), f"{name}: scope {scope}"
 
 
 @pytest.mark.parametrize("name", sorted(STATUS))
@@ -168,6 +185,26 @@ def test_the_invalid_policy_pins_the_error_code() -> None:
     lines = _code_lines(SEARCH / "04-read-policy-invalid.bru")
     assert f'expect(body.error.code).to.equal("{INVALID}");' in lines
     assert "expect(body.error.status).to.equal(400);" in lines
+
+
+def test_the_engine_refusal_pins_the_exact_code_and_param() -> None:
+    lines = _code_lines(SEARCH / "07-read-policy-engine-outside.bru")
+    assert f'expect(body.error.code).to.equal("{ENGINE_NOT_SUPPORTED}");' in lines
+    assert 'expect(body.error.param).to.equal("engines");' in lines
+    assert 'expect(body.error.type).to.equal("invalid_request_error");' in lines
+    assert "expect(body.error.status).to.equal(400);" in lines
+    assert '"engines": ["audittrace-no-such-engine"]' in _block(
+        _text("07-read-policy-engine-outside.bru"), "body:json"
+    )
+
+
+def test_the_engine_selection_put_builds_its_document_from_the_env_lists() -> None:
+    lines = _code_lines(SEARCH / "06-read-policy-engines.bru", "script:pre-request")
+    assert (
+        "req.setBody({ schema: 1, read_pages: true, hosts: hosts, engines: engines });"
+        in lines
+    )
+    assert 'const engines = split("searchPolicyEngines");' in lines
 
 
 def test_the_search_stashes_the_row_id_the_readback_consumes() -> None:
@@ -222,10 +259,11 @@ def test_the_readme_documents_the_listed_default_and_the_star_opt_in() -> None:
     row = next(
         ln
         for ln in (COLLECTION / "README.md").read_text().splitlines()
-        if "search/01..05" in ln
+        if "search/01..07" in ln
     )
     assert DEFAULT_POLICY_HOSTS in row
     assert "searchPolicyHosts=*" in row
+    assert "searchPolicyEngines" in row and "web_search_engine_not_supported" in row
 
 
 @pytest.mark.parametrize("env", ENVS)
