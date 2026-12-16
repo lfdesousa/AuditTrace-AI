@@ -1,0 +1,73 @@
+{{- if .Values.webSearch.enabled }}
+# B6 WEB-SEARCH-AUDITED (ADDENDUM-1 ruling 2, ADDENDUM-2 C1 and C5) -- the egress-side
+# address control of the page fetcher. NetworkPolicies are additive, so this is the ONLY
+# policy that selects the fetcher; tests/_web_search_egress.py::check_fetcher_egress fails
+# on a second one, on a missing, extra or widened rule, and on any disagreement with the
+# application's address rule.
+#
+# Egress, exactly three rules and nothing else (no IPv6 rule: the fetcher dials IPv4):
+#   1. public IPv4 on TCP 443: 0.0.0.0/0 minus webSearch.fetcher.deniedCidrs (RFC 1918,
+#      100.64/10, 169.254/16, loopback, multicast, reserved; the pod and service ranges
+#      are inside 10/8);
+#   2. kube-dns :53;
+#   3. istiod :15012 (the sidecar's xDS and CA).
+# Ingress: the memory server only, on the fetcher port.
+# Enforcement on each node is a live fact, measured at acceptance (L4), not here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-web-fetcher
+  labels:
+    {{- include "audittrace.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web-fetcher
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: web-fetcher
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: memory-server
+      ports:
+        - protocol: TCP
+          port: {{ .Values.webSearch.fetcher.port }}
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- range .Values.webSearch.fetcher.deniedCidrs }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+          podSelector:
+            matchLabels:
+              app: istiod
+      ports:
+        - protocol: TCP
+          port: 15012
+{{- end }}

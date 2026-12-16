@@ -53,7 +53,7 @@ redis:
         user default on >{{ "{{ .Data.data.password }}" }} ~* &* +@all
         {{ "{{ end }}" }}
         {{ "{{ with secret \"kv/data/audittrace/redis/memory-server\" }}" }}
-        user memory-server on >{{ "{{ .Data.data.password }}" }} ~audittrace:* -@all +get +set +setex +del +scan +expire +ttl +xadd +xgroup +xreadgroup +xclaim +xack +xpending +xlen +xrange +xautoclaim +xinfo +ping +hello +select +client|setinfo +client|setname
+        user memory-server on >{{ "{{ .Data.data.password }}" }} ~audittrace:* -@all +get +set +setex +incr +del +scan +expire +ttl +xadd +xgroup +xreadgroup +xclaim +xack +xpending +xlen +xrange +xautoclaim +xinfo +ping +hello +select +client|setinfo +client|setname
         {{ "{{ end }}" }}
         {{ "{{ with secret \"kv/data/audittrace/redis/console\" }}" }}
         user console on >{{ "{{ .Data.data.password }}" }} ~lc::* ~tools:global:write-fence:* ~tools:mcp:write-fence:* ~fork_ip_limiter:* ~fork_user_limiter:* ~import_ip_limiter:* ~import_user_limiter:* ~login_limiter:* ~message_ip_limiter:* ~message_user_limiter:* ~agent_event_user_limiter:* ~prompt_usage_limiter:* ~register_limiter:* ~reset_password_limiter:* ~reset_password_submission_limiter:* ~silent_limiter:* ~stt_ip_limiter:* ~stt_user_limiter:* ~tool_call_limiter:* ~tts_ip_limiter:* ~tts_user_limiter:* ~two_factor_temp_limiter:* ~two_factor_temp_user_limiter:* ~file_upload_ip_limiter:* ~file_upload_user_limiter:* ~file_usage_user_limiter:* ~verify_email_limiter:* ~verify_email_submission_limiter:* &stream:* &subagent-task-control:* -@all +@read +@write +@stream +@pubsub +@scripting +@list +@set +@hash +@sortedset +@keyspace +@connection -@dangerous +time +multi +exec -select -client|tracking -client|caching -move -copy -script|flush -function

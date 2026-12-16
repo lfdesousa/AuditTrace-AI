@@ -1176,6 +1176,10 @@ console:
     # the ensure-memory-scopes hook (and declared in realm-audittrace.json).
     # Never empty: there is no fallback audience.
     evidenceExchangeAudience: audittrace-librechat-evidence
+    # The web search proxy's token-exchange audience (B6 WEB-SEARCH-AUDITED): a
+    # dedicated client whose only DEFAULT scope is audittrace:web_search, declared in
+    # realm-audittrace.json. Never empty: there is no fallback audience.
+    webSearchExchangeAudience: audittrace-librechat-search
 
   # ── D2 — LibreChat: the sovereign fork (M3-WU-D2-4 cutover) ─────────────
   # M3-WU-D2-4 (2026-08-31) supersedes the D1 "stock image, no source edit"
@@ -1765,3 +1769,73 @@ images:
   model: "flux"
   size: "1024x1024"
   toolTimeoutMs: 130000
+
+# -- Audited web search (B6 WEB-SEARCH-AUDITED) --------------------------------
+# POST /v1/web/search through the audit trail. OFF by default: with enabled=false
+# nothing of web search is rendered (no env, no workload, no policy, no grant).
+#
+# enabled=true needs `provider`:
+#   searxng  engines are reached by a SearXNG the operator runs. `searxng.url` is
+#            its base URL. `searxng.enabled` + `searxng.engineHosts` register the
+#            hosts that SearXNG's engines are allowed to reach (one ServiceEntry
+#            per host, port 443 TLS, never a wildcard). This chart ships no
+#            SearXNG workload.
+#   api      a paid search API. `api.host` is its single host (one ServiceEntry).
+#            The endpoint and the key are NEVER values: they are read from Vault
+#            kv/<pathPrefix>/web_search/api (keys `url` and `key`). Needs
+#            vault.enabled=true; seed the path with scripts/setup-vault.sh before
+#            the pass that sets provider=api (the policy line below is rendered
+#            only for it).
+# What a page fetch may read is NOT a value: it is the read-policy file
+# policy/web-search/read-policy.json in the shared object-storage bucket
+# (PUT /system/web-search/read-policy). There is no `fetchHosts` value; setting
+# one fails the render.
+webSearch:
+  enabled: false
+  provider: ""
+  searxng:
+    enabled: false
+    url: ""
+    engineHosts: []
+  api:
+    host: ""
+  # The page fetcher: the ONLY workload that reads pages from the public internet. Its
+  # own Deployment and service account (same image as the memory server), no secret,
+  # no database, no telemetry export. Its sidecar passes unknown destinations (so the
+  # address the application validated is the address dialled); its NetworkPolicy is the
+  # egress-side address control: public IPv4 on TCP 443, DNS and istiod, nothing else.
+  fetcher:
+    replicaCount: 1
+    port: 8770
+    strategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxSurge: 0
+        maxUnavailable: 1
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    # IPv4 networks the NetworkPolicy refuses. It must EQUAL the application's rule
+    # (audittrace.services.web_search.resolver.REFUSED_IPV4_NETWORKS) at the default;
+    # a value may ADD networks and may never remove one (the render fails, naming it).
+    deniedCidrs:
+      - "0.0.0.0/8"
+      - "10.0.0.0/8"
+      - "100.64.0.0/10"
+      - "127.0.0.0/8"
+      - "169.254.0.0/16"
+      - "172.16.0.0/12"
+      - "192.0.0.0/24"
+      - "192.0.2.0/24"
+      - "192.168.0.0/16"
+      - "198.18.0.0/15"
+      - "198.51.100.0/24"
+      - "203.0.113.0/24"
+      - "224.0.0.0/3"
+  # Console tool timeout (AUDITTRACE_WEB_SEARCH_TIMEOUT_MS on the LibreChat pod): above
+  # the server's 25 s total budget so the server's answer and audit row win the race.
+  toolTimeoutMs: 40000

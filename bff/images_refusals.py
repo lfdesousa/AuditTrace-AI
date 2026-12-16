@@ -59,4 +59,9 @@ def for_route(refusal: ChatRefusal, route: RouteName) -> ChatRefusal:
     challenge never change."""
     if route == "chat":
         return refusal
+    if route == "web_search":
+        # Imported here: ``web_search_refusals`` reads ``IMAGE_MESSAGES`` from this module.
+        from bff.web_search_refusals import WEB_SEARCH_MESSAGES
+
+        return dataclasses.replace(refusal, message=WEB_SEARCH_MESSAGES[refusal.code])
     return dataclasses.replace(refusal, message=IMAGE_MESSAGES[refusal.code])

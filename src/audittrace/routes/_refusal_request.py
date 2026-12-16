@@ -19,7 +19,7 @@ class RefusalIngestRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    route: Literal["chat", "images"]
+    route: Literal["chat", "images", "web_search"]
     code: Literal[
         "invalid_token",
         "insufficient_scope",

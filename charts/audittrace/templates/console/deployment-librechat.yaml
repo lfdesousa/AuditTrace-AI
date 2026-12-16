@@ -193,7 +193,7 @@ spec:
                  audittrace_image tool is `agentsOnly` (manifest.json) and can only be attached
                  to an agent built on that endpoint (W-IMG-3 r2 B1). */}}
             - name: ENDPOINTS
-              value: {{ ternary "custom,agents" "custom" (.Values.images.enabled | default false) | quote }}
+              value: {{ ternary "custom,agents" "custom" (or (.Values.images.enabled | default false) (.Values.webSearch.enabled | default false)) | quote }}
             # ── auth / registration (D2) ────────────────────────────────
             - name: ALLOW_REGISTRATION
               value: "false"
@@ -311,6 +311,12 @@ spec:
               value: "http://{{ .Release.Name }}-librechat-bff:{{ .Values.console.bff.port }}"
             - name: AUDITTRACE_BFF_TIMEOUT_MS
               value: {{ .Values.console.librechat.bffTimeoutMs | quote }}
+            {{- if .Values.webSearch.enabled }}
+            # B6 WEB-SEARCH-AUDITED: the fork's audittrace_web_search tool timeout (above the
+            # server's 25 s budget). None of the upstream search variables is rendered.
+            - name: AUDITTRACE_WEB_SEARCH_TIMEOUT_MS
+              value: {{ .Values.webSearch.toolTimeoutMs | int64 | quote }}
+            {{- end }}
             {{- if .Values.images.enabled }}
             # IMAGES-AUDITED: the fork's audittrace_image tool defaults; rendered only
             # when images.enabled (the tool itself talks to the BFF base URL above).

@@ -156,7 +156,7 @@ def test_the_fetcher_is_its_own_workload_and_identity_and_holds_no_secret(
     assert not [
         a
         for a in annotations
-        if a.startswith("vault.hashicorp.com/") or "excludeOutbound" in a
+        if a.partition("/")[0] == "vault.hashicorp.com" or "excludeOutbound" in a
     ]
     (container,) = pod["spec"]["containers"]
     assert container["command"] == [

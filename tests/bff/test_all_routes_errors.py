@@ -150,7 +150,13 @@ LABELS: dict[str, str] = {
 }
 # The image route (IMAGES-AUDITED) is a twin of the chat route, not a ``route_last_resort``
 # proxy: its refusals are pinned by ``tests/bff/test_images_route.py`` over the chat catalogue.
-NOT_PROXIES = {"/health", "/v1/chat/completions", "/v1/images/generations"}
+# The web search route (B6) is the same kind of twin: ``tests/bff/test_web_search_route.py``.
+NOT_PROXIES = {
+    "/health",
+    "/v1/chat/completions",
+    "/v1/images/generations",
+    "/v1/web/search",
+}
 
 Respond = Callable[[httpx.Request], httpx.Response]
 
