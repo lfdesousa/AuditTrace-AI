@@ -11,14 +11,20 @@ spec:
       app.kubernetes.io/name: redis
   action: ALLOW
   rules:
-    # memory-server only. Redis is reserved for token cache +
-    # tool-result cache + ADR-046 async chat persistence. Scan
-    # control (ADR-048) moved to RabbitMQ in PR-B2.5 / ADR-057;
-    # content-control does NOT need Redis access.
+    # memory-server (token cache + tool-result cache + ADR-046 async chat
+    # persistence) and, only when console.librechat.redis.enabled (F39), the
+    # console LibreChat ServiceAccount (sessions etc. on its own DB). Which
+    # keys each may touch is the Redis ACL's job (values-redis-acl*.yaml), not
+    # this policy's. Scan control (ADR-048) moved to RabbitMQ in PR-B2.5 /
+    # ADR-057; content-control does NOT need Redis access. The exporter path
+    # (:9121) is out of the mesh.
     - from:
         - source:
             principals:
               - "cluster.local/ns/{{ .Release.Namespace }}/sa/{{ .Values.memoryServer.serviceAccount.name }}"
+              {{- if eq (include "audittrace.console.redisEnabled" .) "true" }}
+              - "cluster.local/ns/{{ .Release.Namespace }}/sa/{{ .Release.Name }}-librechat"
+              {{- end }}
       to:
         - operation:
             ports: ["6379"]
