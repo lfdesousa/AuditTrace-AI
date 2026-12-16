@@ -102,20 +102,20 @@ async def fetch(body: FetchRequest, request: Request) -> JSONResponse:
 
 
 async def _fetch(body: FetchRequest, request: Request) -> JSONResponse:
-    client: httpx.AsyncClient | None = getattr(
-        request.app.state, "web_search_client", None
-    )
-    if client is None:
-        # An ASGI transport that does not run the lifespan: build the ONE client on first
-        # use and keep it (the lifespan closes it when it runs).
-        client = build_client()
-        request.app.state.web_search_client = client
-    record = await page_fetcher.fetch_page(
-        client,
-        body.url,
-        body.hosts,
-        FetchLimits.from_settings(get_settings()),
-    )
+    async with contextlib.AsyncExitStack() as stack:
+        client: httpx.AsyncClient | None = getattr(
+            request.app.state, "web_search_client", None
+        )
+        if client is None:
+            # An ASGI transport that does not run the lifespan: a client for this request
+            # only, closed on every path (the lifespan owns the shared one when it runs).
+            client = await stack.enter_async_context(build_client())
+        record = await page_fetcher.fetch_page(
+            client,
+            body.url,
+            body.hosts,
+            FetchLimits.from_settings(get_settings()),
+        )
     document: dict[str, Any] = record.as_dict()
     logger.info("page fetch answered", extra={"fetch": record.fetch})
     return JSONResponse(document)

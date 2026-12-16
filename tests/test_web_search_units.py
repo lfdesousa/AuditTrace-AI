@@ -609,18 +609,21 @@ async def test_a_policy_body_that_is_not_json_is_exactly_400_and_leaves_a_failed
 
 
 # ------------------------------------------------------------------ the fetcher app, outside the rig
-async def test_the_fetcher_app_builds_its_one_client_once_when_no_lifespan_runs(
+async def test_the_fetcher_app_closes_the_client_it_builds_when_no_lifespan_runs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """AC-27: a client per call is wrong. An ASGI transport does not run the lifespan, so the
-    handler builds the client on first use and KEEPS it."""
+    """An ASGI transport does not run the lifespan: the handler builds a client for that
+    request only and closes it on every path (a refused scheme and a transport failure)."""
     from audittrace import web_fetcher
 
-    built: list[int] = []
+    built: list[httpx.AsyncClient] = []
     real = web_fetcher.build_client
-    monkeypatch.setattr(
-        web_fetcher, "build_client", lambda: (built.append(1), real())[1]
-    )
+
+    def build() -> httpx.AsyncClient:
+        built.append(real())
+        return built[-1]
+
+    monkeypatch.setattr(web_fetcher, "build_client", build)
     monkeypatch.setattr(web_fetcher.app.state, "web_search_client", None, raising=False)
     transport = httpx.ASGITransport(app=web_fetcher.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://f") as caller:
@@ -629,10 +632,35 @@ async def test_the_fetcher_app_builds_its_one_client_once_when_no_lifespan_runs(
                 FETCH_PATH, json={"url": "ftp://pages.example/x", "hosts": ["*"]}
             )
             assert answer.json()["fetch"] == "refused_scheme"
-    kept = web_fetcher.app.state.web_search_client
-    assert built == [1] and kept is not None
-    await kept.aclose()
-    web_fetcher.app.state.web_search_client = None
+    assert len(built) == 2 and all(c.is_closed for c in built)
+    assert web_fetcher.app.state.web_search_client is None
+
+
+def test_the_fetcher_app_builds_its_one_client_once_when_the_lifespan_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC-27: a client per call is wrong where the lifespan runs (production): ONE client
+    serves every request and the lifespan closes it."""
+    from fastapi.testclient import TestClient
+
+    from audittrace import web_fetcher
+
+    built: list[httpx.AsyncClient] = []
+    real = web_fetcher.build_client
+
+    def build() -> httpx.AsyncClient:
+        built.append(real())
+        return built[-1]
+
+    monkeypatch.setattr(web_fetcher, "build_client", build)
+    with TestClient(web_fetcher.app) as caller:
+        for _ in range(2):
+            answer = caller.post(
+                FETCH_PATH, json={"url": "ftp://pages.example/x", "hosts": ["*"]}
+            )
+            assert answer.json()["fetch"] == "refused_scheme"
+        assert len(built) == 1 and not built[0].is_closed
+    assert built[0].is_closed
 
 
 def test_every_fetcher_log_line_carries_the_callers_trace_id_without_any_instrumentation(
