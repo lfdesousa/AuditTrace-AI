@@ -18,6 +18,7 @@ import pytest
 from audittrace.integrity import verify_content_hash
 from tests._evidence_rig import all_rows
 from tests._web_search_modules import new_modules as _all_new_modules
+from tests._web_search_mount import mount_count
 from tests._web_search_rig import (
     OTHER,
     PAGE_HTML,
@@ -157,8 +158,12 @@ class TestAC1Contract:
         assert "provider-key-b6" not in response.text
 
     def test_the_route_is_mounted_once_under_v1(self, client: Any) -> None:
-        # fastapi 0.162 keeps ``include_router`` results as lazy ``_IncludedRouter`` objects
-        # (no ``path``): the OpenAPI document is the instrument that lists the mounted paths.
+        # fastapi 0.162 merges two mounts of one router into one OpenAPI path item, so the
+        # document cannot see a double mount: count the mounts themselves (see
+        # tests/_web_search_mount.py). The document still has to list the path, once.
+        from audittrace.routes import web_search
+
+        assert mount_count(client.app, web_search.router) == 1
         paths = {
             p: sorted(m)
             for p, m in client.app.openapi()["paths"].items()
