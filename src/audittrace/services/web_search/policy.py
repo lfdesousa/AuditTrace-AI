@@ -16,6 +16,7 @@ from audittrace.services.runtime_config.reader import RuntimeConfigReader
 from audittrace.services.web_search.policy_schema import (
     MAX_HOSTS,
     SCHEMA,
+    PolicyValue,
     ReadPolicySchema,
 )
 from audittrace.services.web_search.read_policy import ReadPolicy
@@ -47,7 +48,7 @@ OUTCOMES: tuple[str, ...] = (
 )
 
 _SCHEMA = ReadPolicySchema()
-READER: RuntimeConfigReader[tuple[bool, tuple[str, ...]]] = RuntimeConfigReader(
+READER: RuntimeConfigReader[PolicyValue] = RuntimeConfigReader(
     BUCKET_KEY,
     _SCHEMA,
     max_bytes=MAX_BYTES,
@@ -56,15 +57,19 @@ READER: RuntimeConfigReader[tuple[bool, tuple[str, ...]]] = RuntimeConfigReader(
 )
 
 
-def _of_value(
-    value: tuple[bool, tuple[str, ...]], sha256: str | None, etag: str | None
-) -> ReadPolicy:
-    read_pages, hosts = value
+def _of_value(value: PolicyValue, sha256: str | None, etag: str | None) -> ReadPolicy:
+    read_pages, hosts, engines = value
     if not read_pages:
-        return ReadPolicy("off", (), sha256, etag)
+        return ReadPolicy("off", (), sha256, etag, engines=engines)
     if hosts == ("*",):
-        return ReadPolicy("all", ("*",), sha256, etag)
-    return ReadPolicy("listed" if hosts else "none", tuple(sorted(hosts)), sha256, etag)
+        return ReadPolicy("all", ("*",), sha256, etag, engines=engines)
+    return ReadPolicy(
+        "listed" if hosts else "none",
+        tuple(sorted(hosts)),
+        sha256,
+        etag,
+        engines=engines,
+    )
 
 
 def parse_policy(data: bytes, *, etag: str | None) -> ReadPolicy:
@@ -97,4 +102,5 @@ async def current() -> ReadPolicy:
         policy.sha256,
         policy.etag,
         snapshot.served_from_cache,
+        policy.engines,
     )

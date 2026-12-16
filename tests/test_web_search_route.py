@@ -44,6 +44,8 @@ FAILURE_CLASSES = {
     # ADDENDUM-1 section 1 supersedes "7 members": the limiter adds two classes.
     "web_search_rate_limited",
     "web_search_rate_unavailable",
+    # ADDENDUM-4 section 2.6: a selection that cannot be resolved fails closed.
+    "web_search_engines_unresolved",
 }
 PAGE_FETCH_CODES = {
     "fetched",

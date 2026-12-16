@@ -145,6 +145,9 @@ class Settings(BaseSettings):
     # The fetcher workload (own Deployment and service account). Empty = fetch in process.
     web_search_fetcher_url: str = ""
     web_search_rate_per_hour: int = 30
+    # ADDENDUM-4: the engine CEILING (chart value webSearch.searxng.engines), a JSON list
+    # of SearXNG engine names. Empty = this deployment selects no engines.
+    web_search_engines: tuple[str, ...] = ()
     # LC-5 / M3-WU-4 (llama endpoint isolation locks) — the ONE shared bearer
     # key the three host llama-servers (chat :11435, embed :11436, summariser
     # :11437) are launched with (``--api-key-file``). It is delivered to the
@@ -737,6 +740,13 @@ class Settings(BaseSettings):
             )
         return v
 
+    @field_validator("web_search_engines")
+    @classmethod
+    def _web_search_engines_named(cls, v: tuple[str, ...]) -> tuple[str, ...]:
+        from audittrace.services.web_search.engine_names import engine_list
+
+        return engine_list(v) if v else ()
+
     @field_validator("web_search_total_timeout_s")
     @classmethod
     def _web_search_total_timeout_in_range(cls, v: float) -> float:
@@ -781,6 +791,10 @@ class Settings(BaseSettings):
         if self.web_search_allow_http and self.env != "test":
             raise ValueError(
                 "web_search_allow_http is for tests only: it is refused unless env is 'test'"
+            )
+        if self.web_search_engines and self.web_search_provider != "searxng":
+            raise ValueError(
+                "web_search_engines is supported only with web_search_provider 'searxng'"
             )
         return self
 

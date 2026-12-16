@@ -247,7 +247,7 @@ async def test_the_searxng_provider_sends_the_language_and_maps_the_fields() -> 
         found = await SearxngProvider("http://searx.local").search(
             client, "q", max_results=3, language="fr-CH", timeout_s=2
         )
-    assert found == [SearchResult("T", "https://a.example/", "S")]
+    assert found.results == [SearchResult("T", "https://a.example/", "S")]
     assert seen[0].url.params["language"] == "fr-CH"
     assert "authorization" not in seen[0].headers
 
@@ -263,7 +263,7 @@ async def test_the_api_provider_sends_the_key_and_the_language() -> None:
         found = await ApiSearchProvider("http://api.local", "k").search(
             client, "q", max_results=3, language="fr", timeout_s=2
         )
-    assert found == [SearchResult("T", "https://a.example/", "D")]
+    assert found.results == [SearchResult("T", "https://a.example/", "D")]
     assert seen[0].headers["authorization"] == "Bearer k"
     assert seen[0].url.params["search_lang"] == "fr"
 

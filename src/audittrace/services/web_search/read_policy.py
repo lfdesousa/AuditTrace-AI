@@ -15,6 +15,8 @@ class ReadPolicy:
     sha256: str | None
     etag: str | None
     served_from_cache: bool = False
+    #: The engine selection of a valid document; ``None`` = none was made.
+    engines: tuple[str, ...] | None = None
 
     @property
     def reads_pages(self) -> bool:

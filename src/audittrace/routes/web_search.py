@@ -45,6 +45,7 @@ from audittrace.routes.chat import (
 from audittrace.routes.memory_scan import EVENT_CLASS_WEB_SEARCH
 from audittrace.services.console_store._context import bound_session_id
 from audittrace.services.web_search import (
+    engine_selection,
     envelope,
     metric,
     pages,
@@ -310,10 +311,14 @@ async def _search(
                     "Web search is not enabled on this deployment.",
                     error_detail="web_search_provider is empty",
                 )
+            read = await policy.current()
+            engines = engine_selection.resolve(settings.web_search_engines, read)
+            if engines is not None:
+                provider.refuse_query(search.query)
             await rate_limit.spend(user.user_id, settings.web_search_rate_per_hour)
             # The total deadline bounds the whole flow: the provider call may not outlast
             # it (min), and the page stage ends at ``deadline`` (pages.read_pages).
-            results = await provider.search(
+            answer = await provider.search(
                 client,
                 search.query,
                 max_results=search.max_results,
@@ -322,8 +327,9 @@ async def _search(
                     settings.web_search_provider_timeout_s,
                     settings.web_search_total_timeout_s,
                 ),
+                engines=engines,
             )
-            read = await policy.current()
+            results = answer.results
             records = pages.cap_excerpts(
                 await pages.read_pages(
                     fetcher,
@@ -348,16 +354,21 @@ async def _search(
                     if r.fetch == "fetched"
                 ],
             )
-            record_json = _canonical(
-                {
-                    "version": _RECORD_VERSION,
-                    "provider": provider.name,
-                    "provider_host": provider.host,
-                    "results": result_entries,
-                    "pages": entries,
-                    "policy": _policy_record(read),
+            record: dict[str, Any] = {
+                "version": _RECORD_VERSION,
+                "provider": provider.name,
+                "provider_host": provider.host,
+                "results": result_entries,
+                "pages": entries,
+                "policy": _policy_record(read),
+            }
+            if engines is not None:
+                record["engines"] = {
+                    "sent": list(engines),
+                    "answered": list(answer.answered),
+                    "unresponsive": list(answer.unresponsive),
                 }
-            )
+            record_json = _canonical(record)
             row_id = await _store_row(
                 project=_project_of(request),
                 source=_detect_source(request),
@@ -376,7 +387,7 @@ async def _search(
             await _write_failed_rows(
                 request=request,
                 user=user,
-                query=query if error.param != "query" else None,
+                query=query,
                 session_id=session_id,
                 started=started,
                 error=error,
@@ -385,9 +396,19 @@ async def _search(
             metric.record_search("query", error.failure_class)
             return _error_response(error)
         telemetry.set_current_span_attributes(
-            _span(
-                user, provider=provider.name, results=len(results), pages=len(records)
-            )
+            {
+                **_span(
+                    user,
+                    provider=provider.name,
+                    results=len(results),
+                    pages=len(records),
+                ),
+                **(
+                    {"audittrace.web_search.engines_sent": len(engines)}
+                    if engines is not None
+                    else {}
+                ),
+            }
         )
         logger.info(
             "web search answered",
@@ -399,6 +420,7 @@ async def _search(
                 "pages": len(records),
                 "policy_outcome": read.outcome,
                 "policy_served_from_cache": read.served_from_cache,
+                "engines": list(engines) if engines is not None else None,
             },
         )
     metric.record_search("query", "success")

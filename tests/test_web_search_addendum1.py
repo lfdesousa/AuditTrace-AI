@@ -487,7 +487,8 @@ class TestQ7RateLimit:
             errors.FAILURE_CLASSES
         )
         assert (
-            len(errors.FAILURE_CLASSES) == 9
+            len(errors.FAILURE_CLASSES)
+            == 10  # ADDENDUM-4 2.6 adds the unresolved class
             and max(map(len, errors.FAILURE_CLASSES)) <= 32
         )
 

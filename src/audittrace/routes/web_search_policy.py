@@ -13,8 +13,10 @@ Reading rule: a ``policy_change`` row of this route (``web_search.kind`` is
 ``"policy_change"``) with ``status = success`` proves that the caller asked for that document
 and that the server recorded the request before it applied anything. That the policy took
 effect is proven by a later search row whose ``policy.sha256`` equals ``requested.sha256``,
-or by the object in the bucket. A failed row of the same kind with the same
-``requested.sha256`` says the request was not recorded or the store did not confirm it.
+or by the object in the bucket. A failed row of the same kind is read by its
+``failure_class``: ``web_search_engine_not_supported`` says the document was refused before
+anything was stored; ``web_search_policy_not_recorded`` and ``web_search_policy_store_failed``
+say the request was not recorded or the store did not confirm it.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from fastapi.responses import JSONResponse
 
 from audittrace import telemetry
 from audittrace.auth import require_user, validate_jwt
+from audittrace.config import get_settings
 from audittrace.identity import UserContext
 from audittrace.routes._message_id_bind import bound_message_id
 from audittrace.routes.chat import _openai_error_body, _persist_interaction
@@ -47,7 +50,8 @@ INVALID = "web_search_policy_invalid"
 NOT_RECORDED = "web_search_policy_not_recorded"
 STORE_FAILED = "web_search_policy_store_failed"
 #: The closed set of ``failure_class`` values this route writes (String(32) column).
-FAILURE_CLASSES = frozenset({INVALID, NOT_RECORDED, STORE_FAILED})
+ENGINE_NOT_SUPPORTED = "web_search_engine_not_supported"
+FAILURE_CLASSES = frozenset({INVALID, NOT_RECORDED, STORE_FAILED, ENGINE_NOT_SUPPORTED})
 _MESSAGES = {
     NOT_RECORDED: "The read policy change could not be recorded, so it was not applied.",
     STORE_FAILED: (
@@ -129,6 +133,28 @@ def _invalid() -> JSONResponse:
     )
 
 
+def _engine_message(ceiling: tuple[str, ...]) -> str:
+    if not ceiling:
+        return "Engine selection is not supported by the search provider of this deployment."
+    return (
+        "The read policy names a search engine this deployment does not allow. "
+        "Allowed engines: " + ", ".join(sorted(ceiling)) + "."
+    )
+
+
+def _engine_not_supported(ceiling: tuple[str, ...]) -> JSONResponse:
+    return JSONResponse(
+        status_code=400,
+        content=_openai_error_body(
+            _engine_message(ceiling),
+            ENGINE_NOT_SUPPORTED,
+            type_="invalid_request_error",
+            param="engines",
+            status=400,
+        ),
+    )
+
+
 def _unavailable(code: str) -> JSONResponse:
     return JSONResponse(
         status_code=503,
@@ -145,12 +171,18 @@ async def put_read_policy(
     user: UserContext = Depends(require_user),
 ) -> JSONResponse:
     """Replace the read policy. 200 ``{outcome, sha256, etag, previous_sha256}``; 400 for a
-    document that is not valid; 403 without ``audittrace:admin``; 503 when the change could
-    not be recorded (nothing is applied) or the store did not confirm it.
+    document that is not valid or that names a search engine outside the deployment's
+    ceiling (``web_search_engine_not_supported``); 403 without ``audittrace:admin``; 503
+    when the change could not be recorded (nothing is applied) or the store did not
+    confirm it.
 
     The ``policy_change`` row of this route is written BEFORE the policy is stored and
     records the request: ``status = success`` means the request was recorded. The policy in
-    force is the one named by ``policy.sha256`` of later search rows."""
+    force is the one named by ``policy.sha256`` of later search rows. A failed row of the
+    same kind is read by its ``failure_class``: ``web_search_engine_not_supported`` says the
+    document was refused before anything was stored; ``web_search_policy_not_recorded`` and
+    ``web_search_policy_store_failed`` say the request was not recorded or the store did not
+    confirm it."""
     # An operator write names its caller: no bearer token is 401 even where the
     # deployment runs without JWT enforcement (the sentinel identity never writes policy).
     if not request.headers.get("authorization"):
@@ -177,9 +209,20 @@ async def put_read_policy(
                 record=None,
             )
             return _invalid()
-        old = await policy.current()
         sha = hashlib.sha256(data).hexdigest()
         requested = {"outcome": candidate.outcome, "sha256": sha}
+        ceiling = get_settings().web_search_engines
+        if candidate.engines is not None and not set(candidate.engines) <= set(ceiling):
+            await _failed_row(
+                user,
+                started,
+                "read policy change refused",
+                ENGINE_NOT_SUPPORTED,
+                "the document names an engine outside the ceiling",
+                requested,
+            )
+            return _engine_not_supported(ceiling)
+        old = await policy.current()
         who = {"user_id": user.user_id, "trace_id": telemetry.current_trace_id_hex()}
         stored = await _row(
             user,

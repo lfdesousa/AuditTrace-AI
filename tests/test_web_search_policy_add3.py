@@ -335,6 +335,8 @@ class TestRecordBeforeApply:
                 "web_search_policy_invalid",
                 "web_search_policy_not_recorded",
                 "web_search_policy_store_failed",
+                # ADDENDUM-4 section 2.2 supersedes "exactly the three codes"
+                "web_search_engine_not_supported",
             }
         )
         # interactions.failure_class is String(32)

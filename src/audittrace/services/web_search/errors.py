@@ -14,6 +14,7 @@ FAILURE_CLASSES: frozenset[str] = frozenset(
         "web_search_not_recorded",
         "web_search_rate_limited",
         "web_search_rate_unavailable",
+        "web_search_engines_unresolved",
     }
 )
 

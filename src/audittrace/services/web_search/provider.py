@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 
 import httpx
 
-from audittrace.services.web_search.search_result import SearchResult
+from audittrace.services.web_search.provider_answer import ProviderAnswer
 
 
 class SearchProvider(ABC):
@@ -24,5 +24,9 @@ class SearchProvider(ABC):
         max_results: int,
         language: str | None,
         timeout_s: float,
-    ) -> list[SearchResult]:
+        engines: tuple[str, ...] | None = None,
+    ) -> ProviderAnswer:
         """Return at most ``max_results`` results, or raise ``WebSearchError``."""
+
+    def refuse_query(self, query: str) -> None:  # noqa: B027 - a hook, no-op by default
+        """Raise a 400 ``WebSearchError`` for a query this provider must not be sent."""

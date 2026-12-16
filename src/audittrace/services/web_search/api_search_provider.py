@@ -10,7 +10,7 @@ import httpx
 
 from audittrace.services.web_search import provider_http
 from audittrace.services.web_search.provider import SearchProvider
-from audittrace.services.web_search.search_result import SearchResult
+from audittrace.services.web_search.provider_answer import ProviderAnswer
 
 
 class ApiSearchProvider(SearchProvider):
@@ -29,7 +29,8 @@ class ApiSearchProvider(SearchProvider):
         max_results: int,
         language: str | None,
         timeout_s: float,
-    ) -> list[SearchResult]:
+        engines: tuple[str, ...] | None = None,
+    ) -> ProviderAnswer:
         params = {"q": query, "count": str(max_results)}
         if language:
             params["search_lang"] = language
@@ -41,8 +42,10 @@ class ApiSearchProvider(SearchProvider):
             timeout_s=timeout_s,
         )
         web = document.get("web")
-        return provider_http.cap_results(
-            web.get("results") if isinstance(web, dict) else None,
-            ("title", "url", "description"),
-            max_results=max_results,
+        return ProviderAnswer(
+            provider_http.cap_results(
+                web.get("results") if isinstance(web, dict) else None,
+                ("title", "url", "description"),
+                max_results=max_results,
+            )
         )
