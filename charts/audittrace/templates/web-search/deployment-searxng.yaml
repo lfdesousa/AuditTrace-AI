@@ -29,7 +29,8 @@ spec:
         {{- include "audittrace.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: searxng
       annotations:
-        checksum/settings: {{ .Values.webSearch.searxng.engineHosts | toJson | sha256sum }}
+        checksum/settings: {{ include (print $.Template.BasePath "/web-search/configmap-searxng.yaml") . | sha256sum }}
+        checksum/engine-hosts: {{ .Values.webSearch.searxng.engineHosts | toJson | sha256sum }}
         {{- if .Values.istio.enabled }}
         sidecar.istio.io/inject: "true"
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts": true}'

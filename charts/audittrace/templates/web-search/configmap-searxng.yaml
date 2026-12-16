@@ -13,10 +13,19 @@ metadata:
     app.kubernetes.io/component: searxng
 data:
   settings.yml: |
-    use_default_settings: true
+    use_default_settings:
+      engines:
+        keep_only:
+          {{- range (include "audittrace.webSearch.engineNames" . | fromJsonArray) }}
+          - {{ . | quote }}
+          {{- end }}
     general:
       instance_name: {{ .Release.Name }}-searxng
       debug: false
+      {{- with .Values.webSearch.searxng.contactUrl }}
+      contact_url: {{ . | quote }}
+      {{- end }}
+    plugins: {}
     search:
       formats:
         - html

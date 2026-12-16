@@ -700,6 +700,13 @@ to one tuple.
 {{- list "0.0.0.0/8" "10.0.0.0/8" "100.64.0.0/10" "127.0.0.0/8" "169.254.0.0/16" "172.16.0.0/12" "192.0.0.0/24" "192.0.2.0/24" "192.168.0.0/16" "198.18.0.0/15" "198.51.100.0/24" "203.0.113.0/24" "224.0.0.0/3" | toJson -}}
 {{- end }}
 
+{{/* ADDENDUM-4 -- the engine ceiling as a JSON list of names, in the order of the value. */}}
+{{- define "audittrace.webSearch.engineNames" -}}
+{{- $names := list }}
+{{- range (.Values.webSearch.searxng.engines | default list) }}{{ $names = append $names .name }}{{ end }}
+{{- $names | toJson -}}
+{{- end }}
+
 {{/*
 B6 WEB-SEARCH-AUDITED -- fail the render, naming the value, on any web search value
 that is stale, unsafe or incomplete. Called from templates/web-search/ (every render).
@@ -718,7 +725,31 @@ that is stale, unsafe or incomplete. Called from templates/web-search/ (every re
 {{- /* a DNS name: dotted labels, the last one starting with a letter (so an IPv4 literal never matches) */ -}}
 {{- $hostPattern := "^([a-z0-9]([-a-z0-9]*[a-z0-9])?\\.)+[a-z]([-a-z0-9]*[a-z0-9])?$" }}
 {{- if eq $ws.provider "searxng" }}
+{{- $engines := $ws.searxng.engines | default list }}
+{{- if or (not $engines) (gt (len $engines) 32) }}{{ fail "webSearch.searxng.engines must list 1 to 32 engines when webSearch.provider=searxng: each entry is {name, hosts}; SearXNG loads only these and the memory server validates the engine selection of the read policy against them" }}{{ end }}
+{{- $names := list }}
+{{- $claimed := list }}
+{{- $contact := $ws.searxng.contactUrl | default "" }}
+{{- if and $contact (or (not (kindIs "string" $contact)) (not (regexMatch "^(mailto:[^\\s\\x00-\\x1f\\x7f@]+@[^\\s\\x00-\\x1f\\x7f@]+|https://[^\\s\\x00-\\x1f\\x7f]+)$" (toString $contact))) (gt (len (toString $contact)) 254)) }}{{ fail (printf "webSearch.searxng.contactUrl: %q must be mailto:<address> or https://<url>, without whitespace or control characters" (toString $contact)) }}{{ end }}
+{{- range $engines }}
+{{- if and (kindIs "map" .) (has .name (list "ahmia" "torch")) }}{{ fail (printf "webSearch.searxng.engines: %q is an onion engine; this chart configures no Tor proxy, so it can never load" .name) }}{{ end }}
+{{- if and (kindIs "map" .) (has .name (list "openstreetmap" "wikidata" "wikipedia")) (not $contact) }}{{ fail (printf "webSearch.searxng.engines: %q needs webSearch.searxng.contactUrl (SearXNG refuses to load it without a contact)" .name) }}{{ end }}
+{{- if not (kindIs "map" .) }}{{ fail (printf "webSearch.searxng.engines: %q is not an entry of the form {name, hosts}" (toString .)) }}{{ end }}
+{{- if or (not (kindIs "string" .name)) (not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9 ._-]{0,62}[A-Za-z0-9])?$" (toString .name))) }}{{ fail (printf "webSearch.searxng.engines: %q is not a SearXNG engine name (letters, digits, space, dot, underscore, hyphen; 1 to 64 characters)" (toString .name)) }}{{ end }}
+{{- if has .name $names }}{{ fail (printf "webSearch.searxng.engines: %q is listed twice" .name) }}{{ end }}
+{{- $names = append $names .name }}
+{{- $hosts := .hosts | default list }}
+{{- if and $ws.searxng.enabled (not $hosts) }}{{ fail (printf "webSearch.searxng.engines: %q must list the hosts it reaches (hosts) when webSearch.searxng.enabled=true" .name) }}{{ end }}
+{{- if and (not $ws.searxng.enabled) $hosts }}{{ fail (printf "webSearch.searxng.engines: %q lists hosts, but webSearch.searxng.enabled=false renders no egress for a SearXNG you run yourself" .name) }}{{ end }}
+{{- range $hosts }}
+{{- if not (has . $ws.searxng.engineHosts) }}{{ fail (printf "webSearch.searxng.engines: host %q is not in webSearch.searxng.engineHosts" (toString .)) }}{{ end }}
+{{- $claimed = append $claimed . }}
+{{- end }}
+{{- end }}
 {{- if $ws.searxng.enabled }}
+{{- range $ws.searxng.engineHosts }}
+{{- if not (has . $claimed) }}{{ fail (printf "webSearch.searxng.engineHosts: %q is reached by no engine of webSearch.searxng.engines (an egress host needs an engine that names it)" (toString .)) }}{{ end }}
+{{- end }}
 {{- if not $ws.searxng.engineHosts }}{{ fail "webSearch.searxng.engineHosts must list at least one host when webSearch.searxng.enabled=true" }}{{ end }}
 {{- if not (regexMatch "^sha256:[0-9a-f]{64}$" (toString $ws.searxng.image.digest)) }}{{ fail "webSearch.searxng.image.digest must be a sha256 digest (sha256:<64 hex>): the SearXNG image is pinned by digest, never by tag alone" }}{{ end }}
 {{- range $ws.searxng.engineHosts }}

@@ -280,6 +280,10 @@ spec:
               value: "http://{{ .Release.Name }}-searxng:{{ .Values.webSearch.searxng.port }}"
               {{- end }}
             {{- end }}
+            {{- if eq .Values.webSearch.provider "searxng" }}
+            - name: AUDITTRACE_WEB_SEARCH_ENGINES
+              value: {{ include "audittrace.webSearch.engineNames" . | quote }}
+            {{- end }}
             - name: AUDITTRACE_WEB_SEARCH_FETCHER_URL
               value: "http://{{ .Release.Name }}-web-fetcher:{{ .Values.webSearch.fetcher.port }}"
             {{- end }}

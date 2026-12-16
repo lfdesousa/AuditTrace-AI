@@ -78,6 +78,7 @@ class TestOffByDefault:
                     "enabled": False,
                     "url": "https://search.example.invalid",
                     "engineHosts": [],
+                    "engines": [{"name": "duckduckgo"}, {"name": "startpage"}],
                 },
             }
         }
@@ -115,7 +116,10 @@ class TestTheWorkload:
     def test_format_json_is_enabled(self, docs: list[dict[str, Any]]) -> None:
         settings = _settings(docs)
         assert "json" in settings["search"]["formats"]
-        assert settings["use_default_settings"] is True
+        # ADDENDUM-4 2.1: the chart ceiling is the keep_only map of SEARXNG's engines
+        assert settings["use_default_settings"] == {
+            "engines": {"keep_only": ["duckduckgo", "startpage"]}
+        }
         assert settings["server"]["limiter"] is False
         assert settings["server"]["public_instance"] is False
 

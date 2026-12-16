@@ -30,6 +30,10 @@ SEARXNG: dict[str, Any] = {
         "searxng": {
             "enabled": True,
             "engineHosts": ["duckduckgo.com", "www.startpage.com"],
+            "engines": [
+                {"name": "duckduckgo", "hosts": ["duckduckgo.com"]},
+                {"name": "startpage", "hosts": ["www.startpage.com"]},
+            ],
         },
     }
 }
@@ -343,7 +347,13 @@ def test_bad_values_fail_the_render_by_name(tmp_path: Path) -> None:
                 "webSearch": {
                     "enabled": True,
                     "provider": "searxng",
-                    "searxng": {"enabled": True, "engineHosts": []},
+                    "searxng": {
+                        "enabled": True,
+                        "engineHosts": [],
+                        "engines": [
+                            {"name": "duckduckgo", "hosts": ["duckduckgo.com"]}
+                        ],
+                    },
                 }
             },
             "webSearch.searxng.engineHosts",
@@ -353,7 +363,11 @@ def test_bad_values_fail_the_render_by_name(tmp_path: Path) -> None:
                 "webSearch": {
                     "enabled": True,
                     "provider": "searxng",
-                    "searxng": {"enabled": True, "engineHosts": ["*.example.org"]},
+                    "searxng": {
+                        "enabled": True,
+                        "engineHosts": ["*.example.org"],
+                        "engines": [{"name": "duckduckgo", "hosts": ["*.example.org"]}],
+                    },
                 }
             },
             "webSearch.searxng.engineHosts",

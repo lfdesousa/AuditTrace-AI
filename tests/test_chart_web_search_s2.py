@@ -74,7 +74,11 @@ def test_a_provider_host_must_be_a_lowercase_dns_name(
         "webSearch": {
             "enabled": True,
             "provider": "searxng",
-            "searxng": {"enabled": True, "engineHosts": [host]},
+            "searxng": {
+                "enabled": True,
+                "engineHosts": [host],
+                "engines": [{"name": "duckduckgo", "hosts": [host]}],
+            },
         }
     }
     proc = _render(tmp_path, values, "vault.enabled=true")

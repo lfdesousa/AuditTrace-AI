@@ -1807,10 +1807,25 @@ webSearch:
     # The engines SearXNG may query, as DNS names (no wildcard, no IP literal, no port).
     # One ServiceEntry each; its sidecar is REGISTRY_ONLY, so nothing else is reachable.
     engineHosts: []
+    # ADDENDUM-4: the engine CEILING. SearXNG loads ONLY these engines; the memory
+    # server validates the runtime selection of the read policy against these names.
+    # Each entry: {name: <SearXNG engine name>, hosts: [<DNS names that engine reaches>]}.
+    # With searxng.enabled=true the union of `hosts` must EQUAL engineHosts.
+    engines: []
+    # ADDENDUM-4 -- the operator's contact (mailto: or https://). SearXNG sends it to the
+    # engines that ask for one (wikipedia, wikidata, openstreetmap). No default: it is YOUR
+    # address, and the render fails if one of those engines is in the ceiling without it.
+    contactUrl: ""
     port: 8080
     replicaCount: 1
     # Pinned by digest, resolved from the registry (tag 2026.12.12-24d2ed53d = latest at
     # 2026-12-16). An empty digest fails the render: a tag alone is a moving image.
+    # BEFORE a new digest is pinned, re-measure what the engine selection (ADDENDUM-4) reads
+    # from this image, offline (`measure_dyn.py boot`, specs ADDENDUM-4): which characters
+    # make a query word a command and which separate words (S9, D1, D2); the names the image
+    # does not load and the onion and contact engines (S3, S12, S13); the plugin hosts (S14);
+    # and the reported-engine result shape, `results[].engine`, `results[].engines` and
+    # `unresponsive_engines` (S10), which the memory server pins every answer against.
     image:
       repository: docker.io/searxng/searxng
       tag: "2026.12.12-24d2ed53d"
