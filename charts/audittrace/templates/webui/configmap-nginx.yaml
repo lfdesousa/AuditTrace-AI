@@ -43,8 +43,12 @@ data:
         }
 
         # The page. The VirtualService sends /curator/ here; nothing else is served.
+        # `root` + `try_files`, never `alias <file>`: the URI ends in `/`, so the index module
+        # would append `index.html` to an aliased FILE path and answer 500 (rc1, 2026-12-16).
+        # tests/test_chart_webui_nginx_live.py runs the real image to prove it.
         location = /curator/ {
-            alias /usr/share/nginx/html/index.html;
+            root /usr/share/nginx/html;
+            try_files /index.html =404;
             default_type text/html;
             charset utf-8;
         }
