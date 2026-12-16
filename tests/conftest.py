@@ -781,26 +781,47 @@ pty.spawn = _patched_pty_spawn
 # helper with a `finally` restore is invisible to it, exactly like the
 # original round-6 hazard. Review remains the gate for those shapes.
 _ACL_WU2C_LOCKED: dict[Path, int] = {}
+_ACL_WU2C_PATHS: list[tuple[Path, ...]] = []
+
+
+def _acl_wu2c_tracked_paths(config: pytest.Config) -> tuple[Path, ...]:
+    """The files to lock: the real ones, unless the test-only plugin
+    (``tests/_tracked_file_lock_plugin.py``) registered the root option. The
+    environment is never consulted, so nothing exported in a shell or a CI step
+    can redirect or disable the lock."""
+    root = config.getoption("tracked_file_lock_root", default=None)
+    return _tfl.tracked_files(Path(root) if root else None)
 
 
 def _acl_wu2c_lock_tracked_files(config: pytest.Config) -> None:
     """Controller / serial process only: lock once, record the true modes once.
 
     A pytest-xdist worker never locks or restores (the old per-worker session
-    fixture let a late worker record 555/444 as "the original"). A nested pytest
-    started by a test inherits ``OWNER_ENV`` and leaves the files alone.
-    Residue of a SIGKILLed run is not adopted as the original
-    (``_tracked_file_lock.original_mode``). See ``tests/_tracked_file_lock.py``.
+    fixture let a late worker record 555/444 as "the original"). A pytest nested
+    inside the owning session leaves the files alone (live-ancestor owner file).
+    Every skip is logged with its reason. Residue of a SIGKILLed run is not
+    adopted as the original (``_tracked_file_lock.original_mode``). See
+    ``tests/_tracked_file_lock.py``.
     """
-    if hasattr(config, "workerinput") or os.environ.get(_tfl.OWNER_ENV):
+    if hasattr(config, "workerinput"):
+        _tfl.logger.info("tracked-file lock: xdist worker, the controller owns it")
         return
-    _ACL_WU2C_LOCKED.update(_tfl.lock(_tfl.tracked_files()))
-    os.environ[_tfl.OWNER_ENV] = str(os.getpid())
+    paths = _acl_wu2c_tracked_paths(config)
+    owner = _tfl.live_ancestor_owner(paths)
+    if owner is not None:
+        _tfl.logger.warning(
+            "tracked-file lock: nested session inside owner pid %s, skipping the lock",
+            owner,
+        )
+        return
+    _ACL_WU2C_LOCKED.update(_tfl.lock(paths))
+    _ACL_WU2C_PATHS.append(paths)
+    _tfl.write_owner(paths)
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
-    if os.environ.get(_tfl.OWNER_ENV) == str(os.getpid()):
-        del os.environ[_tfl.OWNER_ENV]
+    if _ACL_WU2C_PATHS:
+        _tfl.release_owner(_ACL_WU2C_PATHS.pop())
         recorded = dict(_ACL_WU2C_LOCKED)
         _ACL_WU2C_LOCKED.clear()
         _tfl.restore(recorded)

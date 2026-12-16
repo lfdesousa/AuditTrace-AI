@@ -2,21 +2,27 @@
 session (underscore name: never collected by the normal suite)."""
 
 import os
-import stat
+from pathlib import Path
 
 import pytest
 
 from tests import _tracked_file_lock as _tfl
 
 
+@pytest.fixture
+def tracked(request: pytest.FixtureRequest) -> tuple[Path, ...]:
+    root = request.config.getoption("tracked_file_lock_root", default=None)
+    return _tfl.tracked_files(Path(root) if root else None)
+
+
 @pytest.mark.parametrize("n", range(8))
-def test_probe_locked(n: int) -> None:
-    for path in _tfl.tracked_files():
-        assert not stat.S_IMODE(path.stat().st_mode) & 0o222, path
+def test_probe_locked(n: int, tracked: tuple[Path, ...]) -> None:
+    for path in tracked:
+        assert not path.stat().st_mode & 0o222, path
 
 
-def test_probe_write_is_refused() -> None:
-    path = _tfl.tracked_files()[0]
+def test_probe_write_is_refused(tracked: tuple[Path, ...]) -> None:
+    path = tracked[0]
     with pytest.raises(PermissionError):
         with path.open("a") as handle:
             handle.write("# a test mutating a tracked file\n")

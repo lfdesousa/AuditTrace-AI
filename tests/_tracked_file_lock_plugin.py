@@ -1,10 +1,17 @@
 """Plugin loaded (``-p``) only by tests/test_tracked_file_lock.py's sessions.
 
-Forces the xdist interleaving that broke the old per-worker fixture: gw0 locks
-and holds the files, gw1 starts its session 2 s later (it would record the
-LOCKED mode as "the original") and is the last worker out (8 s), after gw0
-restored (4 s). With one record/restore per session none of this can matter.
-Harmless in a serial run (no PYTEST_XDIST_WORKER).
+Two jobs, both test-only:
+
+* registers ``--tracked-file-lock-root``, the seam that points the lock at a
+  COPY of the two tracked files. It is an option of this plugin and not an
+  environment variable on purpose: a normal top-level run never loads the
+  plugin, so nothing exported in a shell or a CI step can redirect the lock
+  away from the real files.
+* forces the xdist interleaving that broke the old per-worker fixture: gw0
+  locks and holds the files, gw1 starts its session 2 s later (it would record
+  the LOCKED mode as "the original") and is the last worker out (8 s), after
+  gw0 restored (4 s). With one record/restore per session none of this can
+  matter. Harmless in a serial run (no PYTEST_XDIST_WORKER).
 """
 
 import os
@@ -13,6 +20,15 @@ import time
 import pytest
 
 _waited = False
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--tracked-file-lock-root",
+        dest="tracked_file_lock_root",
+        default=None,
+        help="test-only: lock a copy of the tracked files under this root",
+    )
 
 
 @pytest.hookimpl(tryfirst=True)

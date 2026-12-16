@@ -58,12 +58,10 @@ def _set_modes(root: Path, modes: tuple[int, int]) -> None:
 
 
 def _session(
-    root: Path, *extra: str, keep_owner: bool = False
+    root: Path, *extra: str, env_extra: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if k != _tfl.OWNER_ENV}
-    if keep_owner:
-        env[_tfl.OWNER_ENV] = "1"
-    env[_tfl.ROOT_ENV] = str(root)
+    env = dict(os.environ)
+    env.update(env_extra or {})
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     return subprocess.run(  # noqa: S603 - fixed argv
         [
@@ -74,6 +72,8 @@ def _session(
             "no:cacheprovider",
             "-p",
             "tests._tracked_file_lock_plugin",
+            "--tracked-file-lock-root",
+            str(root),
             "-o",
             "addopts=",
             "-q",
@@ -168,24 +168,104 @@ def test_session_after_a_killed_run_heals_the_residue(tracked_root: Path) -> Non
 
 
 def test_a_nested_session_leaves_the_owners_lock_alone(tracked_root: Path) -> None:
+    """This test process plays the owner: it is a live ancestor of the session."""
     _set_modes(tracked_root, (EXEC_MODE, DATA_MODE))
-    run = _session(tracked_root, "-n", "0", "-k", "locked", keep_owner=True)
+    paths = _files(tracked_root)
+    _tfl.write_owner(paths)
+    try:
+        run = _session(tracked_root, "-n", "0", "-k", "locked")
+    finally:
+        _tfl.owner_file(paths).unlink(missing_ok=True)
     # The nested session took no lock (so the probe's "locked" asserts fail)
     # and restored nothing: the modes are exactly what the owner left.
     assert run.returncode != 0
+    assert tuple(_mode(p) for p in paths) == (EXEC_MODE, DATA_MODE)
+
+
+def test_a_forged_owner_env_does_not_disable_the_lock(tracked_root: Path) -> None:
+    """F1: the owner marker used to be an env var; exporting it switched the
+    guard off in a normal top-level run. No environment variable may do that."""
+    _set_modes(tracked_root, (EXEC_MODE, DATA_MODE))
+    forged = {"TRACKED_FILE_LOCK_OWNER": "1", "TRACKED_FILE_LOCK_ROOT": "/nonexistent"}
+    run = _session(tracked_root, "-n", "2", env_extra=forged)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "9 passed" in run.stdout, run.stdout
     assert tuple(_mode(p) for p in _files(tracked_root)) == (EXEC_MODE, DATA_MODE)
 
 
-def test_an_xdist_worker_never_locks_or_exports_the_owner_marker(
-    tracked_root: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_stale_owner_file_does_not_disable_the_lock(tracked_root: Path) -> None:
+    """An owner file naming a live pid that is NOT an ancestor (and a dead one)
+    is ignored: the session locks and restores."""
+    _set_modes(tracked_root, (EXEC_MODE, DATA_MODE))
+    paths = _files(tracked_root)
+    sibling = subprocess.Popen(  # noqa: S603 - fixed argv, reaped below
+        [sys.executable, "-c", "import time; time.sleep(120)"]
+    )
+    try:
+        for pid in (sibling.pid, 2**22 + 12345):
+            _tfl.owner_file(paths).write_text(str(pid))
+            run = _session(tracked_root, "-n", "0")
+            assert run.returncode == 0, run.stdout + run.stderr
+            assert tuple(_mode(p) for p in paths) == (EXEC_MODE, DATA_MODE)
+    finally:
+        sibling.terminate()
+        sibling.wait(timeout=30)
+        _tfl.owner_file(paths).unlink(missing_ok=True)
+
+
+def test_the_root_comes_only_from_the_plugin_option_never_the_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """F1: a top-level run resolves the REAL files whatever is exported."""
+    from types import SimpleNamespace
+
+    from tests import conftest
+
+    monkeypatch.setenv("TRACKED_FILE_LOCK_ROOT", str(tmp_path))
+    no_option = SimpleNamespace(getoption=lambda name, default=None: default)
+    assert conftest._acl_wu2c_tracked_paths(no_option) == _real_files()  # type: ignore[arg-type]
+    with_option = SimpleNamespace(
+        getoption=lambda name, default=None: (
+            str(tmp_path) if name == "tracked_file_lock_root" else default
+        )
+    )
+    assert conftest._acl_wu2c_tracked_paths(with_option) == _files(tmp_path)  # type: ignore[arg-type]
+
+
+def test_an_xdist_worker_never_locks_and_logs_why(
+    tracked_root: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     from types import SimpleNamespace
 
     from tests import conftest
 
     _set_modes(tracked_root, (EXEC_MODE, DATA_MODE))
-    monkeypatch.setenv(_tfl.ROOT_ENV, str(tracked_root))
-    monkeypatch.delenv(_tfl.OWNER_ENV, raising=False)
-    conftest._acl_wu2c_lock_tracked_files(SimpleNamespace(workerinput={}))  # type: ignore[arg-type]
+    config = SimpleNamespace(
+        workerinput={},
+        getoption=lambda name, default=None: (
+            str(tracked_root) if name == "tracked_file_lock_root" else default
+        ),
+    )
+    with caplog.at_level("INFO", logger="tests._tracked_file_lock"):
+        conftest._acl_wu2c_lock_tracked_files(config)  # type: ignore[arg-type]
     assert tuple(_mode(p) for p in _files(tracked_root)) == (EXEC_MODE, DATA_MODE)
-    assert _tfl.OWNER_ENV not in os.environ
+    assert "xdist worker" in caplog.text
+    assert not _tfl.owner_file(_files(tracked_root)).exists()
+
+
+def test_a_nested_session_logs_why_it_skipped_the_lock(
+    tracked_root: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from tests import conftest
+
+    _set_modes(tracked_root, (EXEC_MODE, DATA_MODE))
+    monkeypatch.setattr(_tfl, "live_ancestor_owner", lambda paths: 4242)
+    config = SimpleNamespace(getoption=lambda name, default=None: str(tracked_root))
+    with caplog.at_level("WARNING", logger="tests._tracked_file_lock"):
+        conftest._acl_wu2c_lock_tracked_files(config)  # type: ignore[arg-type]
+    assert "nested session inside owner pid 4242" in caplog.text
+    assert tuple(_mode(p) for p in _files(tracked_root)) == (EXEC_MODE, DATA_MODE)
