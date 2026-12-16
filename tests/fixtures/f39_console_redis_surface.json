@@ -1,0 +1,203 @@
+{
+  "_doc": "Redis surface the console LibreChat fork needs, measured at fork commit 9afd7c06f (read-only git show/grep) and against redis 7.2.5 (bitnamilegacy/redis:7.2.5-debian-12-r4) with the console ACL line. Round 6 adds unprefixed_keys: keys the fork builds itself and sends through the node-redis (@keyv/redis) client, which has NO keyPrefix (redisClients.ts:151-152 warning, :216 createClient), so they do not start with lc::.",
+  "fork_commit": "9afd7c06f",
+  "channels": [
+    {
+      "pattern": "stream:*",
+      "sample": "stream:{abc}:events",
+      "source": "packages/api/src/stream/implementations/RedisEventTransport.ts:23 (events), PUBLISH in Lua :189 :209 :216"
+    },
+    {
+      "pattern": "subagent-task-control:*",
+      "sample": "subagent-task-control:<hash>:<instanceId>",
+      "source": "packages/api/src/agents/subagentTaskRouting.ts:765 subscribe, :1301 publish, :1425-1426 channel()"
+    }
+  ],
+  "key_prefix": {
+    "pattern": "lc::*",
+    "source": "packages/api/src/cache/redisClients.ts:46 (ioredis keyPrefix REDIS_KEY_PREFIX + '::'), cacheFactory.ts:55-56 (keyv namespace + '::'), :145 session prefix; applies to ioredis methods (get/set/eval, not call(): see limiter_keys.why_unprefixed) and to Keyv stores (keyvRedis.namespace = REDIS_KEY_PREFIX, cacheFactory.ts:55-56); every other key the node-redis client touches goes through rawKey() (mcp/catalog/store.ts:308-313), which adds lc:: too"
+  },
+  "categories": [
+    "@read",
+    "@write",
+    "@stream",
+    "@pubsub",
+    "@scripting",
+    "@list",
+    "@set",
+    "@hash",
+    "@sortedset",
+    "@keyspace",
+    "@connection"
+  ],
+  "explicit_commands": [
+    {
+      "name": "+time",
+      "source": "packages/api/src/stream/implementations/RedisJobStore.ts:129 and agents/subagentTaskRouting.ts:46,55,75 (redis.call('TIME') inside EVAL); in no granted category (measured: 'ACL failure in script ... time')"
+    },
+    {
+      "name": "+multi",
+      "source": "@keyv/redis 5.1.6 dist/index.cjs setMany :411 (client.multi()); package-lock.json:10035; @transaction is not granted"
+    },
+    {
+      "name": "+exec",
+      "source": "@keyv/redis 5.1.6 dist/index.cjs setMany :420 (multi.exec())"
+    }
+  ],
+  "left_denied": [
+    {
+      "name": "+info",
+      "why": "ioredis ready check; non-fatal ('Skipping the ready check', client reports ready); INFO is @dangerous, kept denied"
+    }
+  ],
+  "unprefixed_keys": [
+    {
+      "pattern": "tools:global:write-fence:*",
+      "sample": "tools:global:write-fence:{lc::TOOL_CACHE:tools:global}",
+      "live_denied_run3": true,
+      "source": "packages/api/src/mcp/catalog/store.ts:352 (globalFenceKey, hash tag = rawKey of the global catalog); sent raw by keyvRedisClient.eval at :403 :414 (withOwnershipFence), :487 :505 (write/delete global if owner)"
+    },
+    {
+      "pattern": "tools:mcp:write-fence:*",
+      "sample": "tools:mcp:write-fence:{alice%40example.org:demo-server}",
+      "live_denied_run3": false,
+      "source": "packages/api/src/mcp/catalog/store.ts:433 (fenceKey, hash tag = encoded userId:serverName); passed as fence.key to keyvRedisClient.eval at :584 :682 and to :403 :414"
+    }
+  ],
+  "prefixed_samples": [
+    {
+      "sample": "lc::TOOL_CACHE:tools:mcp:app:v2:demo-server:gen1",
+      "source": "store.ts:131 via rawKey() (:308), node-redis eval :794-842"
+    },
+    {
+      "sample": "lc::TOOL_CACHE:tools:metadata:mcp:user-generation:{alice%40example.org:demo-server}",
+      "source": "store.ts:137 via rawKey(), eval :457 :584 :747"
+    },
+    {
+      "sample": "lc::SESSIONS:abc",
+      "source": "cacheFactory.ts:145, Keyv + ioredis keyPrefix"
+    },
+    {
+      "sample": "lc::stream:{abc}:seq",
+      "source": "RedisEventTransport.ts:31, ioredis keyPrefix"
+    }
+  ],
+  "foreign_samples": [
+    "tools:global:other",
+    "tools:mcp:other",
+    "tools:write-fence:x",
+    "other:thing",
+    "audittrace:x",
+    "lc:x"
+  ],
+  "limiter_keys": {
+    "live_denied": "file_upload_ip_limiter:10.42.0.193",
+    "live_denied_source": "run4 ACL LOG: user console, reason=key, object=file_upload_ip_limiter:10.42.0.193 (POST /api/files, NOPERM)",
+    "why_unprefixed": "packages/api/src/cache/cacheFactory.ts:172-181 sends every rate-limit-redis command through ioredisClient.call(args[0], ...args.slice(1)); measured with the fork's ioredis 5.3.2 (package-lock) against a RESP capture server: call('EVALSHA', sha, '1', key, ...) reaches the wire with the key unchanged while eval()/set() on the same client send lc::<key>; the :166-168 comment saying the keyPrefix applies is wrong",
+    "key_shape": "<prefix>:<identifier> where prefix is the limiterCache argument plus ':' (cacheFactory.ts:165) and the identifier is the express-rate-limit keyGenerator result (client IP via removePorts, or req.user.id); rate-limit-redis 4.2.0 (package-lock.json:36495-36497) prefixKey() = prefix + key, dist/index.cjs",
+    "commands": "SCRIPT LOAD, EVALSHA (Lua: INCR, PTTL, PEXPIRE, GET), DECR, DEL: all inside the granted @scripting @write @read @keyspace categories (measured on real Redis in tests/test_chart_f39_round8_limiter_redis.py)",
+    "families": [
+      {
+        "prefix": "fork_ip_limiter",
+        "source": "api/server/middleware/limiters/forkLimiters.js:63 limiterCache('fork_ip_limiter')"
+      },
+      {
+        "prefix": "fork_user_limiter",
+        "source": "api/server/middleware/limiters/forkLimiters.js:72 limiterCache('fork_user_limiter')"
+      },
+      {
+        "prefix": "import_ip_limiter",
+        "source": "api/server/middleware/limiters/importLimiters.js:64 limiterCache('import_ip_limiter')"
+      },
+      {
+        "prefix": "import_user_limiter",
+        "source": "api/server/middleware/limiters/importLimiters.js:73 limiterCache('import_user_limiter')"
+      },
+      {
+        "prefix": "login_limiter",
+        "source": "api/server/middleware/limiters/loginLimiter.js:29 limiterCache('login_limiter')"
+      },
+      {
+        "prefix": "message_ip_limiter",
+        "source": "api/server/middleware/limiters/messageLimiters.js:54 limiterCache('message_ip_limiter')"
+      },
+      {
+        "prefix": "message_user_limiter",
+        "source": "api/server/middleware/limiters/messageLimiters.js:64 limiterCache('message_user_limiter')"
+      },
+      {
+        "prefix": "agent_event_user_limiter",
+        "source": "api/server/middleware/limiters/messageLimiters.js:108 limiterCache('agent_event_user_limiter')"
+      },
+      {
+        "prefix": "prompt_usage_limiter",
+        "source": "api/server/middleware/limiters/promptUsageLimiter.js:14 limiterCache('prompt_usage_limiter')"
+      },
+      {
+        "prefix": "register_limiter",
+        "source": "api/server/middleware/limiters/registerLimiter.js:29 limiterCache('register_limiter')"
+      },
+      {
+        "prefix": "reset_password_limiter",
+        "source": "api/server/middleware/limiters/resetPasswordLimiter.js:33 limiterCache('reset_password_limiter')"
+      },
+      {
+        "prefix": "reset_password_submission_limiter",
+        "source": "api/server/middleware/limiters/resetPasswordSubmissionLimiter.js:34 limiterCache('reset_password_submission_limiter')"
+      },
+      {
+        "prefix": "silent_limiter",
+        "source": "api/server/middleware/limiters/silentLimiter.js:21 limiterCache('silent_limiter')"
+      },
+      {
+        "prefix": "stt_ip_limiter",
+        "source": "api/server/middleware/limiters/sttLimiters.js:58 limiterCache('stt_ip_limiter')"
+      },
+      {
+        "prefix": "stt_user_limiter",
+        "source": "api/server/middleware/limiters/sttLimiters.js:68 limiterCache('stt_user_limiter')"
+      },
+      {
+        "prefix": "tool_call_limiter",
+        "source": "api/server/middleware/limiters/toolCallLimiter.js:28 limiterCache('tool_call_limiter')"
+      },
+      {
+        "prefix": "tts_ip_limiter",
+        "source": "api/server/middleware/limiters/ttsLimiters.js:58 limiterCache('tts_ip_limiter')"
+      },
+      {
+        "prefix": "tts_user_limiter",
+        "source": "api/server/middleware/limiters/ttsLimiters.js:68 limiterCache('tts_user_limiter')"
+      },
+      {
+        "prefix": "two_factor_temp_limiter",
+        "source": "api/server/middleware/limiters/twoFactorTempLimiter.js:77 limiterCache('two_factor_temp_limiter')"
+      },
+      {
+        "prefix": "two_factor_temp_user_limiter",
+        "source": "api/server/middleware/limiters/twoFactorTempLimiter.js:85 limiterCache('two_factor_temp_user_limiter')"
+      },
+      {
+        "prefix": "file_upload_ip_limiter",
+        "source": "api/server/middleware/limiters/uploadLimiters.js:64 limiterCache('file_upload_ip_limiter')"
+      },
+      {
+        "prefix": "file_upload_user_limiter",
+        "source": "api/server/middleware/limiters/uploadLimiters.js:74 limiterCache('file_upload_user_limiter')"
+      },
+      {
+        "prefix": "file_usage_user_limiter",
+        "source": "api/server/middleware/limiters/uploadLimiters.js:111 limiterCache('file_usage_user_limiter')"
+      },
+      {
+        "prefix": "verify_email_limiter",
+        "source": "api/server/middleware/limiters/verifyEmailLimiter.js:33 limiterCache('verify_email_limiter')"
+      },
+      {
+        "prefix": "verify_email_submission_limiter",
+        "source": "api/server/middleware/limiters/verifyEmailSubmissionLimiter.js:34 limiterCache('verify_email_submission_limiter')"
+      }
+    ],
+    "patterns_doc": "one anchored console key pattern per family: '<prefix>:*' (never a leading '*': *_limiter:* also matched memory-server keys such as audittrace:layer-cache:episodic:private:bob_limiter:list, review 2026-12-14)"
+  }
+}

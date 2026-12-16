@@ -18,7 +18,36 @@
 #   export VAULT_TOKEN="<root-token-from-init>"
 #   export AUDITTRACE_NAMESPACE="audittrace"      # default
 #   export AUDITTRACE_RELEASE="audittrace"        # default
+#   export KUBECONFIG=<the cluster you mean>      # pin it, never inherit it
+#   export AUDITTRACE_EXPECTED_NODE=<node name>   # REQUIRED (and/or
+#                                                 # AUDITTRACE_EXPECTED_CONTEXT);
+#                                                 # mismatch = exit 2, no Vault call
 #   ./scripts/setup-vault.sh
+#
+# ORDER with a chart change that adds Vault policies/roles (F39: redis-server,
+# librechat; roles redis, librechat). This script reads them from the in-cluster
+# ConfigMap <release>-vault-policies, but the same upgrade restarts workloads that
+# log in with the new roles. So the ConfigMap goes in FIRST, alone:
+#   helm template <release> charts/audittrace -n <ns> \
+#     <the upgrade's -f files and the two client --set switches> \
+#     --set vault.enabled=true \
+#     --set secrets.minio.secretKey=render-only --set secrets.minio.kmsKey=render-only \
+#     --set secrets.chromadb.token=render-only \
+#     --set secrets.keycloak.adminPassword=render-only \
+#     --set secrets.postgres.appPassword=render-only \
+#     --set secrets.postgres.password=render-only \
+#     --set secrets.redis.password=render-only \
+#     --set secrets.summariser.password=render-only \
+#     --set externalLLM.host=llm.test.invalid \
+#     --set observability.external.langfuseHost=langfuse.test.invalid \
+#     --set observability.external.tempoHost=tempo.test.invalid \
+#     --set observability.external.lokiHost=loki.test.invalid \
+#     -s templates/vault/configmap-policies.yaml | kubectl apply -f -
+# The extra --set lines are needed because helm evaluates every template before -s
+# filters, and the laptop upgrade takes vault.enabled and the secrets.* values from
+# the stored release (--reset-then-reuse-values), not from its own flags. The
+# ConfigMap holds no secret, so the render-only placeholders are safe.
+# then this script, then the full helm upgrade (helm adopts the same ConfigMap).
 #
 # Idempotent. Safe to re-run. Each step checks current Vault state
 # before applying.
@@ -42,6 +71,41 @@ if [[ -z "${VAULT_TOKEN:-}" ]]; then
   echo "❌ VAULT_TOKEN not set. Export the root token from vault operator init."
   exit 1
 fi
+
+# --- target guard (fail closed; runs before ANY cluster or Vault call) ------
+# This script acts on whatever cluster kubectl reaches (the KUBECONFIG of the
+# shell). 2026-12-13: a terminal carried another cluster's KUBECONFIG and a whole
+# afternoon of Vault commands went to the wrong Vault. So the operator must name
+# the target, and it must match the live one:
+#   AUDITTRACE_EXPECTED_NODE     a node name that must be in the live node list
+#   AUDITTRACE_EXPECTED_CONTEXT  the live `kubectl config current-context`
+# At least one is required; each one that is set must match; a kubectl that
+# fails counts as a mismatch. Exit 2, no Vault call.
+EXPECTED_NODE="${AUDITTRACE_EXPECTED_NODE:-}"
+EXPECTED_CONTEXT="${AUDITTRACE_EXPECTED_CONTEXT:-}"
+if [[ -z "${EXPECTED_NODE}" && -z "${EXPECTED_CONTEXT}" ]]; then
+  echo "❌ refusing to run: set AUDITTRACE_EXPECTED_NODE (and/or AUDITTRACE_EXPECTED_CONTEXT) to the cluster you mean, and pin KUBECONFIG." >&2
+  exit 2
+fi
+if [[ -n "${EXPECTED_CONTEXT}" ]]; then
+  live_context="$(kubectl config current-context 2>/dev/null || true)"
+  if [[ "${live_context}" != "${EXPECTED_CONTEXT}" ]]; then
+    echo "❌ refusing to run: expected kubectl context '${EXPECTED_CONTEXT}', live context is '${live_context}'." >&2
+    exit 2
+  fi
+fi
+if [[ -n "${EXPECTED_NODE}" ]]; then
+  live_nodes="$(kubectl get nodes -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)"
+  node_ok=0
+  for live_node in ${live_nodes}; do
+    if [[ "${live_node}" == "${EXPECTED_NODE}" ]]; then node_ok=1; fi
+  done
+  if [[ "${node_ok}" -ne 1 ]]; then
+    echo "❌ refusing to run: expected node '${EXPECTED_NODE}', live nodes are '${live_nodes}'." >&2
+    exit 2
+  fi
+fi
+# --- end target guard -------------------------------------------------------
 
 # kubectl exec helpers. NO secret is ever placed on an argv (the host's, kubectl's
 # or the pod's): the root token travels as the FIRST LINE of the exec's stdin, and
@@ -264,6 +328,14 @@ seed_kv postgres/superuser password=postgres_password.txt
 seed_kv postgres/app password=postgres_password.txt
 seed_kv summariser/db password=postgres_password.txt
 seed_kv redis/main password=redis_password.txt
+# F39 -- the two Redis ACL users' passwords (values-redis-acl*.yaml). Host files
+# the operator generates (hex only: the console's is embedded in a redis:// URI):
+#   openssl rand -hex 24 > secrets/redis_memory_server_password.txt   (mode 0600)
+#   openssl rand -hex 24 > secrets/redis_console_password.txt          (mode 0600)
+# redis/main stays the `default` user's password (synced from the bitnami Secret
+# below). A missing file skips the seed (seed_kv), as for every other path.
+seed_kv redis/memory-server password=redis_memory_server_password.txt
+seed_kv redis/console password=redis_console_password.txt
 seed_kv chromadb/main token=chroma_token.txt
 seed_kv minio/root secret_key=minio_secret_key.txt kms_master_key=minio_kms_key.txt
 # LC-5 / M3-WU-4 -- the shared llama API key (the host key file every llama
