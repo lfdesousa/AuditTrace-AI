@@ -102,3 +102,42 @@ def test_a_value_file_cannot_smuggle_a_stale_key(tmp_path: Path) -> None:
     assert proc.returncode != 0
     assert "webSearch.fetchHosts" in proc.stderr
     assert re.search(r"read-policy file", proc.stderr)
+
+
+def test_the_fetcher_holds_no_token_and_cannot_write_its_root(
+    tmp_path: Path,
+) -> None:
+    """F4: the one workload that reads hostile internet content needs no Kubernetes API and
+    writes nothing it does not own. Neuters (each alone, restored): drop
+    ``automountServiceAccountToken: false`` from the pod or from the ServiceAccount, or set
+    ``readOnlyRootFilesystem: false`` -> RED."""
+    docs = _docs(_render(tmp_path, SEARXNG, "vault.enabled=true"))
+    pod = _one(docs, "Deployment", "audittrace-web-fetcher")["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert (
+        _one(docs, "ServiceAccount", "audittrace-web-fetcher")[
+            "automountServiceAccountToken"
+        ]
+        is False
+    )
+    (container,) = pod["containers"]
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    for mount in container["volumeMounts"]:
+        assert "emptyDir" in volumes[mount["name"]], mount
+
+
+def test_the_searxng_secret_keeps_an_existing_key_across_upgrades() -> None:
+    """A1: ``helm template`` cannot answer ``lookup`` (it returns an empty map offline), so the
+    keep-the-key branch cannot be rendered here; the template text is pinned instead. A render
+    that regenerated the key on every upgrade would invalidate SearXNG's signed cookies at each
+    rollout. Neuters: drop the lookup, or the branch that reads the existing key -> RED."""
+    text = (
+        Path(__file__).resolve().parents[1]
+        / "charts/audittrace/templates/web-search/secret-searxng.yaml"
+    ).read_text(encoding="utf-8")
+    assert 'lookup "v1" "Secret" .Release.Namespace' in text
+    assert 'hasKey $existing.data "secret-key"' in text
+    assert 'index $existing.data "secret-key" | b64dec' in text
+    # the fresh key is the fallback only, never the first branch
+    assert text.index("b64dec") < text.index("randAlphaNum")

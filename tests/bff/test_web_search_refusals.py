@@ -34,9 +34,11 @@ from jose import jwt
 from bff import chat_refusals
 from bff.app import create_app, get_http_client
 from bff.chat_refusal import ChatRefusal
+from bff.chat_scopes import OIDC_PROTOCOL_SCOPES
 from bff.config import Settings, get_settings
 from bff.images_refusals import for_route
 from bff.web_search_refusals import WEB_SEARCH_MESSAGES
+from bff.web_search_scopes import WEB_SEARCH_SCOPE_CEILING
 from tests.bff.conftest import TEST_ISSUER, TEST_JWK, TEST_PRIVATE_PEM, make_token
 from tests.bff.test_app import (
     KEYCLOAK_JWKS_URL,
@@ -244,3 +246,65 @@ class TestTheRouteAnswersEachForeseenFailureInItsOwnWording:
         assert response.json() == for_route(refusal, "web_search").body()
         sent = _recorded(state)
         assert (sent["route"], sent["code"]) == ("web_search", "internal_error")
+
+
+class TestTheScopeCeiling:
+    """The BFF's only check that the token it forwards carries nothing beyond
+    ``audittrace:web_search``. Neuters (each alone, restored): ``scope_ceiling=None`` in the
+    route -> both tests RED; the ceiling widened with the chat ceiling -> the kwargs test RED."""
+
+    def test_the_exchange_is_called_with_exactly_the_search_ceiling(
+        self, rig: tuple[TestClient, Rig], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import bff.app as app_module
+
+        client, state = rig
+        calls: list[dict[str, Any]] = []
+        original = app_module.exchange_token
+
+        async def spy(*args: Any, **kwargs: Any) -> str:
+            calls.append(kwargs)
+            return await original(*args, **kwargs)
+
+        monkeypatch.setattr("bff.app.exchange_token", spy)
+        held = (SCOPE, "openid", "memory:episodic:write")
+        token = make_token(sub="alice", extra_claims={"scope": " ".join(held)})
+        state.search = lambda _r: httpx.Response(200, json={"results": []})
+        assert _post(client, token).status_code == 200
+        (kwargs,) = calls
+        assert kwargs["requested_scope"] == SCOPE
+        assert kwargs["scope_ceiling"] == WEB_SEARCH_SCOPE_CEILING & (
+            frozenset(held) | OIDC_PROTOCOL_SCOPES
+        )
+        assert kwargs["scope_ceiling"] == frozenset({SCOPE}) | OIDC_PROTOCOL_SCOPES
+
+    @pytest.mark.parametrize(
+        "extra", ["audittrace:query", "audittrace:admin", "memory:episodic:read"]
+    )
+    def test_a_minted_token_with_an_extra_scope_is_a_502_and_forwards_nothing(
+        self, rig: tuple[TestClient, Rig], extra: str
+    ) -> None:
+        client, state = rig
+        searched: list[httpx.Request] = []
+
+        def over_grant(_request: httpx.Request) -> httpx.Response:
+            now = int(time.time())
+            claims = {
+                "iss": TEST_ISSUER,
+                "sub": "alice",
+                "aud": "audittrace-server",
+                "scope": f"{SCOPE} {extra}",
+                "iat": now,
+                "exp": now + 300,
+            }
+            token = jwt.encode(claims, TEST_PRIVATE_PEM, algorithm="RS256")
+            return httpx.Response(200, json={"access_token": token})
+
+        state.exchange = over_grant
+        state.search = lambda r: searched.append(r) or httpx.Response(200, json={})
+        # the caller holds the extra scope too: the ceiling, not the caller, refuses it
+        token = make_token(sub="alice", extra_claims={"scope": f"{SCOPE} {extra}"})
+        response = _post(client, token)
+        assert response.status_code == 502
+        assert response.json()["error"]["code"] == "token_exchange_invalid"
+        assert searched == []

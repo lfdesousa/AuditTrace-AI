@@ -342,3 +342,58 @@ class TestTheTwoSitesAndTheRealmsAgree:
         chat = json.loads(m.group(1))
         assert "audittrace:web_search" not in chat["defaultClientScopes"]
         assert len(chat["defaultClientScopes"]) == 6
+
+
+class TestTheSearchScopeIsBoundOnlyWhereItBelongs:
+    """The hook is the path that grants scopes on an EXISTING realm (the realm JSON is only
+    imported on a first run), so the SC-09 rule "never on ``audittrace-restricted``" must be
+    held here too, in both sites.
+
+    Neuters (each alone, restored): add ``bind_scope "audittrace-restricted" "${SCOPE}"
+    "default"`` to the ``SRCH_SCOPES`` bind loop in either site -> the loop-set test RED; bind
+    the audience's scope to another client in its loop -> the audience-loop test RED; add a
+    second ``SRCH_SCOPES`` bind loop -> the one-loop test RED.
+    """
+
+    _LOOP = re.compile(
+        r'^[ ]*for SCOPE in "\$\{(?P<arr>SRCH_SCOPES|SRCH_AUD_DEFAULT_SCOPES)\[@\]\}"; do\n'
+        r"(?P<body>.*?)^\s*done\n",
+        re.M | re.S,
+    )
+
+    def _loops(self, site: Path, array: str) -> list[str]:
+        text = site.read_text(encoding="utf-8")
+        return [
+            m.group("body")
+            for m in self._LOOP.finditer(text)
+            if m.group("arr") == array
+        ]
+
+    @pytest.mark.parametrize("site", [SCRIPT, CONFIGMAP], ids=["script", "configmap"])
+    def test_the_scope_loop_binds_exactly_the_console_client(self, site: Path) -> None:
+        loops = self._loops(site, "SRCH_SCOPES")
+        assert len(loops) == 1, f"{site.name}: expected ONE SRCH_SCOPES bind loop"
+        clients = re.findall(r'bind_scope "([^"]+)"', loops[0])
+        assert clients == ["audittrace-librechat"], clients
+        assert "audittrace-restricted" not in loops[0]
+        assert 'bind_scope "audittrace-librechat" "${SCOPE}" "default"' in loops[0]
+
+    @pytest.mark.parametrize("site", [SCRIPT, CONFIGMAP], ids=["script", "configmap"])
+    def test_the_audience_loop_binds_exactly_the_search_client(
+        self, site: Path
+    ) -> None:
+        loops = self._loops(site, "SRCH_AUD_DEFAULT_SCOPES")
+        assert len(loops) == 1, site.name
+        clients = re.findall(r'bind_scope "([^"]+)"', loops[0])
+        assert clients == ["${SRCH_AUD_CLIENT_ID}"], clients
+
+    @pytest.mark.parametrize("site", [SCRIPT, CONFIGMAP], ids=["script", "configmap"])
+    def test_no_other_bind_names_a_search_scope_or_the_restricted_client(
+        self, site: Path
+    ) -> None:
+        text = site.read_text(encoding="utf-8")
+        for line in text.splitlines():
+            if "bind_scope" in line and "audittrace:web_search" in line:
+                raise AssertionError(
+                    f"{site.name}: a literal bind of the search scope: {line}"
+                )

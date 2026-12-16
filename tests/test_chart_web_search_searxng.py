@@ -143,7 +143,9 @@ class TestTheWorkload:
         assert container["resources"]["limits"]["memory"]
         assert container["resources"]["limits"]["cpu"]
         annotations = pod["metadata"].get("annotations", {})
-        assert not [a for a in annotations if a.startswith("vault.hashicorp.com/")]
+        assert not [
+            a for a in annotations if a.partition("/")[0] == "vault.hashicorp.com"
+        ]
 
     def test_the_settings_are_mounted_read_only(
         self, docs: list[dict[str, Any]]
@@ -247,7 +249,12 @@ class TestItsEgress:
             "app.kubernetes.io/component": "searxng",
         }
         (egress,) = sidecar["spec"]["egress"]
-        assert sorted(egress["hosts"]) == ["./*", "istio-system/*"]
+        # one entry per engine host, never `./*` (every Service of the namespace)
+        assert sorted(egress["hosts"]) == [
+            "./duckduckgo.com",
+            "./www.startpage.com",
+            "istio-system/*",
+        ]
 
     def test_the_engine_hosts_are_the_registered_entries(
         self, docs: list[dict[str, Any]]

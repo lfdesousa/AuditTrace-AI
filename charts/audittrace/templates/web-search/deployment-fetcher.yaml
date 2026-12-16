@@ -40,6 +40,8 @@ spec:
         {{- end }}
     spec:
       serviceAccountName: {{ .Release.Name }}-web-fetcher
+      # The one workload that reads hostile internet content needs no Kubernetes API: no token.
+      automountServiceAccountToken: false
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -59,8 +61,14 @@ spec:
             - name: http
               containerPort: {{ .Values.webSearch.fetcher.port }}
               protocol: TCP
+          # No bytecode written: the root file system is read-only (measured: importing the app,
+          # serving /health and answering a refused fetch open nothing for writing).
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
             runAsNonRoot: true
@@ -91,4 +99,10 @@ spec:
             failureThreshold: 3
           resources:
             {{- toYaml .Values.webSearch.fetcher.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
 {{- end }}

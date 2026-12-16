@@ -1771,21 +1771,26 @@ images:
   toolTimeoutMs: 130000
 
 # -- Audited web search (B6 WEB-SEARCH-AUDITED) --------------------------------
-# POST /v1/web/search through the audit trail. OFF by default: with enabled=false
-# nothing of web search is rendered (no env, no workload, no policy, no grant).
+# POST /v1/web/search through the audit trail. OFF by default. With enabled=false NO web
+# search workload, policy object, env or storage grant is rendered. What every render DOES
+# carry, by design (every console user may search): the realm scope audittrace:web_search,
+# the search token-exchange audience client audittrace-librechat-search, the scope's default
+# binding to the console client, and the provisioning hook's Step 4d that authorizes the
+# exchange. Nothing is bound to audittrace-restricted (SC-09).
 #
 # enabled=true needs `provider`:
-#   searxng  engines are reached by a SearXNG the operator runs. `searxng.url` is
-#            its base URL. `searxng.enabled` + `searxng.engineHosts` register the
-#            hosts that SearXNG's engines are allowed to reach (one ServiceEntry
-#            per host, port 443 TLS, never a wildcard). This chart ships no
-#            SearXNG workload.
+#   searxng  engines are reached by a SearXNG. `searxng.enabled=true` ships one in the
+#            cluster (Deployment, Service, settings, own identity, engine hosts as
+#            ServiceEntries, REGISTRY_ONLY Sidecar); with `searxng.enabled=false`,
+#            `searxng.url` is the base URL of one you run yourself. `searxng.engineHosts`
+#            register the hosts that SearXNG's engines are allowed to reach (one
+#            ServiceEntry per host, port 443 TLS, never a wildcard).
 #   api      a paid search API. `api.host` is its single host (one ServiceEntry).
 #            The endpoint and the key are NEVER values: they are read from Vault
 #            kv/<pathPrefix>/web_search/api (keys `url` and `key`). Needs
-#            vault.enabled=true; seed the path with scripts/setup-vault.sh before
-#            the pass that sets provider=api (the policy line below is rendered
-#            only for it).
+#            vault.enabled=true. Seeding that path is done at onboarding;
+#            scripts/setup-vault.sh does not seed it yet (known gap). The policy line is
+#            rendered only for provider=api.
 # What a page fetch may read is NOT a value: it is the read-policy file
 # policy/web-search/read-policy.json in the shared object-storage bucket
 # (PUT /system/web-search/read-policy). There is no `fetchHosts` value; setting
