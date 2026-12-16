@@ -6,15 +6,20 @@ rc1b defect on the webui). A pod-template annotation that is a checksum of the R
 Helm roll the workload. This test discovers the mounts from ``helm template`` output over a closed
 set of cells, so a new unannotated subPath mount anywhere turns it red.
 
-For each (workload, source) pair the test makes ONE template-text-only edit to the template that
-renders the source (a comment line, no value change) and requires a ``checksum/`` annotation on that
-workload's pod template to move. That is what the rc1b defect needed: a config text change, not a
+Every (cell, workload, source) triple is checked, never only the first cell a pair appears in: the
+console template branches on ``console.librechat.redis.enabled`` and ``vault.enabled`` right next to
+its checksums, and the deployed console runs with console redis and redisAcl on (cell
+``c6-deployed-console``). For each source the test makes ONE template-text-only edit to the template
+that renders it (a comment line, no value change) and, in every cell that mounts it, requires a
+``checksum/`` annotation on that workload's pod template to move. That is what the rc1b defect needed: a config text change, not a
 values change. Falsifiability: a values-only hash, a hash of the wrong template, a dropped annotation
 and an unreasoned exemption each fail a test below.
 
 Measured 2026-12-16 at 811339be over the five grid cells: three ConfigMap-sourced subPath mounts
 (keycloak realm.json, librechat.yaml, ca.crt twice); the subchart (postgresql, rabbitmq, redis)
-subPath mounts are emptyDir volumes and are not config sources.
+subPath mounts are emptyDir volumes and are not config sources. The ``c5-all-on`` cell also enables
+the vault CSI provider (a subchart DaemonSet that mounts its config.hcl with subPath; off in every
+shipped profile, exempt below with a reason).
 """
 
 from __future__ import annotations
@@ -40,8 +45,10 @@ _WORKLOADS = {"Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"}
 _SOURCE_HEADER = re.compile(r"^---\n# Source: (?P<path>\S+)\n", re.MULTILINE)
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
-# The grid cells of the CODE-INDEX helm reader, plus an everything-on cell so a workload that only
-# renders behind a feature flag (the webui, once merged) is still scanned.
+# The grid cells of the CODE-INDEX helm reader, plus cells for the shapes the grid does not render:
+# console without vault, the DEPLOYED console (console Redis + redisAcl, the F39 overlay) and an
+# everything-on cell so a workload behind a feature flag (the webui once merged, the vault CSI
+# provider) is still scanned.
 CELLS: dict[str, tuple[str, ...]] = {
     "c0-defaults": ("vault.enabled=false",),
     "c1-vault": ("vault.enabled=true",),
@@ -51,9 +58,21 @@ CELLS: dict[str, tuple[str, ...]] = {
         "memoryServer.summariser.manageRole=false",
     ),
     "c4-vault-console": ("vault.enabled=true", "console.enabled=true"),
+    "c4b-console-no-vault": ("console.enabled=true",),
+    "c6-deployed-console": (
+        "vault.enabled=true",
+        "console.enabled=true",
+        "console.librechat.redis.enabled=true",
+        "redisAcl.enabled=true",
+        "memoryServer.redis.username=memory-server",
+    ),
     "c5-all-on": (
         "vault.enabled=true",
         "console.enabled=true",
+        "console.librechat.redis.enabled=true",
+        "redisAcl.enabled=true",
+        "memoryServer.redis.username=memory-server",
+        "vault.csi.enabled=true",
         "webui.enabled=true",
         "webui.publicOrigin=https://front.example.test",
     ),
@@ -62,11 +81,18 @@ CELLS: dict[str, tuple[str, ...]] = {
 # (workload, source object) pairs that are deliberately NOT checksummed. Each needs a reason.
 EXEMPT: dict[tuple[str, str], str] = {
     ("audittrace-keycloak", "audittrace-keycloak-realm"): (
-        "kc.sh start-dev --import-realm imports only a FRESH realm and logs "
-        "\"Realm 'audittrace' already exists. Import skipped\" on every restart "
-        "(measured on the live pod, 84 restarts, strategy IGNORE_EXISTING); a changed "
-        "realm.json is applied by the ensure-memory-scopes Job reconcile steps, so a pod "
-        "roll would restart auth for no effect"
+        "kc.sh start-dev --import-realm imports only a FRESH realm: on every restart the live "
+        "pod logs \"Realm 'audittrace' already exists. Import skipped\" (strategy IGNORE_EXISTING), "
+        "so a pod roll applies no realm.json change and would only restart auth. The "
+        "ensure-memory-scopes Job reconciles only the parts it enumerates (scopes, mappers, "
+        "token exchange, the librechat redirect fields), not the whole realm: any other "
+        "realm.json change needs a manual realm update, which a pod roll would not provide"
+    ),
+    ("audittrace-vault-csi-provider", "audittrace-vault-csi-provider-agent-config"): (
+        "Vault subchart DaemonSet, rendered only with vault.csi.enabled=true, which no shipped "
+        "profile sets (the chart delivers secrets through the agent injector). Its config.hcl "
+        "comes from subchart values, not from a chart template this repo owns; enable the CSI "
+        "provider only together with a checksum added in the vault subchart wrapper"
     ),
 }
 
@@ -145,13 +171,19 @@ def _mounts_by_cell() -> dict[str, set[tuple[str, str]]]:
     }
 
 
-def _first_cell_of(pair: tuple[str, str]) -> str:
-    return next(name for name, pairs in _mounts_by_cell().items() if pair in pairs)
+def _checked_pairs_by_cell() -> dict[str, list[tuple[str, str]]]:
+    return {
+        cell: sorted(pair for pair in pairs if pair not in EXEMPT)
+        for cell, pairs in _mounts_by_cell().items()
+    }
 
 
-def _checked_pairs() -> list[tuple[str, str]]:
-    seen = set().union(*_mounts_by_cell().values())
-    return sorted(pair for pair in seen if pair not in EXEMPT)
+def _find_workload(docs: Iterator[tuple[str, dict]], name: str) -> dict:
+    return next(
+        doc
+        for _, doc in docs
+        if doc.get("kind") in _WORKLOADS and doc["metadata"]["name"] == name
+    )
 
 
 def test_the_scan_sees_the_known_mounts_in_every_cell_set() -> None:
@@ -163,6 +195,26 @@ def test_the_scan_sees_the_known_mounts_in_every_cell_set() -> None:
         ("audittrace-keycloak", "audittrace-keycloak-realm"),
     } <= seen
     assert not any("postgresql" in workload for workload, _ in seen)
+    by_cell = _mounts_by_cell()
+    console = ("audittrace-librechat", "audittrace-librechat-yaml")
+    for cell in ("c4-vault-console", "c4b-console-no-vault", "c6-deployed-console"):
+        assert console in by_cell[cell], f"{cell} no longer renders the console"
+
+
+def test_the_deployed_console_cell_renders_the_deployed_shape() -> None:
+    """c6 must carry what the live console pod carries: the console Redis inject annotations."""
+    deployed = _find_workload(
+        iter(_cell("c6-deployed-console")), "audittrace-librechat"
+    )
+    plain = _find_workload(iter(_cell("c4-vault-console")), "audittrace-librechat")
+    annotations = _pod_template(deployed)["metadata"]["annotations"]
+    plain_annotations = _pod_template(plain)["metadata"].get("annotations") or {}
+    assert any(k.startswith("vault.hashicorp.com/") for k in annotations)
+    assert (
+        set(annotations)
+        - set(plain_annotations)
+        - {k for k in annotations if k.startswith("checksum/")}
+    ), "the deployed-console cell carries no console Redis annotations"
 
 
 def test_the_discovery_ignores_emptydir_and_plain_mounts() -> None:
@@ -204,23 +256,19 @@ def test_every_exemption_has_a_reason_and_is_still_live() -> None:
         assert pair in live, f"exemption {pair} no longer matches any subPath mount"
 
 
-def test_every_unexempted_subpath_mount_has_a_checksum_annotation() -> None:
-    """Closed set: a subPath ConfigMap/Secret mount without a checksum/ annotation is red."""
-    pairs = _checked_pairs()
-    assert pairs, "the scan found no subPath config mounts to check"
-    for workload_name, source in pairs:
-        cell = _first_cell_of((workload_name, source))
-        workload = next(
-            doc
-            for _, doc in _cell(cell)
-            if doc.get("kind") in _WORKLOADS
-            and doc["metadata"]["name"] == workload_name
-        )
-        sums = _checksums(workload)
-        assert sums, (
-            f"{workload_name} mounts {source} with subPath but has no checksum/"
-        )
-        assert all(_SHA256_HEX.match(v) for v in sums.values()), sums
+def test_every_unexempted_subpath_mount_has_a_checksum_in_every_cell() -> None:
+    """Closed set over EVERY (cell, pair): a subPath ConfigMap/Secret mount without a checksum/ is red."""
+    checked = 0
+    for cell, pairs in _checked_pairs_by_cell().items():
+        for workload_name, source in pairs:
+            workload = _find_workload(iter(_cell(cell)), workload_name)
+            sums = _checksums(workload)
+            assert sums, (
+                f"[{cell}] {workload_name} mounts {source} with subPath but has no checksum/"
+            )
+            assert all(_SHA256_HEX.match(v) for v in sums.values()), sums
+            checked += 1
+    assert checked >= 8, f"only {checked} (cell, pair) combinations were checked"
 
 
 def _edit_source_template(chart: Path, source: str, cell: str) -> str:
@@ -241,35 +289,35 @@ def _edit_source_template(chart: Path, source: str, cell: str) -> str:
     return marker.strip()
 
 
-def _workload(docs: Iterator[tuple[str, dict]], name: str) -> dict:
-    return next(
-        doc
-        for _, doc in docs
-        if doc.get("kind") in _WORKLOADS and doc["metadata"]["name"] == name
-    )
-
-
-def test_a_template_text_only_edit_moves_the_workloads_checksum(
+def test_a_template_text_only_edit_moves_the_workloads_checksum_in_every_cell(
     tmp_path: Path,
 ) -> None:
-    """One comment line in each source's template text must change a checksum/ annotation.
+    """One comment line in each source's template text must change a checksum/ annotation, per cell.
 
-    A checksum of values only, of a different template, or none at all leaves the pod template
-    equal here, and the pod would keep serving the old file (the rc1b defect). Each pair is edited
-    on its own, so one annotation covering the wrong source cannot hide behind another.
+    A checksum of values only, of a different template, or none at all (in ANY cell, including the
+    deployed console shape) leaves the pod template equal here, and the pod would keep serving the
+    old file (the rc1b defect). Each source is edited on its own, so one annotation covering the
+    wrong source cannot hide behind another.
     """
-    pairs = _checked_pairs()
-    assert pairs, "the scan found no subPath config mounts to check"
-    for index, pair in enumerate(pairs):
-        workload_name, source = pair
-        cell = _first_cell_of(pair)
+    cells_of: dict[tuple[str, str], list[str]] = {}
+    for cell, pairs in _checked_pairs_by_cell().items():
+        for pair in pairs:
+            cells_of.setdefault(pair, []).append(cell)
+    assert cells_of, "the scan found no subPath config mounts to check"
+    checked = 0
+    for index, ((workload_name, source), cells) in enumerate(sorted(cells_of.items())):
         edited = tmp_path / f"chart-{index}"
         shutil.copytree(CHART_DIR, edited, symlinks=True)
-        marker = _edit_source_template(edited, source, cell)
-        rendered = _helm_template(edited, CELLS[cell])
-        assert marker in rendered, f"the edit to {source} did not reach the render"
-        before = _checksums(_workload(iter(_cell(cell)), workload_name))
-        after = _checksums(_workload(_documents(rendered), workload_name))
-        assert before != after, (
-            f"a template-text-only change to {source} would not roll {workload_name}"
-        )
+        marker = _edit_source_template(edited, source, cells[0])
+        for cell in cells:
+            rendered = _helm_template(edited, CELLS[cell])
+            assert marker in rendered, (
+                f"[{cell}] the edit to {source} did not reach the render"
+            )
+            before = _checksums(_find_workload(iter(_cell(cell)), workload_name))
+            after = _checksums(_find_workload(_documents(rendered), workload_name))
+            assert before != after, (
+                f"[{cell}] a template-text-only change to {source} would not roll {workload_name}"
+            )
+            checked += 1
+    assert checked >= 8, f"only {checked} (cell, source) combinations were checked"
