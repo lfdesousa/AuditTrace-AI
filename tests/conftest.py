@@ -12,7 +12,6 @@ Logging and telemetry are configured once per test session so that the
 # time.
 import logging
 import os
-import stat
 import subprocess  # noqa: S404 — used only for chart-rendering test injection below
 from collections.abc import Iterator
 from pathlib import Path
@@ -40,6 +39,7 @@ collect_ignore = ["neuter_fixture", "neuter_fixture_src"]
 # import: tests start fresh interpreters that import this module, and under
 # pytest-xdist an import-time wipe by one of them (or by a late worker) deletes
 # the evidence directories other tests are using right now.
+from tests import _tracked_file_lock as _tfl  # noqa: E402
 from tests._neuter_test_evidence import (  # noqa: E402
     cleanup_root as _cleanup_neuter_test_evidence,
 )
@@ -50,6 +50,7 @@ from tests._pg_ephemeral import (  # noqa: E402
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    _acl_wu2c_lock_tracked_files(config)
     if not hasattr(config, "workerinput"):  # an xdist worker never cleans
         _cleanup_neuter_test_evidence()
         # Throwaway containers whose owner process is provably gone (a SIGKILLed
@@ -779,79 +780,30 @@ pty.spawn = _patched_pty_spawn
 # gap either: it only compares the restored bytes, so a rename/unlink
 # helper with a `finally` restore is invisible to it, exactly like the
 # original round-6 hazard. Review remains the gate for those shapes.
-_ACL_WU2C_TRACKED_FILES = (
-    Path(__file__).resolve().parent.parent / "scripts" / "setup-memory-scopes.sh",
-    Path(__file__).resolve().parent.parent
-    / "charts"
-    / "audittrace"
-    / "templates"
-    / "keycloak"
-    / "configmap-memory-scopes-script.yaml",
-)
+_ACL_WU2C_LOCKED: dict[Path, int] = {}
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _acl_wu2c_tracked_files_are_read_only_for_the_whole_session():  # type: ignore[no-untyped-def]
-    """Make `scripts/setup-memory-scopes.sh` and the chart's
-    ConfigMap-mirrored copy READ-ONLY (write bits stripped for owner,
-    group, and other — the executable bit, which git tracks via the
-    `+x` mode, is PRESERVED) for the duration of the whole pytest
-    session, restoring each file's recorded mode at teardown (a
-    normal, non-killed session restores the exact mode it observed at
-    the start of ITS OWN session — see the SIGKILL caveat below for
-    when that recorded mode is itself already locked).
+def _acl_wu2c_lock_tracked_files(config: pytest.Config) -> None:
+    """Controller / serial process only: lock once, record the true modes once.
 
-    `root` ignores file-permission bits entirely, which would make
-    this fixture a silent, dangerous no-op — fail loudly instead of
-    letting that happen quietly.
+    A pytest-xdist worker never locks or restores (the old per-worker session
+    fixture let a late worker record 555/444 as "the original"). A nested pytest
+    started by a test inherits ``OWNER_ENV`` and leaves the files alone.
+    Residue of a SIGKILLed run is not adopted as the original
+    (``_tracked_file_lock.original_mode``). See ``tests/_tracked_file_lock.py``.
+    """
+    if hasattr(config, "workerinput") or os.environ.get(_tfl.OWNER_ENV):
+        return
+    _ACL_WU2C_LOCKED.update(_tfl.lock(_tfl.tracked_files()))
+    os.environ[_tfl.OWNER_ENV] = str(os.getpid())
 
-    Restoration is wrapped in `try`/`finally` around BOTH halves —
-    the lock loop and the yield — so a failure anywhere (a `chmod`
-    that raises partway through locking, a test raising past the
-    `yield`, or a `chmod` that raises partway through restoring)
-    still restores every file this fixture already recorded the
-    original mode for, best-effort, rather than leaving an earlier
-    file permanently locked because a later step raised. Any
-    restoration failures are collected and raised together at the
-    end (never swallowed silently) so a reviewer sees exactly which
-    file(s) did not come back to their original mode.
 
-    MEASURED (re-review #9, 2026-10-11): a SIGKILLed session (`finally`
-    does not run) leaves both files at 555/444 — read-only residue,
-    not a mutation; content stays safe and `git status` stays clean,
-    because git tracks only the executable bit. The NEXT session then
-    records 555/444 as "the" original mode and restores to that, so
-    the read-only state is STICKY across a crash: it does not
-    self-heal, and a developer edit is refused until an operator runs
-    `chmod u+w` on the two files by hand."""
-    assert os.geteuid() != 0, (
-        "refusing to run the test session as root: chmod-based "
-        "tracked-file write protection (ACL WU-2c-A0) is a no-op for "
-        "root, which ignores file permission bits entirely"
-    )
-    original_modes: dict[Path, int] = {}
-    try:
-        for path in _ACL_WU2C_TRACKED_FILES:
-            if not path.exists():
-                continue
-            original_modes[path] = stat.S_IMODE(path.stat().st_mode)
-            read_and_exec_only = original_modes[path] & ~(
-                stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH
-            )
-            path.chmod(read_and_exec_only)
-        yield
-    finally:
-        restore_errors: list[str] = []
-        for path, mode in original_modes.items():
-            try:
-                path.chmod(mode)
-            except OSError as exc:
-                restore_errors.append(f"{path}: {exc}")
-        if restore_errors:
-            raise RuntimeError(
-                "ACL WU-2c-A0 tracked-file mode restoration failed for: "
-                + "; ".join(restore_errors)
-            )
+def pytest_unconfigure(config: pytest.Config) -> None:
+    if os.environ.get(_tfl.OWNER_ENV) == str(os.getpid()):
+        del os.environ[_tfl.OWNER_ENV]
+        recorded = dict(_ACL_WU2C_LOCKED)
+        _ACL_WU2C_LOCKED.clear()
+        _tfl.restore(recorded)
 
 
 # Test isolation: clear all AUDITTRACE_* env vars so a developer's local .env
