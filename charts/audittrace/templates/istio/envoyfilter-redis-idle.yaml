@@ -1,7 +1,9 @@
 {{- if and .Values.istio.enabled .Values.redis.enabled .Values.istio.redisIdleTimeout.enabled }}
 # Redis-pod half of the idle-timeout fix (see destinationrule-redis-idle.yaml).
 # MERGE-patches idle_timeout onto the sidecar's inbound :6379 tcp_proxy; no pod
-# restart, unlike the proxy-metadata route. Both halves must move together:
+# restart, unlike the proxy-metadata route. The inbound listener has no TCP
+# keepalive (measured: no socketOptions), so this side is BOUNDED (default 7 d):
+# a client lost without FIN/RST must not hold the connection open forever. Both halves must move together:
 # either side's 1 h default would still cut the connection.
 apiVersion: networking.istio.io/v1alpha3
 kind: EnvoyFilter
@@ -14,6 +16,7 @@ spec:
   workloadSelector:
     labels:
       app.kubernetes.io/name: redis
+      app.kubernetes.io/instance: {{ .Release.Name }}
   configPatches:
     - applyTo: NETWORK_FILTER
       match:
@@ -28,5 +31,5 @@ spec:
         value:
           typed_config:
             "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-            idle_timeout: {{ .Values.istio.redisIdleTimeout.idleTimeout | quote }}
+            idle_timeout: {{ .Values.istio.redisIdleTimeout.inboundIdleTimeout | quote }}
 {{- end }}

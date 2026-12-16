@@ -84,7 +84,10 @@ def test_destination_rule_keeps_mutual_tls(cell: str) -> None:
 @pytest.mark.parametrize("cell", ALL_CELLS)
 def test_redis_inbound_envoy_filter_in_every_cell(cell: str) -> None:
     spec = _ef(cell)["spec"]
-    assert spec["workloadSelector"]["labels"] == {"app.kubernetes.io/name": "redis"}
+    assert spec["workloadSelector"]["labels"] == {
+        "app.kubernetes.io/name": "redis",
+        "app.kubernetes.io/instance": RELEASE,
+    }
     (patch,) = spec["configPatches"]
     assert patch["applyTo"] == "NETWORK_FILTER"
     match = patch["match"]
@@ -97,7 +100,9 @@ def test_redis_inbound_envoy_filter_in_every_cell(cell: str) -> None:
     assert patch["patch"]["operation"] == "MERGE"
     cfg = patch["patch"]["value"]["typed_config"]
     assert cfg["@type"].endswith("tcp_proxy.v3.TcpProxy")
-    assert cfg["idle_timeout"] == "0s"
+    # A1: bounded, so a client lost without FIN/RST cannot hold the Redis side
+    # open forever (the sidecar has no keepalive on the inbound listener).
+    assert cfg["idle_timeout"] == "604800s"
 
 
 def test_values_override_reaches_both_objects() -> None:
@@ -106,6 +111,7 @@ def test_values_override_reaches_both_objects() -> None:
             *BASE_SET,
             *CELLS["c1-vault"],
             "istio.redisIdleTimeout.idleTimeout=7200s",
+            "istio.redisIdleTimeout.inboundIdleTimeout=3600s",
             "istio.redisIdleTimeout.tcpKeepalive.time=120s",
         )
     )
@@ -130,7 +136,7 @@ def test_values_override_reaches_both_objects() -> None:
         "EnvoyFilter",
     )
     value = ef["spec"]["configPatches"][0]["patch"]["value"]
-    assert value["typed_config"]["idle_timeout"] == "7200s"
+    assert value["typed_config"]["idle_timeout"] == "3600s"
 
 
 @pytest.mark.parametrize(
@@ -171,4 +177,39 @@ def test_defaults_documented_in_values() -> None:
     block = values["istio"]["redisIdleTimeout"]
     assert block["enabled"] is True
     assert block["idleTimeout"] == "0s"
+    assert block["inboundIdleTimeout"] == "604800s"
     assert set(block["tcpKeepalive"]) == {"time", "interval", "probes"}
+
+
+def test_selector_and_host_match_the_rendered_redis_workload() -> None:
+    """A3: a subchart rename or nameOverride must not leave the objects dangling."""
+    sts = _one(
+        (
+            d
+            for d in objects("c1-vault", "StatefulSet")
+            if d["spec"]
+            .get("selector", {})
+            .get("matchLabels", {})
+            .get("app.kubernetes.io/component")
+            == "master"
+            and d["spec"]["selector"]["matchLabels"].get("app.kubernetes.io/name")
+            == "redis"
+        ),
+        "redis master StatefulSet",
+    )
+    pod_labels = sts["spec"]["template"]["metadata"]["labels"]
+    selector = _ef("c1-vault")["spec"]["workloadSelector"]["labels"]
+    assert selector.items() <= pod_labels.items(), (selector, pod_labels)
+    svc = _one(
+        (
+            d
+            for d in objects("c1-vault", "Service")
+            if d["spec"].get("selector") == sts["spec"]["selector"]["matchLabels"]
+            and d["spec"].get("clusterIP") != "None"
+            and not d["metadata"]["name"].endswith(("-metrics", "-metrics-nodeport"))
+        ),
+        "redis master Service",
+    )
+    assert _dr("c1-vault")["spec"]["host"] == (
+        f"{svc['metadata']['name']}.{NAMESPACE}.svc.cluster.local"
+    )
