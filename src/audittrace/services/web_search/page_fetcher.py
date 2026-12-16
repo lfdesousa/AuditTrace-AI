@@ -191,5 +191,5 @@ async def fetch_page(
             return await _follow(client, url, hosts, limits)
     except (TimeoutError, httpx.TimeoutException):
         return _refused("timeout", "page deadline exceeded")
-    except (httpx.HTTPError, OSError) as exc:
+    except (httpx.HTTPError, httpx.InvalidURL, OSError) as exc:
         return _refused("fetch_error", f"transport failure: {type(exc).__name__}")
