@@ -27,30 +27,30 @@ SUB = "00000000-0000-4000-8000-0000000000d4"
 async def test_an_identity_without_the_admin_scope_is_403_behind_the_scope_dependency(
     client: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = client.app
-    app.dependency_overrides[validate_jwt] = lambda: {"sub": SUB}
-    app.dependency_overrides[require_user] = lambda: UserContext(
-        user_id=SUB,
-        username="operator",
-        agent_type="test",
-        scopes=("audittrace:query",),
-        is_admin=False,
+    overrides = client.app.dependency_overrides
+    monkeypatch.setitem(overrides, validate_jwt, lambda: {"sub": SUB})
+    monkeypatch.setitem(
+        overrides,
+        require_user,
+        lambda: UserContext(
+            user_id=SUB,
+            username="operator",
+            agent_type="test",
+            scopes=("audittrace:query",),
+            is_admin=False,
+        ),
     )
     written: list[bytes] = []
-    try:
-        with world(monkeypatch):
-            store = importlib.import_module("audittrace.services.runtime_config.store")
-            monkeypatch.setattr(
-                store, "write_object", lambda key, data: written.append(data) or '"x"'
-            )
-            response = client.put(
-                POLICY_PATH,
-                json={"schema": 1, "read_pages": True, "hosts": ["*"]},
-                headers=bearer(SUB),
-            )
-    finally:
-        app.dependency_overrides.pop(validate_jwt, None)
-        app.dependency_overrides.pop(require_user, None)
+    with world(monkeypatch):
+        store = importlib.import_module("audittrace.services.runtime_config.store")
+        monkeypatch.setattr(
+            store, "write_object", lambda key, data: written.append(data) or '"x"'
+        )
+        response = client.put(
+            POLICY_PATH,
+            json={"schema": 1, "read_pages": True, "hosts": ["*"]},
+            headers=bearer(SUB),
+        )
     assert response.status_code == 403
     assert response.json()["detail"] == "Required scope: audittrace:admin"
     assert written == [] and await all_rows() == []
