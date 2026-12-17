@@ -203,7 +203,7 @@ def test_a_stale_owner_file_does_not_disable_the_lock(tracked_root: Path) -> Non
     )
     try:
         for pid in (sibling.pid, 2**22 + 12345):
-            _tfl.owner_file(paths).write_text(str(pid))
+            _tfl.owner_file(paths).write_text(f"{pid} {_tfl._start_time(pid)}")
             run = _session(tracked_root, "-n", "0")
             assert run.returncode == 0, run.stdout + run.stderr
             assert tuple(_mode(p) for p in paths) == (EXEC_MODE, DATA_MODE)
