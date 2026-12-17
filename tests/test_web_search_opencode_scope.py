@@ -9,20 +9,24 @@ request silently dropped by Keycloak and the shipped Bruno ``search/01`` could n
 Two sites carry the grant on an EXISTING realm (the dev provisioner and the chart
 ConfigMap, byte-twins modulo indent) and two realm files carry it on a FRESH realm.
 
-The guard of record is BEHAVIOURAL (r3): ``TestTheProvisionerBindsExactlyTheRuledClients``
-runs the WHOLE provisioner, at each site and from two realm states, against the stateful
-fake kcadm of ``tests/test_acl_e2e_failure_diagnostics.py`` and reads which clients end up
-holding ``audittrace:web_search``. Two rounds of regexes over bash each missed a real bind
-path (a second array, a nested loop, ``[*]``, ``[0]``, a copy, a pipe); executing the script
-has no such blind spot, whatever the syntax used to bind. Any neuter that adds, moves or
-drops a holder of the scope, at either site, turns it RED. The few static tests that stay
-guard text facts the run cannot see (the array literal, the twin blocks).
+The guard of record is BEHAVIOURAL: ``TestTheProvisionerBindsExactlyTheRuledClients`` runs
+the WHOLE provisioner, at each site and from two realm states, against the stateful fake
+kcadm of ``tests/test_acl_e2e_failure_diagnostics.py`` and reads which clients end up holding
+``audittrace:web_search``. The fake realm holds EVERY client of both realm files (derived by
+union of ``clientId``, never listed by hand), except the ones the provisioner creates itself
+(measured from a plain run), which a bind lands on anyway: a bind to any real client is
+applied, not skipped as ``not found``, whatever the syntax. Two rounds of regexes over bash
+each missed a real bind path, so the static tests that stay are the facts the run cannot
+see: the array literals, the twin blocks, and that the literal ``audittrace:web_search``
+appears at both sites only in the three ruled arrays, comments and the audience client JSON.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import re
+import tempfile
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -64,6 +68,43 @@ def _search_loops(site: Path) -> list[tuple[str, str]]:
         for m in _LOOP.finditer(text)
         if m.group("arr").startswith("SRCH_")
     ]
+
+
+_ARRAY_START = re.compile(r"^\s*(?P<name>[A-Za-z_][A-Za-z0-9_]*)=\((?P<rest>.*)$")
+
+# The only bash arrays that may hold the scope (SRCH_SCOPES, the opencode array and
+# SRCH_AUD_DEFAULT_SCOPES, measured on the tree at both sites).
+RULED_ARRAYS = ("SRCH_SCOPES", ARRAY, "SRCH_AUD_DEFAULT_SCOPES")
+
+
+def _arrays(site: Path) -> tuple[dict[str, str], set[int]]:
+    """Every bash array literal as ``{name: body}`` plus the line indexes inside arrays.
+
+    A multi-line array runs to the first line that is just ``)``; a one-line array to its
+    closing ``)``. A ``name+=(...)`` append is NOT an array here, so its literal is a stray
+    line for the literal test.
+    """
+    lines = site.read_text(encoding="utf-8").splitlines()
+    found: dict[str, str] = {}
+    inside: set[int] = set()
+    i = 0
+    while i < len(lines):
+        m = _ARRAY_START.match(lines[i])
+        if m is None:
+            i += 1
+            continue
+        rest, span = m.group("rest"), [i]
+        if not rest.rstrip().endswith(")"):
+            i += 1
+            while i < len(lines) and lines[i].strip() != ")":
+                rest += "\n" + lines[i]
+                span.append(i)
+                i += 1
+            span.append(i)
+        found[m.group("name")] = found.get(m.group("name"), "") + rest
+        inside.update(span)
+        i += 1
+    return found, inside
 
 
 def _opencode_block(site: Path) -> str:
@@ -140,6 +181,33 @@ class TestTheHookBindsTheSearchScopeOptionalToOpencode:
                 )
 
     @SITES
+    def test_every_array_holding_the_scope_is_one_of_the_three_ruled(
+        self, site: Path
+    ) -> None:
+        """Adding the scope to ANY other array (``CORPUS_SCOPES`` is bound OPTIONAL to
+        ``admin-client``) widens it without touching a search loop."""
+        arrays, _inside = _arrays(site)
+        holders = sorted(n for n, body in arrays.items() if WEB_SEARCH in body)
+        assert holders == sorted(RULED_ARRAYS), f"{site.name}: {holders}"
+
+    @SITES
+    def test_the_literal_appears_nowhere_else_outside_comments(
+        self, site: Path
+    ) -> None:
+        """No ``+=`` append, no literal handed straight to ``bind_scope``: outside the
+        arrays only comments and the audience client JSON may name the scope."""
+        _arrays_found, inside = _arrays(site)
+        stray = [
+            (n + 1, line.strip()[:80])
+            for n, line in enumerate(site.read_text(encoding="utf-8").splitlines())
+            if WEB_SEARCH in line
+            and n not in inside
+            and not line.lstrip().startswith("#")
+            and not line.lstrip().startswith("SRCH_AUD_CLIENT_JSON=")
+        ]
+        assert stray == [], f"{site.name}: {stray}"
+
+    @SITES
     def test_the_scope_is_not_folded_into_the_shared_scopes_array(
         self, site: Path
     ) -> None:
@@ -183,23 +251,70 @@ def _with_restricted(state: dict[str, Any]) -> dict[str, Any]:
     return state
 
 
-def _run_provisioner(
-    tmp_path: Path, site: Path, *, e2e_present: bool
+def _realm_client_ids() -> set[str]:
+    """Every clientId of the dev realm file and of the chart's rendered realm, unioned."""
+    return {c["clientId"] for _label, r in _realms() for c in r["clients"]}
+
+
+def _with_every_realm_client(
+    state: dict[str, Any], created_by_script: frozenset[str]
 ) -> dict[str, Any]:
-    """Run the WHOLE provisioner at ``site`` under the fake kcadm, return the final state."""
+    """Add a bare entry for every realm client the provisioner does NOT create itself.
+
+    The ones it creates must stay absent (a pre-seeded bare one would take its verify path
+    and fail on drift, which is a different run); a bind to those lands in the final state
+    anyway. Everything else is seeded, so a bind to ANY real client is applied, not skipped
+    with ``not found``.
+    """
+    present = {c["clientId"] for c in state["clients"]}
+    for i, cid in enumerate(sorted(_realm_client_ids() - present - created_by_script)):
+        state["clients"].append(
+            {
+                "id": f"realm-{i}",
+                "clientId": cid,
+                "body": {"clientId": cid},
+                "default": [],
+                "optional": [],
+                "mappers": [],
+            }
+        )
+    return state
+
+
+def _execute(tmp_path: Path, site: Path, state: dict[str, Any]) -> dict[str, Any]:
     srv, port = _listening_socket()
     with closing(srv):
         h = RunFullHarness(tmp_path, site)
-        proc = h.run(
-            state=_with_restricted(
-                _run_full_state(scopes_present=False, e2e_present=e2e_present)
-            ),
-            tcp_port=port,
-        )
+        proc = h.run(state=state, tcp_port=port)
     assert proc.returncode == 0, proc.stderr[-2000:]
     assert "memory-scopes provisioning complete" in proc.stdout
     final: dict[str, Any] = json.loads(h.state_path.read_text(encoding="utf-8"))
     return final
+
+
+@functools.cache
+def _created_by_script(site: Path, e2e_present: bool) -> frozenset[str]:
+    """The clients the provisioner creates: final clients of a plain run minus the seed."""
+    with tempfile.TemporaryDirectory() as td:
+        seed = _with_restricted(
+            _run_full_state(scopes_present=False, e2e_present=e2e_present)
+        )
+        before = {c["clientId"] for c in seed["clients"]}
+        final = _execute(Path(td), site, seed)
+    return frozenset(c["clientId"] for c in final["clients"]) - before
+
+
+def _run_provisioner(
+    tmp_path: Path, site: Path, *, e2e_present: bool
+) -> dict[str, Any]:
+    """Run the WHOLE provisioner at ``site`` under the fake kcadm, return the final state."""
+    state = _with_every_realm_client(
+        _with_restricted(
+            _run_full_state(scopes_present=False, e2e_present=e2e_present)
+        ),
+        _created_by_script(site, e2e_present),
+    )
+    return _execute(tmp_path, site, state)
 
 
 def _holders(state: dict[str, Any]) -> list[tuple[str, str]]:
@@ -209,6 +324,50 @@ def _holders(state: dict[str, Any]) -> list[tuple[str, str]]:
         for kind in ("default", "optional")
         if any(s["name"] == WEB_SEARCH for s in c[kind])
     )
+
+
+class TestTheFakeRealmHoldsEveryRealClient:
+    """The fake realm cannot go vacuous: its client set is the union of both realm files."""
+
+    NAMED = (
+        "opencode-agent",
+        "continue-agent",
+        "roocode-agent",
+        "inject-memory",
+        "audittrace-dev",
+    )
+
+    def test_the_derived_set_is_not_empty_and_includes_the_machine_clients(
+        self,
+    ) -> None:
+        ids = _realm_client_ids()
+        assert len(ids) >= 16
+        assert set(self.NAMED) <= ids
+
+    def test_both_realm_files_contribute(self) -> None:
+        per_file = [{c["clientId"] for c in r["clients"]} for _l, r in _realms()]
+        assert len(per_file) == 2 and all(per_file)
+        assert _realm_client_ids() == per_file[0] | per_file[1]
+
+    def test_the_seeded_state_holds_them_and_leaves_the_created_ones_absent(
+        self,
+    ) -> None:
+        created = frozenset({"audittrace-librechat-search"})
+        state = _with_every_realm_client(
+            _with_restricted(_run_full_state(scopes_present=False, e2e_present=False)),
+            created,
+        )
+        seeded = [c["clientId"] for c in state["clients"]]
+        assert set(self.NAMED) <= set(seeded)
+        assert len(seeded) == len(set(seeded)), "a client was seeded twice"
+        assert not created & set(seeded)
+
+    @SITES
+    @pytest.mark.parametrize("e2e_present", [False, True], ids=["fresh", "provisioned"])
+    def test_the_provisioner_creates_the_search_audience_client_itself(
+        self, site: Path, e2e_present: bool
+    ) -> None:
+        assert "audittrace-librechat-search" in _created_by_script(site, e2e_present)
 
 
 @pytest.mark.parametrize("e2e_present", [False, True], ids=["fresh", "provisioned"])
