@@ -354,6 +354,32 @@ async def test_an_unreachable_redis_is_a_503_never_an_allowance(
     )
 
 
+@pytest.mark.parametrize("failure", [RedisError("down"), OSError("reset")])
+async def test_an_unreachable_redis_logs_its_cause_with_user_and_trace(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failure: Exception,
+) -> None:
+    """F-RL-1: the 503 stays opaque to the caller, the cause reaches the logger (message +
+    stack, user_id, trace id). Neuter: remove the ``logger.error`` call in ``spend``."""
+
+    class Down:
+        async def set(self, *a: Any, **k: Any) -> None:
+            raise failure
+
+    monkeypatch.setattr(rate_limit, "build_redis", lambda: Down())
+    monkeypatch.setattr(rate_limit.telemetry, "current_trace_id_hex", lambda: "ab" * 16)
+    with caplog.at_level(logging.WARNING, logger=rate_limit.__name__):
+        with pytest.raises(WebSearchError) as raised:
+            await rate_limit.spend("user-f-rl-1", 5)
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__
+    (record,) = [r for r in caplog.records if r.name == rate_limit.__name__]
+    assert record.levelno >= logging.WARNING
+    assert "user_id=user-f-rl-1" in record.getMessage()
+    assert f"trace_id={'ab' * 16}" in record.getMessage()
+    assert record.exc_info is not None and record.exc_info[1] is failure
+
+
 def test_the_default_redis_is_the_async_persist_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -13,9 +13,12 @@ The guard of record is BEHAVIOURAL: ``TestTheProvisionerBindsExactlyTheRuledClie
 the WHOLE provisioner, at each site and from two realm states, against the stateful fake
 kcadm of ``tests/test_acl_e2e_failure_diagnostics.py`` and reads which clients end up holding
 ``audittrace:web_search``. The fake realm holds EVERY client of both realm files (derived by
-union of ``clientId``, never listed by hand), except the ones the provisioner creates itself
-(measured from a plain run), which a bind lands on anyway: a bind to any real client is
-applied, not skipped as ``not found``, whatever the syntax. Two rounds of regexes over bash
+union of ``clientId``, never listed by hand), except the five the provisioner creates itself
+(``PROVISIONER_CREATES``, pinned against a plain run). A bind to a seeded real client is
+applied, not skipped as ``not found``, whatever the syntax. For a client the script creates
+the run proves only the FINAL state: a bind placed before that client's ensure step is
+skipped as ``not found`` (the client is absent), and the later strip step of the script
+removes unpinned scopes anyway. Two rounds of regexes over bash
 each missed a real bind path, so the static tests that stay are the facts the run cannot
 see: the array literals, the twin blocks, and that the literal ``audittrace:web_search``
 appears at both sites only in the three ruled arrays, comments and the audience client JSON.
@@ -231,6 +234,19 @@ EXPECTED_HOLDERS = [
     (OPENCODE, "optional"),
 ]
 
+# The clients the provisioner creates itself, MEASURED from a plain run at both sites (fresh
+# realm: all five; provisioned realm: the two it still creates). The test below pins the
+# helper's result to this set, so a widened exclusion cannot silently un-seed a real client.
+PROVISIONER_CREATES = frozenset(
+    {
+        "audittrace-acl-e2e",
+        "audittrace-librechat-chat",
+        "audittrace-librechat-evidence",
+        "audittrace-librechat-search",
+        "audittrace-session-e2e",
+    }
+)
+
 # audittrace-restricted (SC-09) is seeded with a known set; the run must leave it as is.
 RESTRICTED_SEED_DEFAULT = ["audittrace:query", "memory:conversational:read-own"]
 
@@ -262,9 +278,10 @@ def _with_every_realm_client(
     """Add a bare entry for every realm client the provisioner does NOT create itself.
 
     The ones it creates must stay absent (a pre-seeded bare one would take its verify path
-    and fail on drift, which is a different run); a bind to those lands in the final state
-    anyway. Everything else is seeded, so a bind to ANY real client is applied, not skipped
-    with ``not found``.
+    and fail on drift, which is a different run); a bind to one of those BEFORE its ensure
+    step is skipped as ``not found``, so for them the run proves the final state only.
+    Everything else is seeded, so a bind to ANY real client is applied, not skipped with
+    ``not found``.
     """
     present = {c["clientId"] for c in state["clients"]}
     for i, cid in enumerate(sorted(_realm_client_ids() - present - created_by_script)):
@@ -349,18 +366,27 @@ class TestTheFakeRealmHoldsEveryRealClient:
         assert len(per_file) == 2 and all(per_file)
         assert _realm_client_ids() == per_file[0] | per_file[1]
 
-    def test_the_seeded_state_holds_them_and_leaves_the_created_ones_absent(
-        self,
+    @SITES
+    @pytest.mark.parametrize("e2e_present", [False, True], ids=["fresh", "provisioned"])
+    def test_the_created_set_is_the_pinned_one_and_the_seed_covers_the_rest(
+        self, site: Path, e2e_present: bool
     ) -> None:
-        created = frozenset({"audittrace-librechat-search"})
+        created = _created_by_script(site, e2e_present)
+        assert "audittrace-librechat-search" in created
+        assert created <= PROVISIONER_CREATES
+        if not e2e_present:
+            assert created == PROVISIONER_CREATES
         state = _with_every_realm_client(
-            _with_restricted(_run_full_state(scopes_present=False, e2e_present=False)),
+            _with_restricted(
+                _run_full_state(scopes_present=False, e2e_present=e2e_present)
+            ),
             created,
         )
         seeded = [c["clientId"] for c in state["clients"]]
         assert set(self.NAMED) <= set(seeded)
         assert len(seeded) == len(set(seeded)), "a client was seeded twice"
         assert not created & set(seeded)
+        assert _realm_client_ids() <= set(seeded) | created
 
     @SITES
     @pytest.mark.parametrize("e2e_present", [False, True], ids=["fresh", "provisioned"])
