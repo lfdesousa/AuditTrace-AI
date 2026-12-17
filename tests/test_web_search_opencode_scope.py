@@ -9,28 +9,31 @@ request silently dropped by Keycloak and the shipped Bruno ``search/01`` could n
 Two sites carry the grant on an EXISTING realm (the dev provisioner and the chart
 ConfigMap, byte-twins modulo indent) and two realm files carry it on a FRESH realm.
 
-Neuters (each alone, restored; recorded in the build record):
-
-* delete the opencode bind loop in either site -> the loop tests RED;
-* bind it ``default`` instead of ``optional`` -> the kind test RED;
-* add a ``bind_scope "audittrace-restricted" ...`` to the loop, or fold the scope into
-  ``SCOPES`` / ``CLIENT_KIND`` -> the no-widening tests RED;
-* drop the scope from ``audittrace-opencode`` ``optionalClientScopes`` in either realm
-  file -> the realm tests RED; add it to ``audittrace-restricted`` -> the SC-09 test RED;
-* add the scope to ANY other bash array (``CORPUS_SCOPES`` is bound OPTIONAL to
-  ``admin-client``), append it with ``+=``, pass it as a literal to ``bind_scope``, or
-  iterate a search array in another bind loop -> the every-bind-path tests RED.
+The guard of record is BEHAVIOURAL (r3): ``TestTheProvisionerBindsExactlyTheRuledClients``
+runs the WHOLE provisioner, at each site and from two realm states, against the stateful
+fake kcadm of ``tests/test_acl_e2e_failure_diagnostics.py`` and reads which clients end up
+holding ``audittrace:web_search``. Two rounds of regexes over bash each missed a real bind
+path (a second array, a nested loop, ``[*]``, ``[0]``, a copy, a pipe); executing the script
+has no such blind spot, whatever the syntax used to bind. Any neuter that adds, moves or
+drops a holder of the scope, at either site, turns it RED. The few static tests that stay
+guard text facts the run cannot see (the array literal, the twin blocks).
 """
 
 from __future__ import annotations
 
 import json
 import re
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.test_acl_e2e_failure_diagnostics import (
+    RunFullHarness,
+    _listening_socket,
+    _run_full_state,
+)
 from tests.test_chart_drift_guards import (
     REPO_ROOT,
     _render,
@@ -61,58 +64,6 @@ def _search_loops(site: Path) -> list[tuple[str, str]]:
         for m in _LOOP.finditer(text)
         if m.group("arr").startswith("SRCH_")
     ]
-
-
-_ARRAY_START = re.compile(r"^\s*(?P<name>[A-Za-z_][A-Za-z0-9_]*)=\((?P<rest>.*)$")
-_ANY_LOOP = re.compile(
-    r"^[ ]*for \w+ in (?P<words>[^\n]*); do\n(?P<body>.*?)^\s*done\n", re.M | re.S
-)
-_BIND = re.compile(r'bind_scope "([^"]+)" "([^"]+)" "([^"]+)"')
-
-# The only bash arrays that may hold the scope, each with the one (client, kind) its
-# own loop may bind it to. Measured on the tree: SRCH_SCOPES, SRCH_OPENCODE_OPTIONAL_SCOPES
-# and SRCH_AUD_DEFAULT_SCOPES are the only arrays containing the literal, in both sites.
-RULED_ARRAYS: dict[str, tuple[str, str]] = {
-    "SRCH_SCOPES": ("audittrace-librechat", "default"),
-    ARRAY: (OPENCODE, "optional"),
-    "SRCH_AUD_DEFAULT_SCOPES": ("${SRCH_AUD_CLIENT_ID}", "default"),
-}
-
-
-def _arrays(site: Path) -> tuple[dict[str, str], set[int]]:
-    """Every bash array literal as ``{name: body}`` plus the line indexes inside arrays.
-
-    A multi-line array runs to the first line that is just ``)``; a one-line array to its
-    closing ``)``. A ``name+=(...)`` append is NOT an array here, so its literal is a stray
-    line for the next test.
-    """
-    lines = site.read_text(encoding="utf-8").splitlines()
-    found: dict[str, str] = {}
-    inside: set[int] = set()
-    i = 0
-    while i < len(lines):
-        m = _ARRAY_START.match(lines[i])
-        if m is None:
-            i += 1
-            continue
-        rest, span = m.group("rest"), [i]
-        if not rest.rstrip().endswith(")"):
-            i += 1
-            while i < len(lines) and lines[i].strip() != ")":
-                rest += "\n" + lines[i]
-                span.append(i)
-                i += 1
-            span.append(i)
-        found[m.group("name")] = found.get(m.group("name"), "") + rest
-        inside.update(span)
-        i += 1
-    return found, inside
-
-
-def _loops(site: Path) -> list[tuple[str, str]]:
-    """Every ``for X in <words>; do ... done`` as ``(words, body)``."""
-    text = site.read_text(encoding="utf-8")
-    return [(m.group("words"), m.group("body")) for m in _ANY_LOOP.finditer(text)]
 
 
 def _opencode_block(site: Path) -> str:
@@ -175,27 +126,8 @@ class TestTheHookBindsTheSearchScopeOptionalToOpencode:
         ]
 
     @SITES
-    def test_the_set_of_clients_bound_to_a_search_scope_is_exactly_three(
-        self, site: Path
-    ) -> None:
-        bound: list[tuple[str, str]] = []
-        for _arr, body in _search_loops(site):
-            bound += [
-                (c, k)
-                for c, _s, k in re.findall(
-                    r'bind_scope "([^"]+)" "([^"]+)" "([^"]+)"', body
-                )
-            ]
-        assert sorted(bound) == [
-            ("${SRCH_AUD_CLIENT_ID}", "default"),
-            ("audittrace-librechat", "default"),
-            (OPENCODE, "optional"),
-        ]
-
-    @SITES
-    def test_restricted_webui_curator_and_admin_are_never_bound(
-        self, site: Path
-    ) -> None:
+    def test_no_search_bind_loop_names_a_forbidden_client(self, site: Path) -> None:
+        """Cheap text fact; the run below is the proof."""
         for _arr, body in _search_loops(site):
             for forbidden in (
                 RESTRICTED,
@@ -206,53 +138,6 @@ class TestTheHookBindsTheSearchScopeOptionalToOpencode:
                 assert forbidden not in body, (
                     f"{site.name}: {forbidden} in a search loop"
                 )
-
-    @SITES
-    def test_every_array_holding_the_scope_is_one_of_the_three_ruled(
-        self, site: Path
-    ) -> None:
-        """Adding the scope to ANY other array (``CORPUS_SCOPES`` is bound OPTIONAL to
-        ``admin-client``) widens it without touching a search loop."""
-        arrays, _inside = _arrays(site)
-        holders = sorted(n for n, body in arrays.items() if WEB_SEARCH in body)
-        assert holders == sorted(RULED_ARRAYS), f"{site.name}: {holders}"
-
-    @SITES
-    def test_the_literal_appears_nowhere_else_outside_comments(
-        self, site: Path
-    ) -> None:
-        """No ``+=`` append, no literal handed straight to ``bind_scope``: outside the
-        arrays only comments and the audience client JSON may name the scope."""
-        _arrays_found, inside = _arrays(site)
-        stray = [
-            (n + 1, line.strip()[:80])
-            for n, line in enumerate(site.read_text(encoding="utf-8").splitlines())
-            if WEB_SEARCH in line
-            and n not in inside
-            and not line.lstrip().startswith("#")
-            and not line.lstrip().startswith("SRCH_AUD_CLIENT_JSON=")
-        ]
-        assert stray == [], f"{site.name}: {stray}"
-
-    @SITES
-    def test_each_ruled_array_is_bound_only_by_its_own_loop_to_its_own_client(
-        self, site: Path
-    ) -> None:
-        """A loop that binds and iterates a ruled array must iterate ONLY it and bind
-        exactly its ruled (client, kind); the multi-array ensure loop binds nothing."""
-        binding: dict[str, list[list[tuple[str, str]]]] = {n: [] for n in RULED_ARRAYS}
-        for words, body in _loops(site):
-            names = re.findall(r"\$\{([A-Za-z_]+)\[@\]\}", words)
-            hit = [n for n in names if n in RULED_ARRAYS]
-            binds = [(c, k) for c, _s, k in _BIND.findall(body)]
-            if not hit or not binds:
-                continue
-            assert names == hit and len(hit) == 1, (
-                f"{site.name}: a bind loop mixes a search array with {names}"
-            )
-            binding[hit[0]].append(binds)
-        for name, expected in RULED_ARRAYS.items():
-            assert binding[name] == [[expected]], f"{site.name}: {name} {binding[name]}"
 
     @SITES
     def test_the_scope_is_not_folded_into_the_shared_scopes_array(
@@ -267,6 +152,125 @@ class TestTheHookBindsTheSearchScopeOptionalToOpencode:
 
     def test_the_two_sites_carry_the_same_block(self) -> None:
         assert _opencode_block(SCRIPT) == _opencode_block(CONFIGMAP)
+
+
+# The set of (client, kind) that must hold the scope after a full run, MEASURED on the
+# r1 commit with the fake kcadm (all-absent and already-provisioned realm, both sites):
+# the two LibreChat clients default, the device-flow client optional. Nothing else.
+EXPECTED_HOLDERS = [
+    ("audittrace-librechat", "default"),
+    ("audittrace-librechat-search", "default"),
+    (OPENCODE, "optional"),
+]
+
+# audittrace-restricted (SC-09) is seeded with a known set; the run must leave it as is.
+RESTRICTED_SEED_DEFAULT = ["audittrace:query", "memory:conversational:read-own"]
+
+
+def _with_restricted(state: dict[str, Any]) -> dict[str, Any]:
+    state["clients"].append(
+        {
+            "id": "preexisting-restricted",
+            "clientId": RESTRICTED,
+            "body": {"clientId": RESTRICTED},
+            "default": [
+                {"id": f"seed-{n}", "name": n} for n in RESTRICTED_SEED_DEFAULT
+            ],
+            "optional": [],
+            "mappers": [],
+        }
+    )
+    return state
+
+
+def _run_provisioner(
+    tmp_path: Path, site: Path, *, e2e_present: bool
+) -> dict[str, Any]:
+    """Run the WHOLE provisioner at ``site`` under the fake kcadm, return the final state."""
+    srv, port = _listening_socket()
+    with closing(srv):
+        h = RunFullHarness(tmp_path, site)
+        proc = h.run(
+            state=_with_restricted(
+                _run_full_state(scopes_present=False, e2e_present=e2e_present)
+            ),
+            tcp_port=port,
+        )
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    assert "memory-scopes provisioning complete" in proc.stdout
+    final: dict[str, Any] = json.loads(h.state_path.read_text(encoding="utf-8"))
+    return final
+
+
+def _holders(state: dict[str, Any]) -> list[tuple[str, str]]:
+    return sorted(
+        (c["clientId"], kind)
+        for c in state["clients"]
+        for kind in ("default", "optional")
+        if any(s["name"] == WEB_SEARCH for s in c[kind])
+    )
+
+
+@pytest.mark.parametrize("e2e_present", [False, True], ids=["fresh", "provisioned"])
+class TestTheProvisionerBindsExactlyTheRuledClients:
+    """Execute each site end to end and read what it actually bound. Neuters (r2 B1, B2,
+    B4-B8, N1-N5, N10, N10b, N12-N15): every one changes who holds the scope, so every
+    one reddens ``test_the_holders_of_the_scope_are_exactly_the_ruled_three``."""
+
+    @SITES
+    def test_the_holders_of_the_scope_are_exactly_the_ruled_three(
+        self, tmp_path: Path, site: Path, e2e_present: bool
+    ) -> None:
+        state = _run_provisioner(tmp_path, site, e2e_present=e2e_present)
+        assert any(s["name"] == WEB_SEARCH for s in state["scopes"]), (
+            "scope not ensured"
+        )
+        assert _holders(state) == EXPECTED_HOLDERS
+
+    @SITES
+    def test_opencode_holds_what_webui_holds_plus_only_the_search_scope(
+        self, tmp_path: Path, site: Path, e2e_present: bool
+    ) -> None:
+        """Both are device-flow style clients on the SAME ``CLIENT_KIND`` fan-out, so the
+        only legitimate difference is the one scope this item adds: any other scope bound
+        to (or dropped from) opencode alone breaks the equality."""
+        state = _run_provisioner(tmp_path, site, e2e_present=e2e_present)
+        by_id = {c["clientId"]: c for c in state["clients"]}
+        names = {
+            cid: {
+                k: {s["name"] for s in by_id[cid][k]} for k in ("default", "optional")
+            }
+            for cid in (OPENCODE, "audittrace-webui")
+        }
+        assert names[OPENCODE]["default"] == names["audittrace-webui"]["default"]
+        assert names[OPENCODE]["optional"] == names["audittrace-webui"]["optional"] | {
+            WEB_SEARCH
+        }
+
+    @SITES
+    def test_the_search_audience_client_holds_the_search_scope_and_nothing_else(
+        self, tmp_path: Path, site: Path, e2e_present: bool
+    ) -> None:
+        state = _run_provisioner(tmp_path, site, e2e_present=e2e_present)
+        (aud,) = [
+            c
+            for c in state["clients"]
+            if c["clientId"] == "audittrace-librechat-search"
+        ]
+        assert [s["name"] for s in aud["default"]] == [WEB_SEARCH]
+        assert aud["optional"] == []
+
+    @SITES
+    def test_restricted_is_left_exactly_as_it_was(
+        self, tmp_path: Path, site: Path, e2e_present: bool
+    ) -> None:
+        """SC-09: no scope at all is added to (or removed from) audittrace-restricted."""
+        state = _run_provisioner(tmp_path, site, e2e_present=e2e_present)
+        (restricted,) = [c for c in state["clients"] if c["clientId"] == RESTRICTED]
+        assert sorted(s["name"] for s in restricted["default"]) == sorted(
+            RESTRICTED_SEED_DEFAULT
+        )
+        assert restricted["optional"] == []
 
 
 class TestTheRealmsCarryTheSameGrantOnAFreshRealm:
