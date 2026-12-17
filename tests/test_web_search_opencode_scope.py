@@ -16,7 +16,10 @@ Neuters (each alone, restored; recorded in the build record):
 * add a ``bind_scope "audittrace-restricted" ...`` to the loop, or fold the scope into
   ``SCOPES`` / ``CLIENT_KIND`` -> the no-widening tests RED;
 * drop the scope from ``audittrace-opencode`` ``optionalClientScopes`` in either realm
-  file -> the realm tests RED; add it to ``audittrace-restricted`` -> the SC-09 test RED.
+  file -> the realm tests RED; add it to ``audittrace-restricted`` -> the SC-09 test RED;
+* add the scope to ANY other bash array (``CORPUS_SCOPES`` is bound OPTIONAL to
+  ``admin-client``), append it with ``+=``, pass it as a literal to ``bind_scope``, or
+  iterate a search array in another bind loop -> the every-bind-path tests RED.
 """
 
 from __future__ import annotations
@@ -58,6 +61,58 @@ def _search_loops(site: Path) -> list[tuple[str, str]]:
         for m in _LOOP.finditer(text)
         if m.group("arr").startswith("SRCH_")
     ]
+
+
+_ARRAY_START = re.compile(r"^\s*(?P<name>[A-Za-z_][A-Za-z0-9_]*)=\((?P<rest>.*)$")
+_ANY_LOOP = re.compile(
+    r"^[ ]*for \w+ in (?P<words>[^\n]*); do\n(?P<body>.*?)^\s*done\n", re.M | re.S
+)
+_BIND = re.compile(r'bind_scope "([^"]+)" "([^"]+)" "([^"]+)"')
+
+# The only bash arrays that may hold the scope, each with the one (client, kind) its
+# own loop may bind it to. Measured on the tree: SRCH_SCOPES, SRCH_OPENCODE_OPTIONAL_SCOPES
+# and SRCH_AUD_DEFAULT_SCOPES are the only arrays containing the literal, in both sites.
+RULED_ARRAYS: dict[str, tuple[str, str]] = {
+    "SRCH_SCOPES": ("audittrace-librechat", "default"),
+    ARRAY: (OPENCODE, "optional"),
+    "SRCH_AUD_DEFAULT_SCOPES": ("${SRCH_AUD_CLIENT_ID}", "default"),
+}
+
+
+def _arrays(site: Path) -> tuple[dict[str, str], set[int]]:
+    """Every bash array literal as ``{name: body}`` plus the line indexes inside arrays.
+
+    A multi-line array runs to the first line that is just ``)``; a one-line array to its
+    closing ``)``. A ``name+=(...)`` append is NOT an array here, so its literal is a stray
+    line for the next test.
+    """
+    lines = site.read_text(encoding="utf-8").splitlines()
+    found: dict[str, str] = {}
+    inside: set[int] = set()
+    i = 0
+    while i < len(lines):
+        m = _ARRAY_START.match(lines[i])
+        if m is None:
+            i += 1
+            continue
+        rest, span = m.group("rest"), [i]
+        if not rest.rstrip().endswith(")"):
+            i += 1
+            while i < len(lines) and lines[i].strip() != ")":
+                rest += "\n" + lines[i]
+                span.append(i)
+                i += 1
+            span.append(i)
+        found[m.group("name")] = found.get(m.group("name"), "") + rest
+        inside.update(span)
+        i += 1
+    return found, inside
+
+
+def _loops(site: Path) -> list[tuple[str, str]]:
+    """Every ``for X in <words>; do ... done`` as ``(words, body)``."""
+    text = site.read_text(encoding="utf-8")
+    return [(m.group("words"), m.group("body")) for m in _ANY_LOOP.finditer(text)]
 
 
 def _opencode_block(site: Path) -> str:
@@ -151,6 +206,53 @@ class TestTheHookBindsTheSearchScopeOptionalToOpencode:
                 assert forbidden not in body, (
                     f"{site.name}: {forbidden} in a search loop"
                 )
+
+    @SITES
+    def test_every_array_holding_the_scope_is_one_of_the_three_ruled(
+        self, site: Path
+    ) -> None:
+        """Adding the scope to ANY other array (``CORPUS_SCOPES`` is bound OPTIONAL to
+        ``admin-client``) widens it without touching a search loop."""
+        arrays, _inside = _arrays(site)
+        holders = sorted(n for n, body in arrays.items() if WEB_SEARCH in body)
+        assert holders == sorted(RULED_ARRAYS), f"{site.name}: {holders}"
+
+    @SITES
+    def test_the_literal_appears_nowhere_else_outside_comments(
+        self, site: Path
+    ) -> None:
+        """No ``+=`` append, no literal handed straight to ``bind_scope``: outside the
+        arrays only comments and the audience client JSON may name the scope."""
+        _arrays_found, inside = _arrays(site)
+        stray = [
+            (n + 1, line.strip()[:80])
+            for n, line in enumerate(site.read_text(encoding="utf-8").splitlines())
+            if WEB_SEARCH in line
+            and n not in inside
+            and not line.lstrip().startswith("#")
+            and not line.lstrip().startswith("SRCH_AUD_CLIENT_JSON=")
+        ]
+        assert stray == [], f"{site.name}: {stray}"
+
+    @SITES
+    def test_each_ruled_array_is_bound_only_by_its_own_loop_to_its_own_client(
+        self, site: Path
+    ) -> None:
+        """A loop that binds and iterates a ruled array must iterate ONLY it and bind
+        exactly its ruled (client, kind); the multi-array ensure loop binds nothing."""
+        binding: dict[str, list[list[tuple[str, str]]]] = {n: [] for n in RULED_ARRAYS}
+        for words, body in _loops(site):
+            names = re.findall(r"\$\{([A-Za-z_]+)\[@\]\}", words)
+            hit = [n for n in names if n in RULED_ARRAYS]
+            binds = [(c, k) for c, _s, k in _BIND.findall(body)]
+            if not hit or not binds:
+                continue
+            assert names == hit and len(hit) == 1, (
+                f"{site.name}: a bind loop mixes a search array with {names}"
+            )
+            binding[hit[0]].append(binds)
+        for name, expected in RULED_ARRAYS.items():
+            assert binding[name] == [[expected]], f"{site.name}: {name} {binding[name]}"
 
     @SITES
     def test_the_scope_is_not_folded_into_the_shared_scopes_array(
