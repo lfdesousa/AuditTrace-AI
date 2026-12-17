@@ -57,9 +57,11 @@ tests {
 
 docs {
   B6 WU-L. The audited web search through the public API. Needs the scope
-  `audittrace:web_search` on `{{accessToken}}`: log in with
-  `AUDITTRACE_EXTRA_SCOPES="audittrace:web_search" scripts/audittrace-login` (the default
-  scopes already hold `audittrace:admin` for 03/04 and `audittrace:audit` for 05).
+  `audittrace:web_search` on `{{accessToken}}`. The scope is bound OPTIONAL to the
+  device-flow client `audittrace-opencode` (never to `audittrace-restricted`), so it is not in
+  the default login: log in with
+  `AUDITTRACE_EXTRA_SCOPES="audittrace:web_search" scripts/audittrace-login`. The default login
+  holds `audittrace:audit` (for 05) but NOT `audittrace:admin` (for 03/04/06/07, see their docs).
 
   Inputs (env vars, defaults in environments/*.bru): `searchQuery`, `searchMaxResults`,
   `searchFetchPages`. Before the provider is configured the route answers 501

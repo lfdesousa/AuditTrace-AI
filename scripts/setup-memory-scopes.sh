@@ -536,6 +536,16 @@ SRCH_SCOPES=(
   "audittrace:web_search"
 )
 
+# Operator ruling 2026-12-17: the scope is ALSO bound as OPTIONAL to the device-flow
+# client audittrace-opencode, so a login that asks for it (AUDITTRACE_EXTRA_SCOPES)
+# actually receives it; Keycloak silently drops a requested scope the client does not
+# offer. Its own array and bind loop (not SCOPES / CLIENT_KIND, which also fan out to
+# audittrace-webui and admin-client), so an edit to either cannot widen it. Never
+# audittrace-restricted (SC-09), audittrace-webui, audittrace-curator or admin-client.
+SRCH_OPENCODE_OPTIONAL_SCOPES=(
+  "audittrace:web_search"
+)
+
 # ----- Ensure each scope exists -----
 declare -A SCOPE_ID
 ACL_E2E_STAGE="scope-ensure"
@@ -792,6 +802,13 @@ done
 echo "▶ binding web search scope to client audittrace-librechat (default)..."
 for SCOPE in "${SRCH_SCOPES[@]}"; do
   bind_scope "audittrace-librechat" "${SCOPE}" "default"
+done
+
+# ----- Bind the web search scope to the device-flow client (operator ruling 2026-12-17) -----
+# audittrace-opencode only, as OPTIONAL; own loop, see SRCH_OPENCODE_OPTIONAL_SCOPES.
+echo "▶ binding web search scope to client audittrace-opencode (optional)..."
+for SCOPE in "${SRCH_OPENCODE_OPTIONAL_SCOPES[@]}"; do
+  bind_scope "audittrace-opencode" "${SCOPE}" "optional"
 done
 
 # ----- ACL WU-2c: the dedicated E2E-only device-flow client (audittrace-acl-e2e) -----

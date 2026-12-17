@@ -4324,56 +4324,61 @@ class TestRunFullWholeScriptCoverage:
             # resolved and cached by the ensure-loop first (exercised by
             # tests/test_search_audience_hook.py, which runs the block alone); (2033, 2035) is
             # its strip delete (same reason as the evidence audience's).
+            # B6 #513 (web search scope bound OPTIONAL to audittrace-opencode): a 10-line
+            # array before the first rows and a 7-line bind loop before the rest, so every row
+            # moved by +10 (before the loop) or +17 (after it); no new unreached row, the new
+            # bind is reached by every RunFull state.
             expected_unreached = {
-                (570, 571),
-                (617, 619),
-                (919, 921),
+                (580, 581),
+                (627, 629),
+                (936, 938),
                 # ACL e2e mapper pin: the ACL client's narrow mapper reconcile update (only for the
                 # Keycloak-defaults shape; exercised by tests/test_acl_e2e_mapper_reconcile.py).
-                (1077, 1080),
-                1169,
-                (1224, 1225),
+                (1094, 1097),
+                1186,
+                (1241, 1242),
                 # LC-10a: the session E2E clone (same two named reasons as
                 # the acl rows above: nothing to strip in a RunFull state;
                 # the sunset delete runs only with enabled=false).
-                (1331, 1333),
+                (1348, 1350),
                 # LC-10a r6 step 2: the narrow mapper reconcile's update
                 # (only for the Keycloak-24-defaults shape; exercised by
                 # tests/test_session_e2e_mapper_reconcile.py).
-                (1493, 1496),
-                (1568, 1569),
+                (1510, 1513),
+                (1585, 1586),
                 # LC10A-CHAT-EXCHANGE-SCOPE: the chat audience client's strip
                 # delete (never anything to strip in a RunFull state; exercised by
                 # tests/test_chat_audience_hook.py).
-                (1661, 1663),
+                (1678, 1680),
                 # CONSOLE-AUDIT-EVIDENCE WU-C: the evidence audience client's strip
                 # delete (same reason; exercised by tests/test_evidence_audience_hook.py).
-                (1847, 1849),
-                (2001, 2003),
-                (2033, 2035),
-                (2251, 2252),
+                (1864, 1866),
+                (2018, 2020),
+                (2050, 2052),
+                (2268, 2269),
             }
         else:
+            # B6 #513: +17 for every row (the 10-line array and the 7-line bind loop both precede).
             # B6 WEB-SEARCH-AUDITED: +15 for every row after the web search additions; the two
             # new rows are the search audience's resolve-scope list call (2 lines: (1944, 1946))
             # and its strip delete ((1976, 1978)), reasons as in the ConfigMap site.
             expected_unreached = {
-                (862, 864),
+                (879, 881),
                 # ACL e2e mapper pin: the ACL client's narrow mapper reconcile update (exercised by
                 # tests/test_acl_e2e_mapper_reconcile.py).
-                (1020, 1023),
-                1112,
-                (1167, 1168),
-                (1274, 1276),
+                (1037, 1040),
+                1129,
+                (1184, 1185),
+                (1291, 1293),
                 # LC-10a r6 step 2: the narrow mapper reconcile's update.
-                (1436, 1439),
-                (1511, 1512),
+                (1453, 1456),
+                (1528, 1529),
                 # LC10A-CHAT-EXCHANGE-SCOPE: the chat audience client's strip delete.
-                (1604, 1606),
+                (1621, 1623),
                 # CONSOLE-AUDIT-EVIDENCE WU-C: the evidence audience client's strip delete.
-                (1790, 1792),
-                (1944, 1946),
-                (1976, 1978),
+                (1807, 1809),
+                (1961, 1963),
+                (1993, 1995),
             }
         # Named per range (line numbers re-measured after every edit
         # that shifts them — e.g. this round's R4/B3 production fixes;

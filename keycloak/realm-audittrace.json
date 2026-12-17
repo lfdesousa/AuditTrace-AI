@@ -634,6 +634,7 @@
         "memory:semantic:read"
       ],
       "optionalClientScopes": [
+        "audittrace:web_search",
         "audittrace:admin",
         "audittrace:assessment:ingest",
         "memory:episodic:write",

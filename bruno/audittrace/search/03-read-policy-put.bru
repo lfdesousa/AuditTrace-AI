@@ -51,7 +51,7 @@ tests {
 
 docs {
   B6 WU-L (ADDENDUM-1 section 4.4, ADDENDUM-3 delta-1). The operator changes what a web
-  search may read. Scope `audittrace:admin` (held by the default login); never routed
+  search may read. Needs `audittrace:admin`, which needs BOTH `AUDITTRACE_EXTRA_SCOPES="audittrace:admin" scripts/audittrace-login` AND the realm role `audittrace-admin` on the user: without the role Keycloak issues a token without the scope and the PUT answers 403; never routed
   through the BFF. The route writes ONE `policy_change` row that records the REQUEST before
   it stores the document. `status = success` on that row means the request was recorded;
   that the policy took effect is shown by a later search row whose `policy.sha256` equals the

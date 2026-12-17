@@ -35,7 +35,7 @@ tests {
 }
 
 docs {
-  B6 ADDENDUM-4. Needs `audittrace:admin` (the default login). A well-formed selection that
+  B6 ADDENDUM-4. Needs `audittrace:admin`, which needs BOTH `AUDITTRACE_EXTRA_SCOPES="audittrace:admin" scripts/audittrace-login` AND the realm role `audittrace-admin` on the user: without the role Keycloak issues a token without the scope and the PUT answers 403. A well-formed selection that
   names an engine outside the deployment's ceiling is exactly 400
   `web_search_engine_not_supported` with `param` `engines`; the message names the allowed
   engines. It leaves one failed `policy_change` row (read by its `failure_class`: the

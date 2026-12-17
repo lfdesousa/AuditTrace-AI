@@ -640,6 +640,7 @@
         "memory:semantic:read"
       ],
       "optionalClientScopes": [
+        "audittrace:web_search",
         "memory:episodic:write",
         "memory:procedural:write",
         "memory:semantic:write",

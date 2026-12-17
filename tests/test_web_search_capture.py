@@ -364,4 +364,9 @@ class TestAC12Realm:
             if "audittrace:web_search"
             in c.get("defaultClientScopes", []) + c.get("optionalClientScopes", [])
         )
-        assert holders == ["audittrace-librechat", "audittrace-librechat-search"]
+        # operator ruling 2026-12-17: also OPTIONAL on the device-flow client (#513)
+        assert holders == [
+            "audittrace-librechat",
+            "audittrace-librechat-search",
+            "audittrace-opencode",
+        ]
