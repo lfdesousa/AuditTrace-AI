@@ -10,10 +10,15 @@ that cannot see the wire.
 This guard records the command NAMES at the ``execute_command`` level of the REAL redis-py
 client objects (the ones the production factories build; only the network is absent), for
 every path of every memory-server Redis client, and asserts the set is a subset of the
-grant PARSED from both overlays. Not covered by this seam: the connection handshake
-(``AUTH``, ``HELLO``, ``SELECT``, ``CLIENT SETINFO``), which is sent below
-``execute_command``; the overlays grant those explicitly and ``test_chart_redis_acl.py`` owns
-that line.
+grant PARSED from both overlays. Two blind spots of this seam:
+
+1. The connection handshake (``AUTH``, ``HELLO``, ``SELECT``, ``CLIENT SETINFO``), which is
+   sent below ``execute_command``; the overlays grant those explicitly and
+   ``test_chart_redis_acl.py`` owns that line.
+2. Pipelines and transactions: ``Pipeline.execute_command`` overrides the patched method, so
+   queued commands never reach the recorder. There are none in src today;
+   ``test_no_pipeline_or_transaction_call_sites_in_src`` fails if one appears, so it cannot
+   slip in unguarded (a driver using the pipeline seam must then be added here).
 
 Neuters (record in the build record): put ``incr()`` back in the limiter; drop a granted
 command from the parsed grant; add a ``from_url`` client without a driver here.
@@ -37,6 +42,7 @@ import audittrace
 from audittrace import identity
 from audittrace.config import Settings
 from audittrace.identity import UserContext
+from audittrace.routes import health
 from audittrace.services import async_persist, layer_cache
 from audittrace.services.async_persist import (
     AsyncPersistConsumer,
@@ -189,7 +195,7 @@ def _ctx() -> UserContext:
     )
 
 
-def _drive_token_cache() -> None:
+def _drive_token_cache(_mp: pytest.MonkeyPatch) -> None:
     cache = identity.get_token_cache()
     cache.get("h")
     cache.put("h", _ctx(), ttl_seconds=30)
@@ -198,14 +204,14 @@ def _drive_token_cache() -> None:
     cache.size()
 
 
-def _drive_layer_cache() -> None:
+def _drive_layer_cache(_mp: pytest.MonkeyPatch) -> None:
     store = layer_cache.get_layer_cache()
     store.get("k")
     store.set("k", [{"a": 1}], 30)
     store.invalidate("k")
 
 
-def _drive_tool_cache() -> None:
+def _drive_tool_cache(_mp: pytest.MonkeyPatch) -> None:
     cache = tool_cache.get_tool_result_cache()
     cache.get("id")
     cache.put("id", {"r": 1})
@@ -222,14 +228,14 @@ def _persist_settings() -> Settings:
     )
 
 
-def _drive_persist_producer() -> None:
+def _drive_persist_producer(_mp: pytest.MonkeyPatch) -> None:
     producer = AsyncPersistProducer(
         settings=_persist_settings(), redis=async_persist.get_async_persist_redis()
     )
     asyncio.run(producer.enqueue(kwargs=_record_kwargs(), pending_tool_calls=None))
 
 
-def _drive_persist_consumer() -> None:
+def _drive_persist_consumer(_mp: pytest.MonkeyPatch) -> None:
     consumer = AsyncPersistConsumer(
         settings=_persist_settings(),
         persist_callable=AsyncMock(return_value=1),
@@ -245,17 +251,17 @@ def _drive_persist_consumer() -> None:
     asyncio.run(cycle())
 
 
-def _drive_health_probe() -> None:
-    async def probe() -> None:
-        client = async_persist.get_async_persist_redis()
-        await client.xlen("audittrace:persist:dlq")
-        await client.xpending("audittrace:persist:stream", "g")  # type: ignore[no-untyped-call]
-
-    asyncio.run(probe())
+def _drive_health_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the production ``_async_persist_health_fields`` (it swallows every exception, so
+    the ``must_send`` / ``not_granted`` asserts below are what catch a drifted command)."""
+    persist = _persist_settings()
+    monkeypatch.setattr(health, "get_settings", lambda: persist)
+    fields = asyncio.run(health._async_persist_health_fields())
+    assert fields["async_persist_enabled"] == "true"
 
 
 # client -> (driver, commands the driver must be seen to send: keeps the seam honest)
-CLIENTS: dict[str, tuple[Callable[[], None], set[str]]] = {
+CLIENTS: dict[str, tuple[Callable[[pytest.MonkeyPatch], None], set[str]]] = {
     "identity.token_cache": (
         _drive_token_cache,
         {"GET", "SETEX", "DEL", "SCAN"},
@@ -337,11 +343,39 @@ def test_every_memory_server_client_sends_only_granted_commands(
 ) -> None:
     drive, must_send = CLIENTS[client]
     wire = Wire(monkeypatch, _replies())
-    drive()
+    drive(monkeypatch)
     assert must_send <= wire.names, (
         f"{client}: the driver no longer reaches {must_send - wire.names}"
     )
     assert not_granted(wire.names, grant) == [], f"{client}: {sorted(wire.names)}"
+
+
+def _attr_call_sites(attrs: frozenset[str]) -> list[str]:
+    """``path:line`` of every ``x.<attr>(...)`` call in src, by stdlib ast."""
+    src = Path(audittrace.__file__).parent
+    found = []
+    for path in sorted(src.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in attrs
+            ):
+                found.append(f"{path.relative_to(src).as_posix()}:{node.lineno}")
+    return found
+
+
+def test_the_call_site_scan_is_live_it_finds_a_planted_pipeline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "planted.py").write_text("def f(r):\n    return r.pipeline()\n")
+    monkeypatch.setattr(audittrace, "__file__", str(tmp_path / "__init__.py"))
+    assert _attr_call_sites(frozenset({"pipeline"})) == ["planted.py:2"]
+
+
+def test_no_pipeline_or_transaction_call_sites_in_src() -> None:
+    """Blind spot 2 of the seam: a pipeline would send commands the recorder never sees."""
+    assert _attr_call_sites(frozenset({"pipeline", "transaction"})) == []
 
 
 def test_every_redis_client_factory_in_src_has_a_driver_here() -> None:
