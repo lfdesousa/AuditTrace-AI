@@ -13,6 +13,9 @@ from audittrace.services.web_search.provider import SearchProvider
 from audittrace.services.web_search.provider_answer import ProviderAnswer
 from audittrace.services.web_search.searxng_shape import bad_body, names, shape
 
+#: The (title, url, snippet) keys of a SearXNG result row.
+FIELDS = ("title", "url", "content")
+
 #: A query word that starts with this is read by SearXNG as an engine command.
 COMMAND_PREFIX = "!"
 COMMAND_MESSAGE = (
@@ -46,11 +49,13 @@ def _reported(document: dict[str, Any], boxed: set[str]) -> tuple[set[str], set[
 
 
 def _rows(results: Any, boxes: list[dict[str, Any]]) -> Any:
-    """Result rows first, then the infobox rows whose URL is not already present. A
-    ``results`` value that is not a list is left for ``cap_results`` to refuse."""
+    """Result rows first, then the infobox rows whose URL is not already a KEPT result row
+    (a row ``cap_results`` drops never shadows an infobox). A ``results`` value that is not
+    a list is left for ``cap_results`` to refuse."""
     if not isinstance(results, list):
         return results
-    seen = {row["url"] for row in results if isinstance(row, dict) and "url" in row}
+    kept = provider_http.cap_results(results, FIELDS, max_results=len(results))
+    seen = {row.url for row in kept}
     rows = list(results)
     for box in boxes:
         if box["url"] not in seen:
@@ -94,7 +99,7 @@ class SearxngProvider(SearchProvider):
         document = await provider_http.get_json(
             client, f"{self._url}/search", params=params, timeout_s=timeout_s
         )
-        boxes, boxed = searxng_infobox.read(document)
+        boxes, boxed = searxng_infobox.read(document, with_engines=engines is not None)
         answered: set[str] = set()
         unresponsive: set[str] = set()
         if engines is not None:
@@ -104,7 +109,7 @@ class SearxngProvider(SearchProvider):
         return ProviderAnswer(
             provider_http.cap_results(
                 _rows(document.get("results"), boxes),
-                ("title", "url", "content"),
+                FIELDS,
                 max_results=max_results,
             ),
             tuple(sorted(answered)),

@@ -27,10 +27,14 @@ def _url_of(box: dict[str, Any]) -> str | None:
     return None
 
 
-def read(document: dict[str, Any]) -> tuple[list[dict[str, Any]], set[str]]:
+def read(
+    document: dict[str, Any], *, with_engines: bool
+) -> tuple[list[dict[str, Any]], set[str]]:
     """``(rows, engines)``: the infobox rows that carry a usable URL, in the key set of a
     result row, and every engine the infoboxes name. An absent ``infoboxes`` key names
-    nothing; a present key in any shape other than a list of objects is refused."""
+    nothing; a present key in any shape other than a list of objects is refused (it
+    carries results, so with or without an engine ceiling). The engine NAMES are read, and
+    refused in another shape, only ``with_engines`` (a ceiling, delta-1 S4)."""
     if "infoboxes" not in document:
         return [], set()
     boxes = document["infoboxes"]
@@ -41,9 +45,9 @@ def read(document: dict[str, Any]) -> tuple[list[dict[str, Any]], set[str]]:
     for box in boxes:
         if not isinstance(box, dict):
             raise shape()
-        if "engine" in box:
+        if with_engines and "engine" in box:
             engines.update(names([box["engine"]]))
-        if "engines" in box:
+        if with_engines and "engines" in box:
             engines.update(names(box["engines"]))
         url = _url_of(box)
         if url is not None:
