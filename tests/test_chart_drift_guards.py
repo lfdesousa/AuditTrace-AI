@@ -4337,6 +4337,9 @@ class TestCorpusScopeGovernance:
             "memory:corpus:skills:write",
             "memory:corpus:semantic:read",
             "memory:corpus:semantic:write",
+            # Fourth collection (operator Q1, 2026-12-10; ADR-062 section 4).
+            "memory:corpus:ai_research_papers:read",
+            "memory:corpus:ai_research_papers:write",
         }
     )
 
@@ -4344,7 +4347,7 @@ class TestCorpusScopeGovernance:
 
     def test_realm_declares_all_corpus_scopes(self) -> None:
         """Chart-rendered realm (the file actually imported on a fresh
-        cluster) declares all six corpus scopes as clientScopes."""
+        cluster) declares all eight corpus scopes as clientScopes."""
         realm = _rendered_realm_json(_render())
         declared = {s.get("name") for s in realm.get("clientScopes", []) or []}
         missing = self._EXPECTED_CORPUS_SCOPES - declared
@@ -4354,7 +4357,7 @@ class TestCorpusScopeGovernance:
         )
 
     def test_top_level_realm_declares_all_corpus_scopes(self) -> None:
-        """The dev/standalone import file declares the same six corpus
+        """The dev/standalone import file declares the same eight corpus
         scopes as the chart file (WU-A2: declare in BOTH realm files, kept
         identical)."""
         realm = json.loads(
@@ -4417,27 +4420,44 @@ class TestCorpusScopeGovernance:
             return
         raise AssertionError(f"Client {client_id!r} not found in rendered realm")
 
-    def test_corpus_write_only_granted_to_admin_client(self) -> None:
-        """No client other than the operator-tier ``admin-client`` may hold
-        ANY corpus scope (read or write) in this Phase-A pass — there is no
-        Curator client yet (SDLC-ADR-002 is future work)."""
-        realm = _rendered_realm_json(_render())
+    @pytest.mark.parametrize("webui_on", [False, True], ids=["webui-off", "webui-on"])
+    def test_corpus_write_only_granted_to_admin_client(self, webui_on: bool) -> None:
+        """No client other than the operator-tier ``admin-client`` and, ONLY when the
+        hosted page is enabled, the dedicated ``audittrace-curator`` client may hold ANY
+        corpus scope (read or write). SPEC webui corpus curator R1 supersedes the
+        Phase-A "no Curator client yet" rule by addition: the curator client is the one
+        new holder, declared only with ``webui.enabled``."""
+        extra = (
+            [
+                "--set",
+                "webui.enabled=true",
+                "--set",
+                "webui.publicOrigin=https://front.example.test",
+            ]
+            if webui_on
+            else []
+        )
+        realm = _rendered_realm_json(
+            _render_docs_with_extras(extra) if extra else _render()
+        )
+        allowed = {"admin-client"} | ({"audittrace-curator"} if webui_on else set())
         offenders: dict[str, list[str]] = {}
+        holders: set[str] = set()
         for c in realm.get("clients", []) or []:
             client_id = c.get("clientId")
-            if client_id == "admin-client":
-                continue
             both = set(c.get("defaultClientScopes") or []) | set(
                 c.get("optionalClientScopes") or []
             )
             granted = sorted(s for s in both if s.startswith("memory:corpus:"))
             if granted:
+                holders.add(client_id)
+            if granted and client_id not in allowed:
                 offenders[client_id] = granted
         assert not offenders, (
             f"Drift: non-operator client(s) hold corpus scopes: {offenders}. "
-            "Only admin-client (operator-tier) may hold memory:corpus:* in "
-            "this Phase-A pass."
+            f"Only {sorted(allowed)} may hold memory:corpus:* (webui_on={webui_on})."
         )
+        assert ("audittrace-curator" in holders) is webui_on
 
     @staticmethod
     def _corpus_bind_loop_body(text: str) -> str:

@@ -351,6 +351,25 @@ FAKE_KCADM = textwrap.dedent(
         # Step 6 — plain client-field update (redirectUris/webOrigins).
         sys.exit(0)
 
+    # SPEC webui corpus curator Step 5b: realm roles, role-to-scope mappings.
+    if cmd == "get" and args[1] == "roles":
+        for r in state.setdefault("roles", []):
+            print(r)
+        sys.exit(0)
+
+    if cmd == "get" and args[1].startswith("roles/"):
+        print("rid-" + args[1].split("/", 1)[1])
+        sys.exit(0)
+
+    if cmd == "create" and args[1] == "roles":
+        state.setdefault("roles", []).append(flag("-s").split("=", 1)[1])
+        save()
+        sys.exit(0)
+
+    if cmd == "create" and args[1].endswith("/scope-mappings/realm"):
+        json.load(sys.stdin)
+        sys.exit(0)
+
     if cmd == "config":
         sys.exit(0)
 
@@ -2278,6 +2297,14 @@ _ALLOWED_FAIL_HOMES = (
     "evid_aud_scope_names",
     "evid_aud_strip_scopes",
     "evid_aud_verify",
+    # SPEC webui corpus curator (Step 5b: realm-role gates + the curator client): the
+    # helpers of the shared `curator-gate` block (same shape, same rules; behaviour
+    # proven by tests/test_curator_gate_hook.py).
+    "gate_ensure_role",
+    "gate_grant_service_account",
+    "gate_map_role_on_scope",
+    "curator_lookup",
+    "curator_strip_unpinned",
 )
 
 
@@ -4309,37 +4336,51 @@ class TestRunFullWholeScriptCoverage:
             # LC10A-CHAT-EXCHANGE-SCOPE: every row before the chat audience
             # block moved by +2 (a two-line comment correction above it);
             # the rows after it moved by the block as well.
+            # CORPUS_SCOPES gained the two ai_research_papers names (+2 lines before every row below).
             expected_unreached = {
-                (562, 563),
-                (609, 611),
-                (904, 906),
+                (564, 565),
+                (611, 613),
+                (906, 908),
                 # ACL e2e mapper pin: the ACL client's narrow mapper reconcile update (only for the
                 # Keycloak-defaults shape; exercised by tests/test_acl_e2e_mapper_reconcile.py).
-                (1062, 1065),
-                1154,
-                (1209, 1210),
+                (1064, 1067),
+                1156,
+                (1211, 1212),
                 # LC-10a: the session E2E clone (same two named reasons as
                 # the acl rows above: nothing to strip in a RunFull state;
                 # the sunset delete runs only with enabled=false).
-                (1316, 1318),
+                (1318, 1320),
                 # LC-10a r6 step 2: the narrow mapper reconcile's update
                 # (only for the Keycloak-24-defaults shape; exercised by
                 # tests/test_session_e2e_mapper_reconcile.py).
-                (1478, 1481),
-                (1553, 1554),
+                (1480, 1483),
+                (1555, 1556),
                 # LC10A-CHAT-EXCHANGE-SCOPE: the chat audience client's strip
                 # delete (the created client's defaults equal the pinned set
                 # and the verify-existing state has nothing extra, so there is
                 # never anything to strip in a RunFull state; exercised by
                 # tests/test_chat_audience_hook.py).
-                (1646, 1648),
+                (1648, 1650),
                 # CONSOLE-AUDIT-EVIDENCE WU-C: the evidence audience client's strip
                 # delete (same reason as the chat audience's above; exercised by
                 # tests/test_evidence_audience_hook.py).
-                (1832, 1834),
+                (1834, 1836),
                 # was (1818, 1819): shifted +186 by the evidence audience block
                 # (client block + Step 4c) inserted above it.
-                (2050, 2051),
+                (2052, 2053),
+                # SPEC webui corpus curator Step 5b (the shared `curator-gate` block). 2275: the
+                # process-substitution BASH_LINENO mismatch described above (`gate_scope_id`,
+                # called hundreds of times). The rest are the ENABLED branch's calls and the
+                # disabled branch's delete: this harness strips every template action, so the
+                # curator flag is never "true" here, and a curator client is never present
+                # (create, strip, redirect set; sunset delete). Exercised by
+                # tests/test_curator_gate_hook.py, both sites, against a stateful fake.
+                2275,
+                (2351, 2353),
+                (2364, 2365),
+                (2381, 2382),
+                (2396, 2400),
+                (2425, 2426),
             }
         else:
             # LC10A-HOOK-AWK: rows after the session resolver moved +8, after the
@@ -4347,23 +4388,34 @@ class TestRunFullWholeScriptCoverage:
             # (1193,1195)/(1430,1431): the LC-10a session E2E clone's strip
             # delete and sunset delete (reasons as (834,836)/(1094,1095)).
             # WU-P r7: +12 lines (the admin password rides a command group's stdin).
+            # CORPUS_SCOPES gained the two ai_research_papers names (+2 lines before every row below).
             expected_unreached = {
-                (847, 849),
+                (849, 851),
                 # ACL e2e mapper pin: the ACL client's narrow mapper reconcile update (exercised by
                 # tests/test_acl_e2e_mapper_reconcile.py).
-                (1005, 1008),
-                1097,
-                (1152, 1153),
-                (1259, 1261),
+                (1007, 1010),
+                1099,
+                (1154, 1155),
+                (1261, 1263),
                 # LC-10a r6 step 2: the narrow mapper reconcile's update.
-                (1421, 1424),
-                (1496, 1497),
+                (1423, 1426),
+                (1498, 1499),
                 # LC10A-CHAT-EXCHANGE-SCOPE: the chat audience client's strip
                 # delete (reason as (1584,1586) of the ConfigMap site).
-                (1589, 1591),
+                (1591, 1593),
                 # CONSOLE-AUDIT-EVIDENCE WU-C: the evidence audience client's strip
                 # delete (same reason; exercised by tests/test_evidence_audience_hook.py).
-                (1775, 1777),
+                (1777, 1779),
+                # SPEC webui corpus curator Step 5b (the shared `curator-gate` block): same rows
+                # and reasons as the ConfigMap site's 2275 ... (2425, 2426) above (here the
+                # flag defaults to "false" and no curator client exists in the state);
+                # exercised by tests/test_curator_gate_hook.py.
+                2108,
+                (2184, 2186),
+                (2197, 2198),
+                (2214, 2215),
+                (2229, 2233),
+                (2258, 2259),
             }
         # Named per range (line numbers re-measured after every edit
         # that shifts them — e.g. this round's R4/B3 production fixes;

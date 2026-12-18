@@ -41,6 +41,19 @@ spec:
             host: {{ .Release.Name }}-memory-server.{{ .Release.Namespace }}.svc.cluster.local
             port:
               number: {{ .Values.memoryServer.port }}
+    {{- if .Values.webui.enabled }}
+    # The hosted curator page (SPEC webui corpus curator R5): the page is SAME-ORIGIN with the
+    # API and with Keycloak. Order inside one VirtualService is top-down, so this sits before
+    # the catch-all; it is the only route to the webui pod.
+    - match:
+        - uri:
+            prefix: /curator/
+      route:
+        - destination:
+            host: {{ .Release.Name }}-webui.{{ .Release.Namespace }}.svc.cluster.local
+            port:
+              number: {{ .Values.webui.port }}
+    {{- end }}
     # Catch-all route — Keycloak VirtualService has higher-priority
     # prefix matches for /realms and /admin, so this handles everything else.
     - route:
