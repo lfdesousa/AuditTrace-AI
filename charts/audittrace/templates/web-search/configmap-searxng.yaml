@@ -1,0 +1,39 @@
+{{- if and .Values.webSearch.enabled (eq .Values.webSearch.provider "searxng") .Values.webSearch.searxng.enabled }}
+# B6 WEB-SEARCH-AUDITED -- the SearXNG settings. `format=json` is OFF by default on an
+# instance (spec section 18 item 3), and the memory server's provider asks for it, so it is
+# enabled here. The limiter needs Valkey and is off: the only caller is the memory server,
+# admitted by the AuthorizationPolicy and the NetworkPolicy. The secret key is NOT here: it is
+# read from the Secret through SEARXNG_SECRET.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-searxng
+  labels:
+    {{- include "audittrace.labels" . | nindent 4 }}
+    app.kubernetes.io/component: searxng
+data:
+  settings.yml: |
+    use_default_settings:
+      engines:
+        keep_only:
+          {{- range (include "audittrace.webSearch.engineNames" . | fromJsonArray) }}
+          - {{ . | quote }}
+          {{- end }}
+    general:
+      instance_name: {{ .Release.Name }}-searxng
+      debug: false
+      {{- with .Values.webSearch.searxng.contactUrl }}
+      contact_url: {{ . | quote }}
+      {{- end }}
+    plugins: {}
+    search:
+      formats:
+        - html
+        - json
+    server:
+      bind_address: "0.0.0.0"
+      port: {{ .Values.webSearch.searxng.port }}
+      limiter: false
+      public_instance: false
+      image_proxy: false
+{{- end }}

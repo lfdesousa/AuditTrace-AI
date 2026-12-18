@@ -1,0 +1,23 @@
+{{- if and .Values.webSearch.enabled .Values.istio.enabled }}
+# B6 WEB-SEARCH-AUDITED -- only the memory server's identity may call the page fetcher
+# (STRICT mTLS + default deny-all: no other rule admits anyone to this pod).
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ .Release.Name }}-allow-web-fetcher
+  labels:
+    {{- include "audittrace.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: web-fetcher
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/{{ .Release.Namespace }}/sa/{{ .Values.memoryServer.serviceAccount.name }}"
+      to:
+        - operation:
+            ports: ["{{ .Values.webSearch.fetcher.port }}"]
+{{- end }}

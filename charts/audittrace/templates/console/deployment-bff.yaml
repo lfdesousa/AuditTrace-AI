@@ -100,6 +100,11 @@ spec:
               value: {{ .Values.console.bff.chatExchangeAudience | quote }}
             - name: AUDITTRACE_BFF_EVIDENCE_EXCHANGE_AUDIENCE
               value: {{ .Values.console.bff.evidenceExchangeAudience | quote }}
+            {{- if .Values.webSearch.enabled }}
+            # B6 WEB-SEARCH-AUDITED: the search proxy's own exchange audience.
+            - name: AUDITTRACE_BFF_WEB_SEARCH_EXCHANGE_AUDIENCE
+              value: {{ .Values.console.bff.webSearchExchangeAudience | quote }}
+            {{- end }}
             {{- if not $useVault }}
             # Non-Vault branch (D4 vault.enabled=false dev fallback, OR
             # M3-WU-3c D1 console.bff.secretSource=values regardless of

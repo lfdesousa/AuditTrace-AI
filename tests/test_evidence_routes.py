@@ -50,7 +50,12 @@ V3_IMAGE = load(FIXTURE_V3_IMAGE)
 #: these key paths over the frozen v3 contract, and ``integrity.hash_inputs`` (same key,
 #: new recipe text). The pins below are EQUALITIES over "fixture + this set", never a
 #: subset test: any other new key is RED.
-ADDITIVE_ROOTS = ("interaction.output_media", "rows", "rows_truncated")
+ADDITIVE_ROOTS = (
+    "interaction.output_media",
+    "interaction.web_search",  # B6 WEB-SEARCH-AUDITED: one more additive key
+    "rows",
+    "rows_truncated",
+)
 
 
 def _additive(path: str) -> bool:
@@ -61,6 +66,7 @@ def _without_additions(body: dict[str, Any]) -> dict[str, Any]:
     """The live document minus the named additive set and the recipe text."""
     doc = copy.deepcopy(body)
     doc["interaction"].pop("output_media")
+    doc["interaction"].pop("web_search")
     doc.pop("rows")
     doc.pop("rows_truncated")
     assert doc["integrity"].pop("hash_inputs") == HASH_INPUTS

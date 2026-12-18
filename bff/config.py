@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     # IMAGES-AUDITED: the orchestrator's audited image route, proxied by
     # ``POST /v1/images/generations`` (same discipline as the chat path above).
     orchestrator_images_path: str = "/v1/images/generations"
+    # B6 WEB-SEARCH-AUDITED: the orchestrator's audited search route, proxied by
+    # ``POST /v1/web/search`` (a same-path proxy: no prefix rewrite).
+    orchestrator_web_search_path: str = "/v1/web/search"
     # M3-WU-D2-1 — the Souvenirs panel's memory-proxy target. Mirrors
     # ``orchestrator_chat_path``'s own discipline: the orchestrator's
     # ``/memory`` mount point is a frozen API contract
@@ -236,6 +239,12 @@ class Settings(BaseSettings):
     # audience: min_length=1.
     evidence_exchange_audience: str = Field(
         default="audittrace-librechat-evidence", min_length=1
+    )
+    # The dedicated token-exchange audience of the web search proxy (B6): a public client
+    # whose DEFAULT scopes are exactly bff.web_search_scopes.WEB_SEARCH_SCOPES. No fallback
+    # audience: min_length=1.
+    web_search_exchange_audience: str = Field(
+        default="audittrace-librechat-search", min_length=1
     )
     exchange_subject_token_type: str = "urn:ietf:params:oauth:token-type:access_token"
     exchange_requested_token_type: str = "urn:ietf:params:oauth:token-type:access_token"

@@ -84,6 +84,29 @@ async def proxy_images_generations(
     )
 
 
+async def proxy_web_search(
+    raw_body: bytes,
+    content_type: str,
+    minted_token: str,
+    settings: Settings,
+    http_client: httpx.AsyncClient,
+    session_id: str | None = None,
+    message_id: str | None = None,
+) -> StreamingResponse:
+    """Forward ``raw_body`` unchanged to the orchestrator's audited ``/v1/web/search``
+    (B6 WEB-SEARCH-AUDITED); same rules as the chat proxy."""
+    return await _proxy_post(
+        settings.orchestrator_web_search_path,
+        raw_body,
+        content_type,
+        minted_token,
+        settings,
+        http_client,
+        session_id,
+        message_id,
+    )
+
+
 async def _proxy_post(
     path: str,
     raw_body: bytes,

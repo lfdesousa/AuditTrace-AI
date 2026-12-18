@@ -27,6 +27,7 @@ SHARED_POSTGRES_MODULES: frozenset[str] = frozenset(
         "tests/test_acl_write_path_rls.py",
         "tests/test_alembic_input_media_downgrade_guard_pg.py",
         "tests/test_alembic_output_media_downgrade_guard_pg.py",
+        "tests/test_alembic_web_search_downgrade_guard_pg.py",
         "tests/test_console_acl_routes_rls_postgres.py",
         "tests/test_console_store_rls_postgres.py",
         "tests/test_evidence_rls_postgres.py",

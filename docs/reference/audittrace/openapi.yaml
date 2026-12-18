@@ -2189,6 +2189,16 @@ components:
           - type: string
           - type: 'null'
           title: User Id
+        web_search:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          description: 'The record of a web search (event_class=web_search): the provider, every result, every page read with
+            its fetch code and the SHA-256 of the bytes kept, and the read policy that applied; or the record of a read-policy
+            change (event_class=policy_change). Never a page. It is part of the hashed content only when it is not null. null
+            on every other row and on rows written before this field existed.'
+          title: Web Search
       required:
       - id
       - project
@@ -2614,6 +2624,8 @@ components:
             audittrace:query: Issue chat completions and inference queries
             audittrace:scan:retrigger: Force a re-scan of an object in the ingestion content-control pipeline (ADR-048 operator
               surface). Admin-grade; never granted by default.
+            audittrace:web_search: Run a web search through the audit trail (POST /v1/web/search, B6). Held by the console
+              client and the search exchange audience only; never by the restricted verification client (SC-09).
             memory:acl:read-own: Read effective permissions, accessible/public/sole-owned resource ids from the console-ACL
               store (Sovereign Authorization Layer EPIC, WU-1 — READ PATH ONLY) — the RLS-isolated store backing LibreChat's
               AclEntry records. Every answer is scoped to the CALLER's own resolved principal set (self + public); group principals
@@ -4878,10 +4890,11 @@ paths:
             rows where the chat path errored out.'
           title: Status
       - description: 'Filter by event_class: ''interaction'' | ''security'' | ''assessment'' | ''memory_access'' | ''acl_authz''
-          | ''image_gen'' (ADR-048 / ADR-058 / ADR-062 §5 / the Sovereign Authorization Layer EPIC). Pull a whole recorded
-          self-assessment with event_class=assessment & session_id=<assessment_id>; pull every /memory/* access with event_class=memory_access;
-          pull every sovereign ACL write attempt (granted or denied) with event_class=acl_authz; pull every image-generation
-          call with event_class=image_gen.'
+          | ''image_gen'' | ''web_search'' | ''policy_change'' (ADR-048 / ADR-058 / ADR-062 §5 / the Sovereign Authorization
+          Layer EPIC). Pull a whole recorded self-assessment with event_class=assessment & session_id=<assessment_id>; pull
+          every /memory/* access with event_class=memory_access; pull every sovereign ACL write attempt (granted or denied)
+          with event_class=acl_authz; pull every image-generation call with event_class=image_gen; pull every web search with
+          event_class=web_search.'
         in: query
         name: event_class
         required: false
@@ -4890,10 +4903,11 @@ paths:
           - type: string
           - type: 'null'
           description: 'Filter by event_class: ''interaction'' | ''security'' | ''assessment'' | ''memory_access'' | ''acl_authz''
-            | ''image_gen'' (ADR-048 / ADR-058 / ADR-062 §5 / the Sovereign Authorization Layer EPIC). Pull a whole recorded
-            self-assessment with event_class=assessment & session_id=<assessment_id>; pull every /memory/* access with event_class=memory_access;
-            pull every sovereign ACL write attempt (granted or denied) with event_class=acl_authz; pull every image-generation
-            call with event_class=image_gen.'
+            | ''image_gen'' | ''web_search'' | ''policy_change'' (ADR-048 / ADR-058 / ADR-062 §5 / the Sovereign Authorization
+            Layer EPIC). Pull a whole recorded self-assessment with event_class=assessment & session_id=<assessment_id>; pull
+            every /memory/* access with event_class=memory_access; pull every sovereign ACL write attempt (granted or denied)
+            with event_class=acl_authz; pull every image-generation call with event_class=image_gen; pull every web search
+            with event_class=web_search.'
           title: Event Class
       - description: Filter by OpenTelemetry trace_id (32 lowercase hex). Narrows *within* the caller's own RLS-scoped rows;
           composes with every other filter.
@@ -6775,6 +6789,45 @@ paths:
       summary: Refresh PAdES trust store
       tags:
       - system
+  /system/web-search/read-policy:
+    put:
+      description: 'Replace the read policy. 200 ``{outcome, sha256, etag, previous_sha256}``; 400 for a
+
+        document that is not valid or that names a search engine outside the deployment''s
+
+        ceiling (``web_search_engine_not_supported``); 403 without ``audittrace:admin``; 503
+
+        when the change could not be recorded (nothing is applied) or the store did not
+
+        confirm it.
+
+
+        The ``policy_change`` row of this route is written BEFORE the policy is stored and
+
+        records the request: ``status = success`` means the request was recorded. The policy in
+
+        force is the one named by ``policy.sha256`` of later search rows. A failed row of the
+
+        same kind is read by its ``failure_class``: ``web_search_engine_not_supported`` says the
+
+        document was refused before anything was stored; ``web_search_policy_not_recorded`` and
+
+        ``web_search_policy_store_failed`` say the request was not recorded or the store did not
+
+        confirm it.'
+      operationId: put_read_policy_system_web_search_read_policy_put
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+      security:
+      - audittrace-oauth2:
+        - audittrace:admin
+      summary: Put Read Policy
+      tags:
+      - system
   /v1/chat/completions:
     post:
       description: 'OpenAI-compatible chat completions with memory augmentation.
@@ -6882,6 +6935,29 @@ paths:
       summary: List Models
       tags:
       - chat
+  /v1/web/search:
+    post:
+      description: 'Search the web through the configured provider; one audit row per call.
+
+
+        ``X-AuditTrace-Message-Id`` and ``X-Session-Id`` tie the row to the console turn that
+
+        asked for it. The answer carries the results, the pages read (by hash) and
+
+        ``model_context``, the exact text the console gives the model.'
+      operationId: web_search_v1_web_search_post
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+      security:
+      - audittrace-oauth2:
+        - audittrace:web_search
+      summary: Web Search
+      tags:
+      - web-search
 tags:
 - description: 'OpenAI-compatible chat completions proxy. The default POST shape is intentionally permissive (raw dict pass-through)
     per ADR-024 to preserve unknown tool-calling fields. Memory augmentation is merged into the system message; an opt-in

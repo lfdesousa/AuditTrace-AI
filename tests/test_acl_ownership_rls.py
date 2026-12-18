@@ -1091,6 +1091,8 @@ _INTERACTIONS_MIGRATION_FILES: tuple[str, ...] = (
     "041_console_evidence_correlation_and_recall_matches.py",
     # IMAGES-AUDITED: the ORM row now carries ``output_media`` (migration 042).
     "042_add_interactions_output_media.py",
+    # WEB-SEARCH-AUDITED: the ORM row now carries ``web_search`` (migration 043).
+    "043_add_interactions_web_search.py",
 )
 
 

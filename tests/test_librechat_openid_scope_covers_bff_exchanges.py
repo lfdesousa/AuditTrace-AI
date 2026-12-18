@@ -76,10 +76,12 @@ class TestDerivedExchangeScopes:
         # (LC10A-CHAT-EXCHANGE-SCOPE) and the evidence proxy's single scope with
         # bff/console_evidence_scopes.py (CONSOLE-AUDIT-EVIDENCE, ADDENDUM-A7 C2):
         # pinned by equality, so no other audittrace:* scope (admin, context) can
-        # ever join silently.
+        # ever join silently. The web search proxy's single scope joined with
+        # bff/web_search_scopes.py (B6 WEB-SEARCH-AUDITED).
         assert {s for s in scopes if s.startswith("audittrace:")} == {
             "audittrace:query",
             "audittrace:audit",
+            "audittrace:web_search",
         }
         assert not any(s.startswith("memory:corpus") for s in scopes)
 

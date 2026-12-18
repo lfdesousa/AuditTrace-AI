@@ -528,10 +528,28 @@ MEMORY_ACL_WRITE_SCOPES=(
   "memory:acl:write"
 )
 
+# B6 WEB-SEARCH-AUDITED -- the audited web search scope (POST /v1/web/search).
+# Bound as DEFAULT to audittrace-librechat (the console pre-checks it before any
+# exchange); the search exchange audience below gets it as its only default.
+# Never bound to audittrace-restricted (SC-09).
+SRCH_SCOPES=(
+  "audittrace:web_search"
+)
+
+# Operator ruling 2026-12-17: the scope is ALSO bound as OPTIONAL to the device-flow
+# client audittrace-opencode, so a login that asks for it (AUDITTRACE_EXTRA_SCOPES)
+# actually receives it; Keycloak silently drops a requested scope the client does not
+# offer. Its own array and bind loop (not SCOPES / CLIENT_KIND, which also fan out to
+# audittrace-webui and admin-client), so an edit to either cannot widen it. Never
+# audittrace-restricted (SC-09), audittrace-webui, audittrace-curator or admin-client.
+SRCH_OPENCODE_OPTIONAL_SCOPES=(
+  "audittrace:web_search"
+)
+
 # ----- Ensure each scope exists -----
 declare -A SCOPE_ID
 ACL_E2E_STAGE="scope-ensure"
-for SCOPE in "${SCOPES[@]}" "${CORPUS_SCOPES[@]}" "${MEMORY_SESSION_WRITE_SCOPES[@]}" "${MEMORY_SESSION_READ_SCOPES[@]}" "${MEMORY_CONVERSATIONS_WRITE_SCOPES[@]}" "${MEMORY_CONVERSATIONS_READ_SCOPES[@]}" "${MEMORY_PRESETS_WRITE_SCOPES[@]}" "${MEMORY_PRESETS_READ_SCOPES[@]}" "${MEMORY_PROMPTS_WRITE_SCOPES[@]}" "${MEMORY_PROMPTS_READ_SCOPES[@]}" "${MEMORY_CHAT_PROJECTS_WRITE_SCOPES[@]}" "${MEMORY_CHAT_PROJECTS_READ_SCOPES[@]}" "${MEMORY_FILES_WRITE_SCOPES[@]}" "${MEMORY_FILES_READ_SCOPES[@]}" "${MEMORY_AGENTS_WRITE_SCOPES[@]}" "${MEMORY_AGENTS_READ_SCOPES[@]}" "${MEMORY_CONVERSATION_TAGS_WRITE_SCOPES[@]}" "${MEMORY_CONVERSATION_TAGS_READ_SCOPES[@]}" "${MEMORY_TOOL_FAVORITES_WRITE_SCOPES[@]}" "${MEMORY_TOOL_FAVORITES_READ_SCOPES[@]}" "${MEMORY_ACL_READ_SCOPES[@]}" "${MEMORY_ACL_WRITE_SCOPES[@]}"; do
+for SCOPE in "${SCOPES[@]}" "${CORPUS_SCOPES[@]}" "${MEMORY_SESSION_WRITE_SCOPES[@]}" "${MEMORY_SESSION_READ_SCOPES[@]}" "${MEMORY_CONVERSATIONS_WRITE_SCOPES[@]}" "${MEMORY_CONVERSATIONS_READ_SCOPES[@]}" "${MEMORY_PRESETS_WRITE_SCOPES[@]}" "${MEMORY_PRESETS_READ_SCOPES[@]}" "${MEMORY_PROMPTS_WRITE_SCOPES[@]}" "${MEMORY_PROMPTS_READ_SCOPES[@]}" "${MEMORY_CHAT_PROJECTS_WRITE_SCOPES[@]}" "${MEMORY_CHAT_PROJECTS_READ_SCOPES[@]}" "${MEMORY_FILES_WRITE_SCOPES[@]}" "${MEMORY_FILES_READ_SCOPES[@]}" "${MEMORY_AGENTS_WRITE_SCOPES[@]}" "${MEMORY_AGENTS_READ_SCOPES[@]}" "${MEMORY_CONVERSATION_TAGS_WRITE_SCOPES[@]}" "${MEMORY_CONVERSATION_TAGS_READ_SCOPES[@]}" "${MEMORY_TOOL_FAVORITES_WRITE_SCOPES[@]}" "${MEMORY_TOOL_FAVORITES_READ_SCOPES[@]}" "${MEMORY_ACL_READ_SCOPES[@]}" "${MEMORY_ACL_WRITE_SCOPES[@]}" "${SRCH_SCOPES[@]}"; do
   EXISTING=$(acl_e2e_kc get client-scopes -r "${REALM}" \
                --fields id,name --format csv --noquotes 2>/dev/null \
              | awk -F, -v n="${SCOPE}" '$2 == n {print $1; exit}')
@@ -777,6 +795,20 @@ done
 echo "▶ binding console-acl write scope to client audittrace-librechat (optional)..."
 for SCOPE in "${MEMORY_ACL_WRITE_SCOPES[@]}"; do
   bind_scope "audittrace-librechat" "${SCOPE}" "optional"
+done
+
+# ----- Bind the web search scope (B6 WEB-SEARCH-AUDITED) -----
+# audittrace-librechat only, as DEFAULT; never to audittrace-restricted (SC-09).
+echo "▶ binding web search scope to client audittrace-librechat (default)..."
+for SCOPE in "${SRCH_SCOPES[@]}"; do
+  bind_scope "audittrace-librechat" "${SCOPE}" "default"
+done
+
+# ----- Bind the web search scope to the device-flow client (operator ruling 2026-12-17) -----
+# audittrace-opencode only, as OPTIONAL; own loop, see SRCH_OPENCODE_OPTIONAL_SCOPES.
+echo "▶ binding web search scope to client audittrace-opencode (optional)..."
+for SCOPE in "${SRCH_OPENCODE_OPTIONAL_SCOPES[@]}"; do
+  bind_scope "audittrace-opencode" "${SCOPE}" "optional"
 done
 
 # ----- ACL WU-2c: the dedicated E2E-only device-flow client (audittrace-acl-e2e) -----
@@ -1870,6 +1902,192 @@ for SCOPE in "${EVID_AUD_DEFAULT_SCOPES[@]}"; do
 done
 evid_aud_verify "${EVID_AUD_UUID}"
 
+# ----- B6 WEB-SEARCH-AUDITED: the web search token-exchange audience client (audittrace-librechat-search) -----
+# The BFF's web search proxy exchanges to THIS client (bff/web_search_scopes.py):
+# a public client with every flow off whose only DEFAULT scope is audittrace:web_search
+# and which has no optional scope, so Keycloak's legacy token exchange grants
+# exactly that and nothing else (bff/exchange.py). Same shape as the chat audience
+# above, copied layer for layer. Created on an existing realm
+# (realm-audittrace.json only imports on the first run), never by hand.
+# Idempotent: an existing client is verified, never `kcadm update`d; any drift
+# fails closed via the Job's shared `acl_e2e_fail` reporter. The pinned JSON below
+# is byte-identical in scripts/setup-memory-scopes.sh and the chart ConfigMap
+# (parity-guarded). Step 4d below authorizes the BFF to exchange for it.
+SRCH_AUD_CLIENT_ID="audittrace-librechat-search"
+SRCH_AUD_CLIENT_JSON='{"clientId":"audittrace-librechat-search","description":"Token-exchange audience for the audited web search (B6 WEB-SEARCH-AUDITED). No flow of its own: its only DEFAULT scope is audittrace:web_search (bff/web_search_scopes.py), so an exchange to this audience grants exactly that and nothing else.","enabled":true,"protocol":"openid-connect","publicClient":true,"standardFlowEnabled":false,"directAccessGrantsEnabled":false,"implicitFlowEnabled":false,"serviceAccountsEnabled":false,"fullScopeAllowed":false,"attributes":{"token-exchange.authorized-source-client":"audittrace-librechat-bff"},"defaultClientScopes":["audittrace:web_search"],"optionalClientScopes":[],"protocolMappers":[{"name":"aud-audittrace-server","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.custom.audience":"audittrace-server","id.token.claim":"false","access.token.claim":"true"}}]}'
+SRCH_AUD_DEFAULT_SCOPES=("audittrace:web_search")
+ACL_E2E_STAGE="pre-step:init"
+
+# Whitespace-stripped JSON of one kcadm GET.
+srch_aud_compact() {
+  local raw
+  raw=$(acl_e2e_kc get "$1" -r "${REALM}") || acl_e2e_fail read-failed "cannot read the web search audience client"
+  echo "${raw//[[:space:]]/}"
+}
+
+# Names of the web search audience client's default|optional scopes, one per line.
+srch_aud_scope_names() {
+  local out line
+  out=$(acl_e2e_kc get "clients/$1/$2-client-scopes" -r "${REALM}" \
+          --fields name --format csv --noquotes) \
+    || acl_e2e_fail read-failed "cannot read the $2 scopes of the web search audience client"
+  while IFS= read -r line; do
+    line="${line//\"/}"
+    [[ -n "${line}" ]] && echo "${line}"
+  done <<< "${out}"
+  return 0
+}
+
+srch_aud_in_default_set() {
+  local want
+  for want in "${SRCH_AUD_DEFAULT_SCOPES[@]}"; do
+    [[ "$1" == "${want}" ]] && return 0
+  done
+  return 1
+}
+
+# audittrace:web_search is a REALM-defined client scope (never created by this
+# script), so its id is resolved from the live realm; an absent one fails closed.
+srch_aud_resolve_scope() {
+  local name="$1" found="" csv sid sname
+  [[ -n "${SCOPE_ID[${name}]:-}" ]] && return 0
+  # Pure bash (no awk in this image): list first so a kcadm failure reaches
+  # the read-failed branch directly, then take the FIRST row whose 2nd CSV
+  # field equals the name exactly (a prefix of another name never matches).
+  csv=$(acl_e2e_kc get client-scopes -r "${REALM}" \
+          --fields id,name --format csv --noquotes) \
+    || acl_e2e_fail read-failed "cannot list the realm client scopes (web search audience client)"
+  while IFS=, read -r sid sname _; do
+    if [[ "${sname}" == "${name}" ]]; then
+      found="${sid}"
+      break
+    fi
+  done <<< "${csv}"
+  [[ -n "${found}" ]] \
+    || acl_e2e_fail id-unresolvable "a pinned web search audience client scope is absent from the realm"
+  SCOPE_ID["${name}"]="${found}"
+}
+
+# Remove every default/optional scope NOT in the pinned set (Keycloak may add
+# realm-default scopes on create): default keeps audittrace:web_search, optional
+# keeps none.
+srch_aud_strip_scopes() {
+  local uuid="$1" kind out sid sname keep
+  ACL_E2E_STAGE="strip"
+  for kind in "default" "optional"; do
+    out=$(acl_e2e_kc get "clients/${uuid}/${kind}-client-scopes" -r "${REALM}" \
+            --fields id,name --format csv --noquotes) \
+      || acl_e2e_fail strip-list-failed "cannot list ${kind} scopes (web search audience client)"
+    while IFS=, read -r sid sname; do
+      sid="${sid//\"/}"; sname="${sname//\"/}"
+      [[ -z "${sid}" ]] && continue
+      keep=0
+      if [[ "${kind}" == "default" ]] && srch_aud_in_default_set "${sname}"; then
+        keep=1
+      fi
+      if [[ "${keep}" -eq 0 ]]; then
+        acl_e2e_kc delete "clients/${uuid}/${kind}-client-scopes/${sid}" \
+          -r "${REALM}" >/dev/null \
+          || acl_e2e_fail strip-delete-failed "could not strip unpinned ${kind} scope (web search audience client)"
+        echo "  ✓ ${SRCH_AUD_CLIENT_ID}: stripped unpinned ${kind} scope ${sname}"
+      fi
+    done <<< "${out}"
+  done
+}
+
+# VERIFY (equality on the compared keys): every flow off, fullScopeAllowed
+# false, the authorized-source-client attribute, the default scopes EXACTLY the
+# audittrace:web_search alone, NO optional scope, and exactly one protocol mapper (the audience
+# mapper). Any difference -> exit non-zero with a closed-vocabulary diff (counts
+# and shapes, never a byte of the response).
+srch_aud_verify() {
+  local uuid="$1" diffs="" compact item name names n=0 unexpected=0
+  ACL_E2E_STAGE="verify-client"
+  compact=$(srch_aud_compact "clients/${uuid}") \
+    || acl_e2e_fail read-failed "cannot read the web search audience client"
+  for item in \
+      '"clientId":"audittrace-librechat-search"' '"publicClient":true' \
+      '"standardFlowEnabled":false' '"directAccessGrantsEnabled":false' \
+      '"implicitFlowEnabled":false' '"serviceAccountsEnabled":false' \
+      '"fullScopeAllowed":false' \
+      '"token-exchange.authorized-source-client":"audittrace-librechat-bff"'; do
+    [[ "${compact}" == *"${item}"* ]] || diffs+=" missing:${item}"
+  done
+  ACL_E2E_STAGE="verify-default-scopes"
+  names=$(srch_aud_scope_names "${uuid}" default) \
+    || acl_e2e_fail read-failed "cannot read default scopes (web search audience client)"
+  while IFS= read -r name; do
+    [[ -z "${name}" ]] && continue
+    n=$((n + 1))
+    srch_aud_in_default_set "${name}" || unexpected=$((unexpected + 1))
+  done <<< "${names}"
+  [[ "${unexpected}" -eq 0 ]] || diffs+=" unexpected-default-scope:count=${unexpected}"
+  [[ "${n}" -eq "${#SRCH_AUD_DEFAULT_SCOPES[@]}" ]] || diffs+=" default-scope-count:${n}"
+  ACL_E2E_STAGE="verify-optional-scopes"
+  names=$(srch_aud_scope_names "${uuid}" optional) \
+    || acl_e2e_fail read-failed "cannot read optional scopes (web search audience client)"
+  n=0
+  while IFS= read -r name; do
+    [[ -z "${name}" ]] && continue
+    n=$((n + 1))
+  done <<< "${names}"
+  [[ "${n}" -eq 0 ]] || diffs+=" unexpected-optional-scope:count=${n}"
+  ACL_E2E_STAGE="verify-mappers"
+  names=$(acl_e2e_kc get "clients/${uuid}/protocol-mappers/models" -r "${REALM}" \
+            --fields name --format csv --noquotes) \
+    || acl_e2e_fail read-failed "cannot read protocol mappers (web search audience client)"
+  n=0
+  unexpected=0
+  while IFS= read -r name; do
+    name="${name//\"/}"
+    [[ -z "${name}" ]] && continue
+    n=$((n + 1))
+    [[ "${name}" == "aud-audittrace-server" ]] || unexpected=$((unexpected + 1))
+  done <<< "${names}"
+  [[ "${unexpected}" -eq 0 ]] || diffs+=" unexpected-mapper:count=${unexpected}"
+  [[ "${n}" -eq 1 ]] || diffs+=" mapper-count:${n}"
+  if [[ "${#diffs}" -gt 0 ]]; then
+    acl_e2e_fail drift "drift from the pinned client (fail closed, no kcadm update):${diffs} (web search audience client)"
+  fi
+  echo "  ✓ ${SRCH_AUD_CLIENT_ID}: verified equal to the pinned block"
+}
+
+srch_aud_lookup() {
+  local out
+  out=$(acl_e2e_kc get clients -r "${REALM}" -q "clientId=${SRCH_AUD_CLIENT_ID}" \
+          --fields id,clientId --format csv --noquotes) \
+    || acl_e2e_fail lookup-failed "client lookup failed (web search audience client)"
+  echo "${out//\"/}"
+}
+
+echo "▶ ensuring the web search token-exchange audience client ${SRCH_AUD_CLIENT_ID}..."
+ACL_E2E_STAGE="lookup"
+SRCH_AUD_FOUND=$(srch_aud_lookup) || acl_e2e_fail lookup-failed "client lookup failed (web search audience client)"
+if [[ -z "${SRCH_AUD_FOUND//[[:space:]]/}" ]]; then
+  ACL_E2E_STAGE="create"
+  printf '%s' "${SRCH_AUD_CLIENT_JSON}" | acl_e2e_kc create clients -r "${REALM}" -f - >/dev/null \
+    || acl_e2e_fail create-failed "create failed (web search audience client)"
+  echo "  ✓ ${SRCH_AUD_CLIENT_ID}: created"
+  ACL_E2E_STAGE="lookup"
+  SRCH_AUD_UUID=$(srch_aud_lookup) || acl_e2e_fail lookup-failed "client lookup failed (web search audience client)"
+  SRCH_AUD_UUID="${SRCH_AUD_UUID%%,*}"
+  [[ -n "${SRCH_AUD_UUID}" ]] || acl_e2e_fail id-unresolvable "created but id not resolvable (web search audience client)"
+else
+  [[ "$(echo "${SRCH_AUD_FOUND}" | grep -c .)" -eq 1 ]] \
+    || acl_e2e_fail ambiguous-match "more than one client matches (refusing) (web search audience client)"
+  SRCH_AUD_UUID="${SRCH_AUD_FOUND%%,*}"
+fi
+# Strip then bind on EVERY run (both are idempotent): a client created by the
+# realm import, by an earlier run, or by hand converges to exactly the one
+# defaults, and the verify below then pins the result.
+srch_aud_strip_scopes "${SRCH_AUD_UUID}"
+ACL_E2E_STAGE="bind"
+for SCOPE in "${SRCH_AUD_DEFAULT_SCOPES[@]}"; do
+  srch_aud_resolve_scope "${SCOPE}"
+  bind_scope "${SRCH_AUD_CLIENT_ID}" "${SCOPE}" "default"
+done
+srch_aud_verify "${SRCH_AUD_UUID}"
+
 # ----- User-identity protocol mappers -----
 # Without these, JWTs from user-facing clients lack `preferred_username`,
 # `email`, `name` etc. — only a bare UUID `sub`. Found in PR A's
@@ -2035,5 +2253,31 @@ echo "  ✓ token-exchange permission id (evidence audience): ${TOKEN_EXCHANGE_E
 acl_e2e_kc update "clients/${REALM_MGMT_UUID}/authz/resource-server/permission/scope/${TOKEN_EXCHANGE_EVIDENCE_PERM_ID}" \
   -r "${REALM}" -s "policies=[\"${TOKEN_EXCHANGE_POLICY_ID}\"]" >/dev/null
 echo "  ✓ ${TOKEN_EXCHANGE_SOURCE_CLIENT} authorized to exchange for ${TOKEN_EXCHANGE_EVIDENCE_TARGET_CLIENT}"
+
+# ── Step 4d: authorize the same exchange for the WEB SEARCH audience (B6 WEB-SEARCH-AUDITED) ──
+# The web search proxy exchanges to `audittrace-librechat-search`, a THIRD target
+# of the same source client. Same three idempotent kcadm calls as Step 4b, the same
+# Client policy (TOKEN_EXCHANGE_POLICY_ID, resolved above) attached to the
+# web search client's own token-exchange scope-permission. Without it the exchange
+# answers `access_denied` and the web search route answers 502 (no fallback audience).
+TOKEN_EXCHANGE_SEARCH_TARGET_CLIENT="audittrace-librechat-search"
+echo "▶ authorizing ${TOKEN_EXCHANGE_SOURCE_CLIENT} to exchange for ${TOKEN_EXCHANGE_SEARCH_TARGET_CLIENT}..."
+ACL_E2E_STAGE="token-exchange-search"
+if ! SEARCH_TARGET_UUID=$(find_client_id "${TOKEN_EXCHANGE_SEARCH_TARGET_CLIENT}"); then
+  echo "❌ target client ${TOKEN_EXCHANGE_SEARCH_TARGET_CLIENT} not found — cannot authorize exchange." >&2
+  exit 1
+fi
+acl_e2e_kc update "clients/${SEARCH_TARGET_UUID}/management/permissions" \
+  -r "${REALM}" -s enabled=true >/dev/null
+TOKEN_EXCHANGE_SEARCH_PERM_ID=$(acl_e2e_kc get "clients/${SEARCH_TARGET_UUID}/management/permissions" -r "${REALM}" \
+  | grep '"token-exchange"' | sed -E 's/.*"token-exchange" *: *"([^"]+)".*/\1/')
+if [[ -z "${TOKEN_EXCHANGE_SEARCH_PERM_ID}" ]]; then
+  echo "❌ could not resolve the token-exchange scope-permission id for ${TOKEN_EXCHANGE_SEARCH_TARGET_CLIENT}." >&2
+  exit 1
+fi
+echo "  ✓ token-exchange permission id (web search audience): ${TOKEN_EXCHANGE_SEARCH_PERM_ID}"
+acl_e2e_kc update "clients/${REALM_MGMT_UUID}/authz/resource-server/permission/scope/${TOKEN_EXCHANGE_SEARCH_PERM_ID}" \
+  -r "${REALM}" -s "policies=[\"${TOKEN_EXCHANGE_POLICY_ID}\"]" >/dev/null
+echo "  ✓ ${TOKEN_EXCHANGE_SOURCE_CLIENT} authorized to exchange for ${TOKEN_EXCHANGE_SEARCH_TARGET_CLIENT}"
 
 echo "✅ memory-scopes provisioning complete."

@@ -210,13 +210,26 @@ from bff.memory_proxy import MemoryProxyError, proxy_memory_request
 from bff.memory_scopes import MEMORY_SCOPE_STRING
 from bff.message_id import is_valid_message_id
 from bff.path_guard import PathGuard
-from bff.proxy import ProxyError, proxy_chat_completions, proxy_images_generations
+from bff.proxy import (
+    ProxyError,
+    proxy_chat_completions,
+    proxy_images_generations,
+    proxy_web_search,
+)
 from bff.route_refusals import (
     NOT_FOUND,
     framework_error,
     refuse_route,
     respond,
     route_last_resort,
+)
+from bff.web_search_caller_scope import (
+    missing_web_search_scopes,
+    web_search_insufficient_scope_response,
+)
+from bff.web_search_scopes import (
+    WEB_SEARCH_SCOPE_CEILING,
+    WEB_SEARCH_SCOPE_STRING,
 )
 
 logger = logging.getLogger(__name__)
@@ -459,6 +472,92 @@ def create_app() -> FastAPI:
                     sub=inbound_sub,
                     cause=exc,
                     route="images",
+                ),
+                request,
+            )
+
+    @app.post("/v1/web/search", response_model=None)
+    @last_resort_for("web_search")
+    async def web_search(
+        request: Request,
+        settings: Settings = Depends(get_settings),
+        http_client: httpx.AsyncClient = Depends(get_http_client),
+    ) -> StreamingResponse | JSONResponse:
+        """The console's audited web search route (B6 WEB-SEARCH-AUDITED).
+
+        The image route's pattern, step by step: validate the inbound token, pre-check
+        the caller's own scope (403 BEFORE any exchange), exchange for exactly
+        ``audittrace:web_search`` from the dedicated search audience, then proxy the
+        body unchanged to the memory server's ``/v1/web/search`` with the console ids.
+        A refusal is recorded as ``route == "web_search"``.
+        """
+        token = _extract_bearer_token(request.headers.get("authorization"))
+        try:
+            claims = await validate_inbound_token(token, settings, http_client)
+        except InboundTokenError as exc:
+            return refuse(
+                for_inbound_failure(exc.failure),
+                request.headers,
+                sub=None,
+                cause=exc,
+                route="web_search",
+            )
+        assert token is not None  # validate_inbound_token raises for a falsy token
+        inbound_sub = claims["sub"]
+        request.state.verified_sub = inbound_sub  # for the last resort's event
+        refusal_record.arm(
+            request, http_client, settings, token, inbound_sub, route="web_search"
+        )
+        inbound_scopes = frozenset(str(claims.get("scope", "")).split())
+        missing = missing_web_search_scopes(inbound_scopes)
+        if missing:
+            return refusal_record.attach(
+                web_search_insufficient_scope_response(inbound_sub, missing),
+                request,
+            )
+        try:
+            minted_token = await exchange_token(
+                token,
+                inbound_sub,
+                settings,
+                http_client,
+                requested_scope=WEB_SEARCH_SCOPE_STRING,
+                audience=settings.web_search_exchange_audience,
+                scope_ceiling=WEB_SEARCH_SCOPE_CEILING
+                & (inbound_scopes | OIDC_PROTOCOL_SCOPES),
+            )
+        except TokenExchangeError as exc:
+            return refusal_record.attach(
+                refuse(
+                    for_exchange_failure(exc.failure),
+                    request.headers,
+                    sub=inbound_sub,
+                    cause=exc,
+                    route="web_search",
+                ),
+                request,
+            )
+
+        raw_body = await request.body()
+        content_type = request.headers.get("content-type", "application/json")
+        try:
+            return await proxy_web_search(
+                raw_body,
+                content_type,
+                minted_token,
+                settings,
+                http_client,
+                session_id=request.headers.get("x-session-id"),
+                message_id=request.headers.get("x-audittrace-message-id"),
+            )
+        except ProxyError as exc:
+            return refusal_record.attach(
+                refuse(
+                    UPSTREAM_UNAVAILABLE,
+                    request.headers,
+                    sub=inbound_sub,
+                    cause=exc,
+                    route="web_search",
                 ),
                 request,
             )

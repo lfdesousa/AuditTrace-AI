@@ -1,0 +1,63 @@
+{{- if and .Values.webSearch.enabled (eq .Values.webSearch.provider "searxng") .Values.webSearch.searxng.enabled }}
+# B6 WEB-SEARCH-AUDITED -- SearXNG: ingress from the memory server only; egress exactly the
+# fetcher's three rules (public IPv4 on TCP 443 minus the deny list, kube-dns, istiod). Which
+# public hosts it may NAME is the Sidecar's REGISTRY_ONLY plus the engineHosts ServiceEntries;
+# a NetworkPolicy cannot name a host.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-searxng
+  labels:
+    {{- include "audittrace.labels" . | nindent 4 }}
+    app.kubernetes.io/component: searxng
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: searxng
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: memory-server
+      ports:
+        - protocol: TCP
+          port: {{ .Values.webSearch.searxng.port }}
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- range .Values.webSearch.fetcher.deniedCidrs }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+          podSelector:
+            matchLabels:
+              app: istiod
+      ports:
+        - protocol: TCP
+          port: 15012
+{{- end }}

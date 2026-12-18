@@ -1,0 +1,43 @@
+meta {
+  name: PUT /system/web-search/read-policy (engine outside the ceiling)
+  type: http
+  seq: 7
+}
+
+put {
+  url: {{baseUrl}}/system/web-search/read-policy
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "schema": 1,
+    "read_pages": true,
+    "hosts": ["en.wikipedia.org"],
+    "engines": ["audittrace-no-such-engine"]
+  }
+}
+
+tests {
+  test("exactly 400 with web_search_engine_not_supported, nothing stored", function() {
+    expect(res.getStatus()).to.equal(400);
+    const body = res.getBody();
+    expect(body.error.code).to.equal("web_search_engine_not_supported");
+    expect(body.error.type).to.equal("invalid_request_error");
+    expect(body.error.param).to.equal("engines");
+    expect(body.error.status).to.equal(400);
+  });
+}
+
+docs {
+  B6 ADDENDUM-4. Needs `audittrace:admin`, which needs BOTH `AUDITTRACE_EXTRA_SCOPES="audittrace:admin" scripts/audittrace-login` AND the realm role `audittrace-admin` on the user: without the role Keycloak issues a token without the scope and the PUT answers 403. A well-formed selection that
+  names an engine outside the deployment's ceiling is exactly 400
+  `web_search_engine_not_supported` with `param` `engines`; the message names the allowed
+  engines. It leaves one failed `policy_change` row (read by its `failure_class`: the
+  document was refused before anything was stored) and the policy in force is unchanged.
+}

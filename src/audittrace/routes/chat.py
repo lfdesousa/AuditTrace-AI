@@ -567,6 +567,7 @@ async def _persist_interaction(
     client_message_id: str | None = None,
     event_class: str | None = None,
     output_media: str | None = None,
+    web_search: str | None = None,
 ) -> int | None:
     """Persist a question/answer pair to PostgreSQL ``interactions``.
 
@@ -598,6 +599,9 @@ async def _persist_interaction(
     ``routes/images.py`` only; every chat call site leaves both at ``None``, which hashes
     exactly as before (``event_class`` is in the 16-name tuple as ``null``;
     ``output_media`` is optional and absent when ``None``).
+
+    B6 WEB-SEARCH-AUDITED: ``web_search`` (migration 043) is written by
+    ``routes/web_search*.py`` only and, like ``output_media``, is hashed only when set.
     """
     try:
         if client_message_id is None:
@@ -640,6 +644,8 @@ async def _persist_interaction(
                 # ``output_media`` (migration 042) only when set.
                 "event_class": event_class,
                 "output_media": output_media,
+                # B6 (migration 043): only when set.
+                "web_search": web_search,
             }
             record = InteractionRecord(
                 **_fields,

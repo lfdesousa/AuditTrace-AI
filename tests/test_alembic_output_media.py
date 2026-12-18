@@ -54,6 +54,14 @@ def _migrate(engine: Engine, step: str) -> None:
             command.downgrade(cfg, step)
 
 
+def _at_042(engine: Engine) -> None:
+    """Head is 043 (B6); the 042 guard is exercised from the 042 state (043 has no search
+    rows here, so its own guard passes and SQLite's non-transactional DDL cannot blur the
+    column set this file asserts)."""
+    _migrate(engine, "head")
+    _migrate(engine, REVISION)
+
+
 def _columns(engine: Engine) -> set[str]:
     with engine.connect() as conn:
         return {c["name"] for c in inspect(conn).get_columns("interactions")}
@@ -63,9 +71,13 @@ def test_the_revision_id_is_the_documented_sha256_prefix() -> None:
     assert hashlib.sha256(SEED.encode()).hexdigest()[:12] == REVISION
 
 
-def test_042_is_the_single_head_on_041() -> None:
+def test_042_is_on_041_and_043_is_the_single_head_on_it() -> None:
     script = ScriptDirectory.from_config(_cfg())
-    assert script.get_heads() == [REVISION]
+    assert script.get_heads() == [
+        "40953f3f6624"
+    ]  # 043 (B6), see test_alembic_web_search.py
+    child = script.get_revision("40953f3f6624")
+    assert child is not None and child.down_revision == REVISION
     module = importlib.import_module(MODULE)
     assert (module.revision, module.down_revision) == (REVISION, REV_041)
 
@@ -82,35 +94,35 @@ def test_upgrade_adds_one_nullable_column(engine: Engine) -> None:
 
 
 def test_downgrade_refuses_while_a_row_records_an_image(engine: Engine) -> None:
-    _migrate(engine, "head")
+    _at_042(engine)
     with engine.begin() as conn:
         conn.execute(INSERT, {"media": None})
         conn.execute(INSERT, {"media": MEDIA})
     before = _columns(engine)
     with pytest.raises(RuntimeError, match=r"output_media.*\b1 row"):
-        _migrate(engine, "-1")
+        _migrate(engine, REV_041)
     assert _columns(engine) == before and "output_media" in before
 
 
 def test_downgrade_drops_the_column_when_no_row_records_an_image(
     engine: Engine,
 ) -> None:
-    _migrate(engine, "head")
+    _at_042(engine)
     with engine.begin() as conn:
         conn.execute(INSERT, {"media": None})
-    _migrate(engine, "-1")
+    _migrate(engine, REV_041)
     assert "output_media" not in _columns(engine)
     with engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM interactions")).scalar_one() == 1
 
 
 def test_the_refusal_says_what_would_be_lost(engine: Engine) -> None:
-    _migrate(engine, "head")
+    _at_042(engine)
     with engine.begin() as conn:
         conn.execute(INSERT, {"media": MEDIA})
         conn.execute(INSERT, {"media": MEDIA})
     with pytest.raises(RuntimeError, match=r"2 rows record an image.*content_hash"):
-        _migrate(engine, "-1")
+        _migrate(engine, REV_041)
 
 
 def test_an_offline_downgrade_refuses_and_emits_no_drop(

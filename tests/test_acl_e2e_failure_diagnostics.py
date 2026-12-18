@@ -2278,6 +2278,14 @@ _ALLOWED_FAIL_HOMES = (
     "evid_aud_scope_names",
     "evid_aud_strip_scopes",
     "evid_aud_verify",
+    # B6 WEB-SEARCH-AUDITED: the web search audience client's helpers (a copy of the
+    # evidence audience's, same shape, same rules).
+    "srch_aud_compact",
+    "srch_aud_lookup",
+    "srch_aud_resolve_scope",
+    "srch_aud_scope_names",
+    "srch_aud_strip_scopes",
+    "srch_aud_verify",
 )
 
 
@@ -4309,61 +4317,68 @@ class TestRunFullWholeScriptCoverage:
             # LC10A-CHAT-EXCHANGE-SCOPE: every row before the chat audience
             # block moved by +2 (a two-line comment correction above it);
             # the rows after it moved by the block as well.
+            # B6 WEB-SEARCH-AUDITED: the web search scope array (+8 before the first rows) and
+            # the search audience client block with its Step 4d (+15 for every row after the
+            # bind loop, two new rows): (2001, 2003) is the audience's resolve-scope list call,
+            # a defensive fallback never reached in a RunFull state because the scope is
+            # resolved and cached by the ensure-loop first (exercised by
+            # tests/test_search_audience_hook.py, which runs the block alone); (2033, 2035) is
+            # its strip delete (same reason as the evidence audience's).
+            # B6 #513 (web search scope bound OPTIONAL to audittrace-opencode): a 10-line
+            # array before the first rows and a 7-line bind loop before the rest, so every row
+            # moved by +10 (before the loop) or +17 (after it); no new unreached row, the new
+            # bind is reached by every RunFull state.
             expected_unreached = {
-                (562, 563),
-                (609, 611),
-                (904, 906),
+                (580, 581),
+                (627, 629),
+                (936, 938),
                 # ACL e2e mapper pin: the ACL client's narrow mapper reconcile update (only for the
                 # Keycloak-defaults shape; exercised by tests/test_acl_e2e_mapper_reconcile.py).
-                (1062, 1065),
-                1154,
-                (1209, 1210),
+                (1094, 1097),
+                1186,
+                (1241, 1242),
                 # LC-10a: the session E2E clone (same two named reasons as
                 # the acl rows above: nothing to strip in a RunFull state;
                 # the sunset delete runs only with enabled=false).
-                (1316, 1318),
+                (1348, 1350),
                 # LC-10a r6 step 2: the narrow mapper reconcile's update
                 # (only for the Keycloak-24-defaults shape; exercised by
                 # tests/test_session_e2e_mapper_reconcile.py).
-                (1478, 1481),
-                (1553, 1554),
+                (1510, 1513),
+                (1585, 1586),
                 # LC10A-CHAT-EXCHANGE-SCOPE: the chat audience client's strip
-                # delete (the created client's defaults equal the pinned set
-                # and the verify-existing state has nothing extra, so there is
-                # never anything to strip in a RunFull state; exercised by
+                # delete (never anything to strip in a RunFull state; exercised by
                 # tests/test_chat_audience_hook.py).
-                (1646, 1648),
-                # CONSOLE-AUDIT-EVIDENCE WU-C: the evidence audience client's strip
-                # delete (same reason as the chat audience's above; exercised by
-                # tests/test_evidence_audience_hook.py).
-                (1832, 1834),
-                # was (1818, 1819): shifted +186 by the evidence audience block
-                # (client block + Step 4c) inserted above it.
-                (2050, 2051),
-            }
-        else:
-            # LC10A-HOOK-AWK: rows after the session resolver moved +8, after the
-            # chat resolver +16 (pure-bash row scan replaces awk).
-            # (1193,1195)/(1430,1431): the LC-10a session E2E clone's strip
-            # delete and sunset delete (reasons as (834,836)/(1094,1095)).
-            # WU-P r7: +12 lines (the admin password rides a command group's stdin).
-            expected_unreached = {
-                (847, 849),
-                # ACL e2e mapper pin: the ACL client's narrow mapper reconcile update (exercised by
-                # tests/test_acl_e2e_mapper_reconcile.py).
-                (1005, 1008),
-                1097,
-                (1152, 1153),
-                (1259, 1261),
-                # LC-10a r6 step 2: the narrow mapper reconcile's update.
-                (1421, 1424),
-                (1496, 1497),
-                # LC10A-CHAT-EXCHANGE-SCOPE: the chat audience client's strip
-                # delete (reason as (1584,1586) of the ConfigMap site).
-                (1589, 1591),
+                (1678, 1680),
                 # CONSOLE-AUDIT-EVIDENCE WU-C: the evidence audience client's strip
                 # delete (same reason; exercised by tests/test_evidence_audience_hook.py).
-                (1775, 1777),
+                (1864, 1866),
+                (2018, 2020),
+                (2050, 2052),
+                (2268, 2269),
+            }
+        else:
+            # B6 #513: +17 for every row (the 10-line array and the 7-line bind loop both precede).
+            # B6 WEB-SEARCH-AUDITED: +15 for every row after the web search additions; the two
+            # new rows are the search audience's resolve-scope list call (2 lines: (1944, 1946))
+            # and its strip delete ((1976, 1978)), reasons as in the ConfigMap site.
+            expected_unreached = {
+                (879, 881),
+                # ACL e2e mapper pin: the ACL client's narrow mapper reconcile update (exercised by
+                # tests/test_acl_e2e_mapper_reconcile.py).
+                (1037, 1040),
+                1129,
+                (1184, 1185),
+                (1291, 1293),
+                # LC-10a r6 step 2: the narrow mapper reconcile's update.
+                (1453, 1456),
+                (1528, 1529),
+                # LC10A-CHAT-EXCHANGE-SCOPE: the chat audience client's strip delete.
+                (1621, 1623),
+                # CONSOLE-AUDIT-EVIDENCE WU-C: the evidence audience client's strip delete.
+                (1807, 1809),
+                (1961, 1963),
+                (1993, 1995),
             }
         # Named per range (line numbers re-measured after every edit
         # that shifts them — e.g. this round's R4/B3 production fixes;
