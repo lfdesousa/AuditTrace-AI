@@ -36,6 +36,7 @@ tests {
     const claims = JSON.parse(atob(pad(parts[1].replace(/-/g, "+").replace(/_/g, "/"))));
     const mySub = claims.sub;
     expect(mySub).to.be.a("string").and.not.equal("");
+    console.log("sub of the token sent (accessToken):", mySub);
     const rows = res.getBody().interactions;
     for (const row of rows) {
       expect(row.user_id).to.equal(mySub);
