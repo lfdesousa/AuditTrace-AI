@@ -29,6 +29,18 @@ tests {
     expect(body.total).to.be.a("number");
     expect(body.limit).to.equal(Number(bru.getEnvVar("auditLimit")));
   });
+  test("every row is the caller's own: user_id equals the sub of the token sent", function() {
+    const tok = bru.getEnvVar("accessToken");
+    const parts = tok.split(".");
+    const pad = (s) => s + "=".repeat((4 - s.length % 4) % 4);
+    const claims = JSON.parse(atob(pad(parts[1].replace(/-/g, "+").replace(/_/g, "/"))));
+    const mySub = claims.sub;
+    expect(mySub).to.be.a("string").and.not.equal("");
+    const rows = res.getBody().interactions;
+    for (const row of rows) {
+      expect(row.user_id).to.equal(mySub);
+    }
+  });
 }
 
 docs {

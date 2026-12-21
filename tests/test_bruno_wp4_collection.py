@@ -59,6 +59,8 @@ TOKEN_BY_FILE = {
     "12-userb-evidence-by-usera-interaction.bru": "tokenUserB",
     "13-restricted-evidence-by-message.bru": "tokenUserA",
     "14-restricted-evidence-by-interaction.bru": "tokenUserA",
+    "18-userb-audit-list.bru": "tokenUserB",
+    "19-userb-conversational-list.bru": "tokenUserB",
 }
 # expected single status per identity request (the curator write answers 404)
 STATUS_BY_FILE = {name: 200 for name in TOKEN_BY_FILE}

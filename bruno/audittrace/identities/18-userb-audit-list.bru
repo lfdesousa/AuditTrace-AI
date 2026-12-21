@@ -1,0 +1,62 @@
+meta {
+  name: GET /interactions — second user (B) lists its own audit rows
+  type: http
+  seq: 18
+}
+
+get {
+  url: {{baseUrl}}/interactions?limit={{auditLimit}}&since={{auditSince}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{tokenUserB}}
+}
+
+query {
+  limit: {{auditLimit}}
+  since: {{auditSince}}
+}
+
+tests {
+  test("returns 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("envelope shape", function() {
+    expect(res.getBody().interactions).to.be.an("array");
+  });
+  test("every row is user B's own: user_id equals the sub of the token sent", function() {
+    const tok = bru.getEnvVar("tokenUserB");
+    const parts = tok.split(".");
+    const pad = (s) => s + "=".repeat((4 - s.length % 4) % 4);
+    const claims = JSON.parse(atob(pad(parts[1].replace(/-/g, "+").replace(/_/g, "/"))));
+    const mySub = claims.sub;
+    expect(mySub).to.be.a("string").and.not.equal("");
+    const rows = res.getBody().interactions;
+    expect(rows.length).to.be.greaterThan(0);
+    for (const row of rows) {
+      expect(row.user_id).to.equal(mySub);
+    }
+  });
+}
+
+docs {
+  Reads the audit rows (`GET /interactions`, scope `audittrace:audit`) as the SECOND user, with
+  `{{tokenUserB}}`, so user B's own rows (an upload, a refused publish) can be read back as
+  evidence. The test decodes the `sub` of the token actually sent and requires every returned
+  row's `user_id` to equal it, so a list that ran as another identity is red.
+
+  The second user has written rows before this runs (a chat, an upload or a refused publish
+  under its own token); with no row the "at least one row" assertion fails on purpose, because
+  an empty list proves nothing.
+
+  Log the second user in with `scripts/audittrace-login --env-key tokenUserB` so the default
+  accessToken stays the operator. Reason: on 2026-12-20 a second-user login into the default
+  slot was flipped back to the operator mid-run, and an audit list silently ran as the wrong
+  identity. Restore nothing afterwards: `--env-key` writes only that variable, and
+  `scripts/audittrace-login --env-key tokenUserB --unset-env` removes it.
+
+  `limit` and `since` come from the environment (`auditLimit`, `auditSince`) and are
+  overridable per run.
+}
