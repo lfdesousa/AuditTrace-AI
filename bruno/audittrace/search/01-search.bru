@@ -23,11 +23,16 @@ body:json {
 }
 
 script:pre-request {
-  req.setBody({
+  const body = {
     query: bru.getEnvVar("searchQuery"),
     max_results: Number(bru.getEnvVar("searchMaxResults")),
     fetch_pages: Number(bru.getEnvVar("searchFetchPages"))
-  });
+  };
+  const language = bru.getEnvVar("searchLanguage");
+  if (language) {
+    body.language = language;
+  }
+  req.setBody(body);
 }
 
 tests {
@@ -64,8 +69,15 @@ docs {
   holds `audittrace:audit` (for 05) but NOT `audittrace:admin` (for 03/04/06/07, see their docs).
 
   Inputs (env vars, defaults in environments/*.bru): `searchQuery`, `searchMaxResults`,
-  `searchFetchPages`. Before the provider is configured the route answers 501
+  `searchFetchPages`, and the optional `searchLanguage`. Before the provider is configured the route answers 501
   `web_search_not_configured` (spec L1); that is a different outcome from this request's 200.
+
+  Language: the request body carries a `language` field only when `searchLanguage` is set and
+  non-empty (no environment file defines it, so the default request is unchanged). Run
+  `--env-var searchLanguage=fr` for French, `--env-var searchLanguage=en` for English. The server
+  accepts two lowercase letters with an optional region of two capitals (`fr`, `en`, `fr-CH`);
+  anything else (`FR`, `fra`, `fr_CH`) answers 400 with the param `language`. The engine receives
+  it as its search language (SearXNG `language`, the API provider `search_lang`).
 
   Stashes `searchInteractionId` and `searchTraceId` for 05 (read-back) and for Tempo/Loki.
   A page the read policy or the address guard refuses is NOT a failed call: the call is 200

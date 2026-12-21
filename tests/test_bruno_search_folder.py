@@ -34,6 +34,8 @@ from audittrace.routes.web_search import CONTRACT as SEARCH_CONTRACT
 from audittrace.routes.web_search_policy import ENGINE_NOT_SUPPORTED, INVALID
 from audittrace.server import create_app
 from audittrace.services.evidence.compose import CONTRACT as EVIDENCE_CONTRACT
+from audittrace.services.web_search.errors import WebSearchError
+from audittrace.services.web_search.request_validation import parse_request
 from tests._bruno_blocks import _block, _code_lines
 
 COLLECTION = Path(__file__).resolve().parent.parent / "bruno" / "audittrace"
@@ -277,3 +279,59 @@ def test_every_environment_defaults_the_variables(env: str, var: str) -> None:
 @pytest.mark.parametrize("name", sorted(REQUESTS))
 def test_no_request_carries_a_literal_token(name: str) -> None:
     assert not re.search(r"eyJ[A-Za-z0-9_-]{10,}", _text(name))
+
+
+# ---- the optional ``language`` field (decision 2026-12-20) -----------------------------
+#
+# Neuters (each alone turns a cell RED): send ``language`` unconditionally (drop the ``if``)
+# -> the guard cell; put ``language`` in the static ``body:json`` -> the default-body cell;
+# read another env var name -> the name cell; default ``searchLanguage`` to a value in an
+# environment file -> that env's cell; change the accepted pattern in the code so a
+# documented value is refused -> the docs-values cell; drop the accepted-values sentence
+# from the docs -> the docs cell.
+
+LANGUAGE_GUARD = [
+    'const language = bru.getEnvVar("searchLanguage");',
+    "if (language) {",
+    "body.language = language;",
+    "}",
+    "req.setBody(body);",
+]
+
+
+def test_the_search_sends_language_only_when_the_env_var_is_set_and_non_empty() -> None:
+    lines = _code_lines(SEARCH / "01-search.bru", "script:pre-request")
+    start = lines.index(LANGUAGE_GUARD[0])
+    assert lines[start : start + len(LANGUAGE_GUARD)] == LANGUAGE_GUARD
+    # the three always-present fields are built before the guard, in one object
+    assert lines[0] == "const body = {"
+    assert lines.count("body.language = language;") == 1
+
+
+def test_the_default_request_body_never_names_language() -> None:
+    text = _text("01-search.bru")
+    assert "language" not in _block(text, "body:json")
+    first = _code_lines(SEARCH / "01-search.bru", "script:pre-request")[:5]
+    assert not [ln for ln in first if "language" in ln and "body.language" not in ln]
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_no_environment_defaults_a_search_language(env: str) -> None:
+    """Unset (or empty) means omit: the default request stays byte-compatible."""
+    text = (COLLECTION / "environments" / f"{env}.bru").read_text()
+    vars_block = text.split("vars:secret", 1)[0]
+    assert not re.search(r"^  searchLanguage: \S", vars_block, re.M)
+
+
+def test_the_docs_name_the_variable_and_every_documented_value_is_accepted() -> None:
+    docs = " ".join(_block(_text("01-search.bru"), "docs").split())
+    assert "searchLanguage" in docs
+    assert "--env-var searchLanguage=fr" in docs
+    assert "fr-CH" in docs
+    for value in ("fr", "en", "fr-CH"):
+        assert parse_request({"query": "q", "language": value}).language == value
+    for bad in ("FR", "fra", "fr_CH", "fr-ch"):
+        with pytest.raises(WebSearchError) as err:
+            parse_request({"query": "q", "language": bad})
+        assert err.value.param == "language"
+    assert "answers 400 with the param `language`" in docs
