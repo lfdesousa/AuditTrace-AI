@@ -13,6 +13,11 @@ spec:
       {{- include "audittrace.selectorLabels" . | nindent 6 }}
       app.kubernetes.io/component: keycloak
   template:
+    {{- /* No checksum of the realm ConfigMap on purpose (tests/test_chart_config_checksums.py EXEMPT):
+         realm.json is subPath-mounted, but `kc.sh start-dev --import-realm` imports only a FRESH
+         realm ("Realm 'audittrace' already exists. Import skipped", IGNORE_EXISTING), so a pod roll
+         would restart auth for no effect. A changed realm is applied by the ensure-memory-scopes
+         Job reconcile steps (configmap-memory-scopes-script.yaml). */}}
     metadata:
       labels:
         {{- include "audittrace.selectorLabels" . | nindent 8 }}
