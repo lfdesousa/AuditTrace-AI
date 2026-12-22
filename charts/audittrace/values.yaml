@@ -525,6 +525,26 @@ istio:
     # Envoy default 300s; this value codifies that live fix into the chart
     # (feedback_no_more_drifts).
     streamIdleTimeout: "1800s"
+  # Envoy closes a TCP connection after 1 h without payload (its default
+  # tcp_proxy idle_timeout) on BOTH sidecars of the Redis path, which cut every
+  # console Redis connection each hour. Renders a DestinationRule for the Redis
+  # master host (client side, mTLS stays ISTIO_MUTUAL) and an EnvoyFilter on the
+  # Redis pod (server side). "0s" = never idle out; an explicit duration (for
+  # example "7200s") bounds it. tcpKeepalive reaps dead peers on the client
+  # side. No effect for other hosts.
+  redisIdleTimeout:
+    enabled: true
+    idleTimeout: "0s"
+    # Redis-pod (inbound) side. Bounded, not "0s": that sidecar has no TCP
+    # keepalive, so a client lost without FIN/RST (node loss on a multi-node
+    # target) would otherwise be held open forever. 7 days keeps an active
+    # console from ever noticing it; an idle connection is re-opened by the
+    # client's own retry.
+    inboundIdleTimeout: "604800s"
+    tcpKeepalive:
+      time: "300s"
+      interval: "75s"
+      probes: 9
   mtls:
     mode: STRICT
   defaultDenyAll: true
