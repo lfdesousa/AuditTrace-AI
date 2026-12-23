@@ -500,13 +500,18 @@ def test_r5_the_route_strips_a_caller_supplied_stamp() -> None:
     assert cleaned == {"keep": "me"}
 
 
+@pytest.mark.parametrize(
+    "scope",
+    ["audittrace:admin", "memory:episodic:write memory:corpus:semantic:write"],
+)
 async def test_r5_republishing_keeps_the_stamp_and_a_plain_reindex_does_not_resurrect_it(
-    client: TestClient,
+    client: TestClient, scope: str
 ) -> None:
-    """Re-index paths: a re-publish rewrites the same ids stamped; an admin
-    (non-promote) re-index of the SAME shared-bucket file rewrites the same bare
-    ids WITHOUT the stamp (Chroma upsert replaces the metadata), so the note
-    stops being published."""
+    """Re-index paths: a re-publish rewrites the same ids stamped; a non-promote
+    re-index of the SAME shared-bucket file (admin, or a corpus-scope holder)
+    rewrites the same bare ids. Chroma upsert MERGES metadata, so that write
+    sends the stamp as ``None``, which removes it: the note stops being
+    published and the new, never-published text is not recalled."""
     chroma = await MockChromaDBFactory().get_client()
     await _publish(client, chroma)
     await _publish(client, chroma)
@@ -515,7 +520,7 @@ async def test_r5_republishing_keeps_the_stamp_and_a_plain_reindex_does_not_resu
         (pid, "corpus")
     ]
     shared_key = "episodic/" + PUBLISHED_KEY.rsplit("/", 1)[-1]
-    with _curator(chroma, shared_key, PUBLISHED_TEXT, "audittrace:admin"):
+    with _curator(chroma, shared_key, PRIVATE_TEXT, scope):
         assert _post_index(client, shared_key).status_code == 200
     col = await chroma.get_or_create_collection(name="semantic_v2")
     got = await col.get(ids=[pid])
@@ -564,3 +569,58 @@ async def test_r5_a_published_pdf_chunk_carries_the_stamp() -> None:
             (m.get(PUBLISH_STAMP_KEY) == PUBLISH_STAMP_VALUE) is publishing
             for m in stored["metadatas"]
         ), physical
+
+
+def _toc_pdf_bytes(*, toc: bool) -> bytes:
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((72, 72), "Alice private payroll memo: salary bands for 2027.")
+        if toc:
+            doc.set_toc([[1, "Introduction", 1]])
+        return doc.tobytes()
+
+
+async def test_r6_a_pdf_reindex_clears_the_stale_stamp_and_toc_section() -> None:
+    """Chroma upsert merges metadata, so a key a re-write merely leaves out
+    survives: the PDF writer sends an absent stamp and an absent TOC title as
+    ``None``, which removes both."""
+    from audittrace.routes.memory import _index_pdf_objects  # noqa: PLC0415
+
+    chroma = await MockChromaDBFactory().get_client()
+    col = await chroma.get_or_create_collection(name="semantic_v2")
+    curator = replace(
+        _user(CURATOR), scopes=("memory:corpus:ai_research_papers:write",)
+    )
+    seen: list[dict[str, Any]] = []
+    for publishing in (True, False):
+        data = _toc_pdf_bytes(toc=publishing)
+        response = MagicMock()
+        response.read.return_value = data
+        response.__enter__.return_value = response
+        minio = MagicMock()
+        minio.get_object.return_value = response
+        minio.stat_object.return_value = SimpleNamespace(size=len(data))
+        await _index_pdf_objects(
+            col,
+            minio,
+            "memory-shared",
+            [{"key": "episodic/memo.pdf", "filename": "memo.pdf"}],
+            "ai_research_papers",
+            category="episodic",
+            layer_prefix="episodic/",
+            user_id=CURATOR,
+            ingestion_ts_ms=1,
+            user=curator,
+            tier="corpus",
+            publishing=publishing,
+            caller_can_write_shared=True,
+        )
+        stored = await col.get()
+        seen.append(dict(zip(stored["ids"], stored["metadatas"], strict=True)))
+    first, second = seen
+    # non-vacuous: the second write lands on the same ids, which held both keys.
+    assert first and first.keys() == second.keys()
+    assert all(m["toc_section"] == "Introduction" for m in first.values())
+    assert all(m[PUBLISH_STAMP_KEY] == PUBLISH_STAMP_VALUE for m in first.values())
+    assert all("toc_section" not in m for m in second.values())
+    assert all(PUBLISH_STAMP_KEY not in m for m in second.values())

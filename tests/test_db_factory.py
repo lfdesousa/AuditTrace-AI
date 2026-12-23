@@ -264,6 +264,25 @@ async def test_mock_collection_upsert_appends_when_id_is_new():
     assert rows["documents"] == ["doc-a", "doc-b"]
 
 
+async def test_mock_collection_upsert_merges_metadata_like_chromadb():
+    """The contract measured on a real ChromaDB 1.5.7 server: a key left out of
+    a re-write keeps its value, a ``None`` value removes the key, and a ``None``
+    value on a new id is not stored."""
+    collection = MockCollection("merge")
+    await collection.upsert(
+        ids=["a"], documents=["one"], metadatas=[{"kept": "k", "gone": "g"}]
+    )
+    await collection.upsert(
+        ids=["a", "b"],
+        documents=["two", "new"],
+        metadatas=[{"gone": None, "added": "x"}, {"gone": None, "added": "y"}],
+    )
+    got = await collection.get()
+    assert got["ids"] == ["a", "b"]
+    assert got["documents"] == ["two", "new"]
+    assert got["metadatas"] == [{"kept": "k", "added": "x"}, {"added": "y"}]
+
+
 async def test_mock_collection_delete_without_ids_is_a_noop():
     """``delete()`` with no ids must delete nothing.
 

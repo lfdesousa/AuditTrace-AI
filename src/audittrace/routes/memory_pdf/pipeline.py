@@ -665,12 +665,11 @@ async def _index_pdf_objects(
                         }
                         for i in range(len(chunks))
                     ]
-                    # ChromaDB metadata can't carry None values — drop
-                    # ``toc_section`` when this page sits before any
-                    # TOC entry or the document has no TOC at all.
+                    # ``toc_section`` stays ``None`` when this page sits
+                    # before any TOC entry or the document has no TOC: ChromaDB
+                    # upsert merges metadata, so only ``None`` removes the value
+                    # an earlier index of this id wrote.
                     for md in metadatas:
-                        if md.get("toc_section") is None:
-                            md.pop("toc_section", None)
                         # LC-9 ADDENDUM-5 D0: every chunk carries its tier
                         # (absent before: without it a private chunk would read
                         # as LEGACY) and a private one carries the form stamp.

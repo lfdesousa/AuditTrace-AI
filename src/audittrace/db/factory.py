@@ -237,20 +237,29 @@ class MockCollection:
         metadatas: list[dict[str, Any]] | None = None,
         **kwargs: Any,
     ) -> None:
-        """Insert-or-replace: matches the real ChromaDB upsert semantics."""
+        """Insert, or update in place, as ChromaDB does.
+
+        On an EXISTING id the metadata is MERGED, not replaced: a key the
+        caller leaves out keeps its old value, and a key set to ``None`` is
+        removed. On a new id a ``None``-valued key is not stored. The document
+        is replaced.
+        """
         ids = ids or []
         documents = documents or []
         metadatas = metadatas or [{} for _ in ids]
         for i, doc_id in enumerate(ids):
             doc = documents[i] if i < len(documents) else ""
             meta = metadatas[i] if i < len(metadatas) else {}
-            # Replace if id exists, else append.
-            for j, existing in enumerate(self.data):
-                if existing["id"] == doc_id:
-                    self.data[j] = {"id": doc_id, "document": doc, "metadata": meta}
-                    break
+            j = next(
+                (n for n, row in enumerate(self.data) if row["id"] == doc_id), None
+            )
+            previous = {} if j is None else self.data[j]["metadata"]
+            merged = {k: v for k, v in {**previous, **meta}.items() if v is not None}
+            row = {"id": doc_id, "document": doc, "metadata": merged}
+            if j is None:
+                self.data.append(row)
             else:
-                self.data.append({"id": doc_id, "document": doc, "metadata": meta})
+                self.data[j] = row
 
     @log_call(logger=logger)
     async def delete(self, ids: list[str] | None = None, **kwargs: Any) -> None:

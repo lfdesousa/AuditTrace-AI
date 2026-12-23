@@ -65,16 +65,20 @@ MAX_RECALL_WINDOW = 500
 # every scanned upload the same way. No other writer sets this key, and every
 # write site that takes caller metadata strips it (``ChromaSemanticService.upsert``
 # and the route's ``_SEMANTIC_METADATA_SECURITY_KEYS``).
+# ChromaDB ``upsert`` MERGES metadata into an existing id, so leaving the key
+# out keeps an old stamp: a non-publishing index write sends it as ``None``,
+# which removes it (and is simply not stored on a new id).
 PUBLISH_STAMP_KEY = "publish_stamp"
 PUBLISH_STAMP_VALUE = "curator-publish"
 _PUBLISH_STAMP: dict[str, Any] = {PUBLISH_STAMP_KEY: PUBLISH_STAMP_VALUE}
 
 
 def publish_stamp(publishing: bool) -> dict[str, Any]:
-    """The chunk metadata a write adds: the stamp for an authorised
+    """The chunk metadata an index write adds: the stamp for an authorised
     ``promote=corpus`` publish (``publishing`` is ``IndexTiers.publishing``),
-    nothing for every other writer."""
-    return dict(_PUBLISH_STAMP) if publishing else {}
+    and for every other index write the key set to ``None``, which clears a
+    stamp an earlier publish left on the same id."""
+    return dict(_PUBLISH_STAMP) if publishing else {PUBLISH_STAMP_KEY: None}
 
 
 # Closed sort/order vocabulary (R2b). ``relevance`` mirrors today's
