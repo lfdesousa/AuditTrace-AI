@@ -15,19 +15,24 @@ import yaml
 from tests._chart_cells import BASE_SET, CELLS, NAMESPACE, helm_run, objects
 
 
+def _is_gateway_filter(doc: dict) -> bool:
+    """The stream-idle gateway filter; the Redis tcp-idle filter is a separate one."""
+    return doc["metadata"]["name"] == "audittrace-long-reasoning-stream-idle"
+
+
 def _filters(sets: tuple[str, ...]) -> list[dict]:
     proc = helm_run(sets)
     assert proc.returncode == 0, proc.stderr
     return [
         d
         for d in yaml.safe_load_all(proc.stdout)
-        if d and d.get("kind") == "EnvoyFilter"
+        if d and d.get("kind") == "EnvoyFilter" and _is_gateway_filter(d)
     ]
 
 
 @pytest.mark.parametrize("cell", ["c0-defaults", "c1-vault"])
 def test_default_stays_in_the_release_namespace(cell: str) -> None:
-    filters = list(objects(cell, "EnvoyFilter"))
+    filters = [d for d in objects(cell, "EnvoyFilter") if _is_gateway_filter(d)]
     assert len(filters) == 1
     assert filters[0]["metadata"]["namespace"] == NAMESPACE
 

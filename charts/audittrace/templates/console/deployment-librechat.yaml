@@ -43,10 +43,16 @@ spec:
         {{- include "audittrace.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: librechat
         sidecar.istio.io/inject: "true"
-      {{- if eq (include "audittrace.console.redisEnabled" .) "true" }}
       annotations:
+        # librechat.yaml and ca.crt are mounted with subPath, which the kubelet never refreshes in a
+        # running pod: a checksum of each RENDERED source template is what rolls the pod on a change.
+        checksum/librechat-yaml: {{ include (print $.Template.BasePath "/console/configmap-librechat-yaml.yaml") . | sha256sum }}
+        # ca-trust renders the live istio-system tls.crt (lookup): after a certificate rotation the
+        # hash, and so the pod, moves at the NEXT helm upgrade (Node reads the CA only at start).
+        checksum/ca-trust: {{ include (print $.Template.BasePath "/console/configmap-ca-trust.yaml") . | sha256sum }}
+        {{- if eq (include "audittrace.console.redisEnabled" .) "true" }}
         {{- include "audittrace.vaultAnnotations.librechatRedis" . | nindent 8 }}
-      {{- end }}
+        {{- end }}
     spec:
       serviceAccountName: {{ .Release.Name }}-librechat
       # M3-WU-D2-5E (2026-09-02) — the static `hostAliases` pin to the

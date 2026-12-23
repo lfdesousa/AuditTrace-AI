@@ -1,0 +1,28 @@
+{{- if and .Values.istio.enabled .Values.redis.enabled .Values.istio.redisIdleTimeout.enabled }}
+# Console + memory-server Redis connections are long-lived and mostly idle.
+# Envoy's tcp_proxy closes a connection after 1 h without payload (default
+# idle_timeout; TCP keepalive does not count), which cut every console Redis
+# connection at connect+1h and +2h (rc1c, 2026-12-16). Measured: the outbound
+# tcp_proxy of the console and memory-server sidecars has no idleTimeout.
+# The outbound side is set here (DestinationRule connectionPool.tcp); the Redis
+# inbound side is the EnvoyFilter next to this file (Istio takes the inbound
+# TcpProxy idle timeout from proxy metadata only). mTLS stays ISTIO_MUTUAL.
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: {{ .Release.Name }}-redis-idle
+  labels:
+    {{- include "audittrace.labels" . | nindent 4 }}
+spec:
+  host: {{ .Release.Name }}-redis-master.{{ .Release.Namespace }}.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+    connectionPool:
+      tcp:
+        idleTimeout: {{ .Values.istio.redisIdleTimeout.idleTimeout | quote }}
+        tcpKeepalive:
+          time: {{ .Values.istio.redisIdleTimeout.tcpKeepalive.time | quote }}
+          interval: {{ .Values.istio.redisIdleTimeout.tcpKeepalive.interval | quote }}
+          probes: {{ int .Values.istio.redisIdleTimeout.tcpKeepalive.probes }}
+{{- end }}
