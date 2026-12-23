@@ -15,6 +15,12 @@ there (a third flat-equality read), labels them ``corpus`` for every caller
 (admin included), returns each ONCE, and never reaches a private-stamped row or
 a soft-deleted one.
 
+Round 5 (operator decision): ``tier="corpus"`` alone is not proof of a publish
+(the auto-index worker stamps every scanned upload the same way), so the extra
+read matches a PUBLISH STAMP set only by the authorised ``promote=corpus`` path.
+The ``test_r5_*`` tests below drive the real worker on a real PDF, a forged
+stamp and an admin bulk index.
+
 Falsifiable: drop the stamped read (search, search_page relevance, search_page
 enumeration), the dedupe or the stored-stamp label and the named tests fail;
 drop the per-user ``where`` on the private tier and the isolation tests fail.
@@ -26,9 +32,11 @@ import importlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
@@ -37,7 +45,13 @@ import audittrace.tools.memory_handlers as handlers_mod
 from audittrace.db.factory import MockChromaDBFactory
 from audittrace.dependencies import DEFAULT_RECALL_COLLECTIONS, create_test_container
 from audittrace.identity import sentinel_user_context
-from audittrace.services.semantic import ChromaSemanticService
+from audittrace.routes.memory import _sanitize_semantic_metadata
+from audittrace.services.index_worker import IndexRequestEnvelope, default_indexer
+from audittrace.services.semantic import (
+    PUBLISH_STAMP_KEY,
+    PUBLISH_STAMP_VALUE,
+    ChromaSemanticService,
+)
 from audittrace.tools import get_tool_by_name, invoke_tool, reset_registry_for_tests
 
 CURATOR = "a9dd05ac-curator"
@@ -178,9 +192,9 @@ async def _draft(client: TestClient, chroma: Any) -> None:
 
 
 async def _published_id(chroma: Any) -> str:
-    """The ONE chunk id stamped corpus in the private physical collection."""
+    """The ONE chunk id publish-stamped in the private physical collection."""
     col = await chroma.get_or_create_collection(name="semantic_v2")
-    got = await col.get(where={"tier": "corpus"})
+    got = await col.get(where={PUBLISH_STAMP_KEY: PUBLISH_STAMP_VALUE})
     assert len(got["ids"]) == 1, got["ids"]
     return str(got["ids"][0])
 
@@ -329,12 +343,224 @@ async def test_a_private_stamped_row_is_never_returned_to_another_user(
 async def test_a_writer_without_the_corpus_scope_cannot_publish_so_nothing_is_recalled(
     client: TestClient,
 ) -> None:
-    """Trust boundary: the corpus stamp is server-set and gated by the corpus
-    write scope (also ``test_memory_index_tiers.py::TestRefusedPublishIsAudited``
-    and ``test_semantic_service.py`` forged-metadata tests)."""
+    """The ROUTE refuses ``promote=corpus`` without the corpus write scope, so
+    that request writes nothing and nothing is recalled. (This does not say the
+    corpus stamp is gated by that scope for every writer: the auto-index worker
+    stamps ``tier=corpus`` without it, which the publish stamp tests below
+    cover; see ``test_memory_index_tiers.py::TestRefusedPublishIsAudited``.)"""
     chroma = await MockChromaDBFactory().get_client()
     with _curator(chroma, PUBLISHED_KEY, PUBLISHED_TEXT, "memory:episodic:write"):
         response = _post_index(client, PUBLISHED_KEY, promote="corpus")
     assert response.status_code == 403, response.text
     service = _service(chroma)
     assert await _search_tiers(service, _user("someone-else")) == []
+
+
+# --------------------------------------------------------------------------
+# Round 5: the publish stamp.
+# --------------------------------------------------------------------------
+
+
+def _pdf_bytes() -> bytes:
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((72, 72), "Alice private payroll memo: salary bands for 2027.")
+        return doc.tobytes()
+
+
+async def _worker_indexes_alices_pdf(chroma: Any) -> None:
+    """The REAL auto-index worker indexes a REAL PDF uploaded by a non-curator."""
+    data = _pdf_bytes()
+    response = MagicMock()
+    response.read.return_value = data
+    response.__enter__.return_value = response
+    minio = MagicMock()
+    minio.get_object.return_value = response
+    minio.stat_object.return_value = SimpleNamespace(size=len(data))
+    settings = SimpleNamespace(
+        object_storage_backend="minio",
+        minio_shared_bucket="memory-shared",
+        aws_bucket="x",
+    )
+    envelope = IndexRequestEnvelope(
+        scan_id="scan-a",
+        key="episodic/papers/scan-a/memo.pdf",
+        collection="ai_research_papers",
+        user_id="alice",
+        trace_id="t",
+    )
+    with (
+        patch("audittrace.dependencies.get_chromadb", return_value=chroma),
+        patch("audittrace.dependencies.get_memory_manifest_service", return_value=None),
+        patch("audittrace.routes.memory._get_minio_client", return_value=minio),
+    ):
+        assert await default_indexer(envelope, settings) is True
+
+
+async def _recall_everywhere(service: ChromaSemanticService, user: Any) -> list[Any]:
+    """Every recall read: ``search`` plus both ``search_page`` branches."""
+    found: list[Any] = [
+        (d.metadata["chunk_id"], d.metadata["tier"])
+        for d in await service.search(user, "salary", k=20)
+    ]
+    for kwargs in ({}, {"sort": "recency"}):
+        page = await service.search_page(user, "salary", k=20, **kwargs)
+        assert page.total == len(page.matches)
+        found.extend((d.metadata["chunk_id"], d.metadata["tier"]) for d in page.matches)
+    return found
+
+
+async def test_r5_an_uploaded_pdf_is_not_recalled_by_another_user() -> None:
+    """r4 F1: the worker stamps tier=corpus on every scanned upload, user_id=uploader."""
+    chroma = await MockChromaDBFactory().get_client()
+    await _worker_indexes_alices_pdf(chroma)
+    col = await chroma.get_or_create_collection(name="ai_research_papers_v2")
+    stored = await col.get()
+    assert stored["ids"], "non-vacuous: the worker wrote the PDF"
+    assert all(m["tier"] == "corpus" for m in stored["metadatas"])
+    assert all(PUBLISH_STAMP_KEY not in m for m in stored["metadatas"])
+    service = _service(chroma)
+    assert await _recall_everywhere(service, _user("bob")) == []
+    # The uploader still reaches it, labelled as before r4 (the read tier).
+    own = await _recall_everywhere(service, _user("alice"))
+    assert own and {tier for _, tier in own} == {"private"}
+
+
+async def test_r5_an_unstamped_corpus_row_reached_by_an_admin_keeps_its_old_label() -> (
+    None
+):
+    """The label keys on the publish stamp, not on tier=corpus: an admin's
+    unfiltered private read labels the worker's row exactly as before r4."""
+    chroma = await MockChromaDBFactory().get_client()
+    await _worker_indexes_alices_pdf(chroma)
+    admin = _user("an-admin", admin=True)
+    seen = await _recall_everywhere(_service(chroma), admin)
+    assert seen and {tier for _, tier in seen} == {"private"}
+
+
+async def test_r5_the_publish_stamps_every_published_chunk_and_nothing_else(
+    client: TestClient,
+) -> None:
+    chroma = await MockChromaDBFactory().get_client()
+    await _publish(client, chroma)
+    await _draft(client, chroma)
+    col = await chroma.get_or_create_collection(name="semantic_v2")
+    got = await col.get()
+    by_tier = {m["tier"]: m for m in got["metadatas"]}
+    assert by_tier["corpus"][PUBLISH_STAMP_KEY] == PUBLISH_STAMP_VALUE
+    assert PUBLISH_STAMP_KEY not in by_tier["private"]
+
+
+async def test_r5_an_admin_bulk_index_without_promote_does_not_stamp(
+    client: TestClient,
+) -> None:
+    """The admin-only index of a shared-bucket note writes tier=corpus (ADR-062
+    D2) but is not a curator publish: no stamp, so no other user recalls it."""
+    chroma = await MockChromaDBFactory().get_client()
+    shared_key = "episodic/shared-note.md"
+    with _curator(chroma, shared_key, PUBLISHED_TEXT, "audittrace:admin"):
+        response = _post_index(client, shared_key)
+    assert response.status_code == 200, response.text
+    assert response.json()["tier"] == "corpus"
+    col = await chroma.get_or_create_collection(name="semantic_v2")
+    got = await col.get()
+    assert got["ids"] and all(m["tier"] == "corpus" for m in got["metadatas"])
+    assert all(PUBLISH_STAMP_KEY not in m for m in got["metadatas"])
+    assert await _search_tiers(_service(chroma), _user("someone-else")) == []
+
+
+@pytest.mark.parametrize("tier", ["private", "corpus"])
+async def test_r5_a_caller_cannot_forge_the_stamp_through_upsert_metadata(
+    tier: str,
+) -> None:
+    chroma = await MockChromaDBFactory().get_client()
+    service = _service(chroma)
+    await service.upsert(
+        _user("mallory"),
+        "semantic",
+        "forged-1",
+        "The Lantern Room forged note.",
+        {PUBLISH_STAMP_KEY: PUBLISH_STAMP_VALUE},
+        tier=tier,
+    )
+    for physical in ("semantic_v2", "semantic_corpus_v2"):
+        col = await chroma.get_or_create_collection(name=physical)
+        stored = await col.get()
+        assert all(PUBLISH_STAMP_KEY not in m for m in stored["metadatas"]), physical
+    # non-vacuous: the row exists, and the owner reads it.
+    assert await _search_tiers(service, _user("mallory"))
+    if tier == "private":
+        assert await _search_tiers(service, _user("someone-else")) == []
+
+
+def test_r5_the_route_strips_a_caller_supplied_stamp() -> None:
+    cleaned = _sanitize_semantic_metadata(
+        {PUBLISH_STAMP_KEY: PUBLISH_STAMP_VALUE, "keep": "me"}
+    )
+    assert cleaned == {"keep": "me"}
+
+
+async def test_r5_republishing_keeps_the_stamp_and_a_plain_reindex_does_not_resurrect_it(
+    client: TestClient,
+) -> None:
+    """Re-index paths: a re-publish rewrites the same ids stamped; an admin
+    (non-promote) re-index of the SAME shared-bucket file rewrites the same bare
+    ids WITHOUT the stamp (Chroma upsert replaces the metadata), so the note
+    stops being published."""
+    chroma = await MockChromaDBFactory().get_client()
+    await _publish(client, chroma)
+    await _publish(client, chroma)
+    pid = await _published_id(chroma)
+    assert await _search_tiers(_service(chroma), _user("someone-else")) == [
+        (pid, "corpus")
+    ]
+    shared_key = "episodic/" + PUBLISHED_KEY.rsplit("/", 1)[-1]
+    with _curator(chroma, shared_key, PUBLISHED_TEXT, "audittrace:admin"):
+        assert _post_index(client, shared_key).status_code == 200
+    col = await chroma.get_or_create_collection(name="semantic_v2")
+    got = await col.get(ids=[pid])
+    assert got["ids"] == [pid]
+    assert PUBLISH_STAMP_KEY not in got["metadatas"][0]
+    assert await _search_tiers(_service(chroma), _user("someone-else")) == []
+
+
+async def test_r5_a_published_pdf_chunk_carries_the_stamp() -> None:
+    """The PDF writer stamps too when (and only when) told it is publishing."""
+    from audittrace.routes.memory import _index_pdf_objects  # noqa: PLC0415
+
+    data = _pdf_bytes()
+    response = MagicMock()
+    response.read.return_value = data
+    response.__enter__.return_value = response
+    minio = MagicMock()
+    minio.get_object.return_value = response
+    minio.stat_object.return_value = SimpleNamespace(size=len(data))
+    chroma = await MockChromaDBFactory().get_client()
+    curator = replace(
+        _user(CURATOR), scopes=("memory:corpus:ai_research_papers:write",)
+    )
+    for physical, publishing in (("pub_v2", True), ("plain_v2", False)):
+        col = await chroma.get_or_create_collection(
+            name=physical, embedding_function=None
+        )
+        await _index_pdf_objects(
+            col,
+            minio,
+            "memory-shared",
+            [{"key": "episodic/memo.pdf", "filename": "memo.pdf"}],
+            "ai_research_papers",
+            category="episodic",
+            layer_prefix="episodic/",
+            user_id=CURATOR,
+            ingestion_ts_ms=1,
+            user=curator,
+            tier="corpus",
+            publishing=publishing,
+            caller_can_write_shared=True,
+        )
+        stored = await col.get()
+        assert stored["ids"], physical
+        assert all(
+            (m.get(PUBLISH_STAMP_KEY) == PUBLISH_STAMP_VALUE) is publishing
+            for m in stored["metadatas"]
+        ), physical

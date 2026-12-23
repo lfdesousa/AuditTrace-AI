@@ -177,7 +177,11 @@ from audittrace.services.recall_telemetry import (
     classify_recall_source_from_request,
     emit_recall_telemetry,
 )
-from audittrace.services.semantic import ChromaSemanticService
+from audittrace.services.semantic import (
+    PUBLISH_STAMP_KEY,
+    ChromaSemanticService,
+    publish_stamp,
+)
 from audittrace.services.semantic_document_incomplete_error import (
     SemanticDocumentIncompleteError,
 )
@@ -497,7 +501,7 @@ def _manifest_visible(entry: ManifestEntry, user: UserContext) -> bool:
 
 
 _SEMANTIC_METADATA_SECURITY_KEYS = frozenset(
-    {"tier", "user_id", "id_form", STAMP_TOTAL, STAMP_FOLD}
+    {"tier", "user_id", "id_form", PUBLISH_STAMP_KEY, STAMP_TOTAL, STAMP_FOLD}
 )
 
 
@@ -939,8 +943,13 @@ async def _index_md_objects(
     outcomes: list[bool] | None = None,
     manifest_service: Any | None = None,
     caller_can_write_shared: bool = False,
+    publishing: bool = False,
 ) -> int:
     """Stream-index ``.md`` files into *collection*.
+
+    *publishing* (#508 r5) — true only for an authorised ``promote=corpus``
+    publish: every chunk then also carries the server-set publish stamp that
+    recall's extra read of the private collection matches. No other writer sets it.
 
     Per-file: read → chunk → add → drop. Avoids holding the cross-corpus
     document list in memory.
@@ -1061,6 +1070,7 @@ async def _index_md_objects(
                 # resolved (private vs corpus), just not previously
                 # propagated into ChromaDB.
                 "tier": tier,
+                **publish_stamp(publishing),
             }
             for i in range(len(chunks))
         ]
@@ -1468,6 +1478,7 @@ async def index_memory(
                     outcomes=object_outcomes,
                     manifest_service=manifest_service,
                     caller_can_write_shared=col_caller_can_write_shared,
+                    publishing=tiers.publishing,
                 )
             if col_name in ("skills", "semantic"):
                 chunk_count += await _index_md_objects(
@@ -1483,6 +1494,7 @@ async def index_memory(
                     outcomes=object_outcomes,
                     manifest_service=manifest_service,
                     caller_can_write_shared=col_caller_can_write_shared,
+                    publishing=tiers.publishing,
                 )
             if col_name == "ai_research_papers":
                 # Tier-B item #22 + tier-C items #23/#24 (ADR-056): thread
@@ -1512,6 +1524,7 @@ async def index_memory(
                     outcomes=object_outcomes,
                     caller_can_write_shared=col_caller_can_write_shared,
                     tier=tiers.target,
+                    publishing=tiers.publishing,
                 )
                 chunk_count += await _index_pdf_objects(
                     collection,
@@ -1530,6 +1543,7 @@ async def index_memory(
                     outcomes=object_outcomes,
                     caller_can_write_shared=col_caller_can_write_shared,
                     tier=tiers.target,
+                    publishing=tiers.publishing,
                 )
         except ManifestAuthorizationError as exc:
             raise _raise_manifest_authorization_as_403(exc) from exc

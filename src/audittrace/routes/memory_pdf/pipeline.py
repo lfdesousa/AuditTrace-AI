@@ -60,7 +60,7 @@ from audittrace.routes.memory_pdf.signature import _pdf_signature_status
 from audittrace.routes.memory_pdf.toc import _build_toc_index
 from audittrace.services.memory_keys import ID_FORM_LC9, ChromaIdConflictError
 from audittrace.services.memory_manifest import authorize_write
-from audittrace.services.semantic import ChromaSemanticService
+from audittrace.services.semantic import ChromaSemanticService, publish_stamp
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +82,7 @@ async def _index_pdf_objects(
     outcomes: list[bool] | None = None,
     caller_can_write_shared: bool = False,
     tier: str = "private",
+    publishing: bool = False,
 ) -> int:
     """Stream-index ``.pdf`` files into *collection*, per-page.
 
@@ -111,6 +112,10 @@ async def _index_pdf_objects(
     *tier* (LC-9 WP3) -- ``"private"`` (the fail-closed default) stores each
     chunk at the owner-prefixed id ``{user.user_id}__{hash}``; ``"corpus"``
     keeps the bare hash id (a shared document has no single owner).
+
+    *publishing* (#508 r5) -- true only for an authorised ``promote=corpus``
+    publish: every chunk then also carries the server-set publish stamp. The
+    auto-index worker never passes it (an uploaded PDF is not a publish).
 
     *outcomes* (#430 v3) — when supplied, every object in *objects*
     appends exactly one ``bool``: ``True`` once the document reaches
@@ -670,6 +675,7 @@ async def _index_pdf_objects(
                         # (absent before: without it a private chunk would read
                         # as LEGACY) and a private one carries the form stamp.
                         md["tier"] = tier
+                        md.update(publish_stamp(publishing))
                         if tier != "corpus":
                             md["id_form"] = ID_FORM_LC9
                     if not dry_run:

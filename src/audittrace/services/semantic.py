@@ -57,9 +57,25 @@ class _ManifestTombstoneCheck(Protocol):
 # 2026-08-03, RESOLVED design choice (b).
 MAX_RECALL_WINDOW = 500
 
-# #508 r4: the flat-equality ``where`` selecting rows stamped ``tier=corpus`` in the
-# PRIVATE physical collection (a published note). Never ``$or``/``$in``.
-_CORPUS_STAMP: dict[str, Any] = {"tier": "corpus"}
+# #508 r5: the PUBLISH STAMP. ``POST /memory/index?...&promote=corpus`` (an
+# authorised curator publish) writes a note into the PRIVATE physical collection
+# stamped ``tier="corpus"`` AND this server-set key; recall's extra read of that
+# collection matches this key only (flat equality, never ``$or``/``$in``).
+# ``tier="corpus"`` alone is NOT proof of a publish: the auto-index worker stamps
+# every scanned upload the same way. No other writer sets this key, and every
+# write site that takes caller metadata strips it (``ChromaSemanticService.upsert``
+# and the route's ``_SEMANTIC_METADATA_SECURITY_KEYS``).
+PUBLISH_STAMP_KEY = "publish_stamp"
+PUBLISH_STAMP_VALUE = "curator-publish"
+_PUBLISH_STAMP: dict[str, Any] = {PUBLISH_STAMP_KEY: PUBLISH_STAMP_VALUE}
+
+
+def publish_stamp(publishing: bool) -> dict[str, Any]:
+    """The chunk metadata a write adds: the stamp for an authorised
+    ``promote=corpus`` publish (``publishing`` is ``IndexTiers.publishing``),
+    nothing for every other writer."""
+    return dict(_PUBLISH_STAMP) if publishing else {}
+
 
 # Closed sort/order vocabulary (R2b). ``relevance`` mirrors today's
 # behaviour (ChromaDB distance ascending — closest match first);
@@ -480,14 +496,19 @@ class ChromaSemanticService(SemanticService):
 
     @staticmethod
     def _stored_tier_label(doc: Document, read_tier: str) -> str:
-        """The tier a recalled row is LABELLED with: ``"corpus"`` when the row's
-        stored stamp says so, else the tier of the read that returned it (#508
-        r4). The stamp is server-set (``upsert`` overwrites ``tier``/``user_id``
-        unconditionally; ``?promote=corpus`` needs a corpus write scope), so a
+        """The tier a recalled row is LABELLED with: ``"corpus"`` when the row
+        carries the PUBLISH STAMP, else the tier of the read that returned it
+        (#508 r5). The stamp is written only by the authorised
+        ``?promote=corpus`` publish and stripped from caller metadata, so a
         published note that lives in the PRIVATE physical collection stays
-        ``corpus`` however it was reached -- an admin's unfiltered private read
-        must not relabel it ``private``."""
-        return "corpus" if doc.metadata.get("tier") == "corpus" else read_tier
+        ``corpus`` however it was reached (an admin's unfiltered private read
+        must not relabel it ``private``). ``tier="corpus"`` alone does NOT earn
+        the label: the auto-index worker stamps every scanned upload that way
+        without any corpus scope, so such a row is labelled exactly as before
+        r4 (by the read that returned it)."""
+        if doc.metadata.get(PUBLISH_STAMP_KEY) == PUBLISH_STAMP_VALUE:
+            return "corpus"
+        return read_tier
 
     @staticmethod
     def _dedupe_by_chunk(docs: list[Document]) -> list[Document]:
@@ -512,11 +533,13 @@ class ChromaSemanticService(SemanticService):
         where: dict[str, Any] | None,
     ) -> list[Document]:
         """Ranked read of the PRIVATE physical collection of ``col_name``:
-        the caller-scoped read plus a flat-equality ``tier=corpus`` read (#508
-        r4). ``?promote=corpus`` through ``POST /memory/index`` stamps a
-        published note ``tier="corpus"`` but stores it in the private
-        collection, where the per-user ``where`` hides it from every other
-        user. Never ``$or``/``$in`` (the mock supports flat equality only)."""
+        the caller-scoped read plus a flat-equality read of the PUBLISH STAMP
+        (#508 r5). ``?promote=corpus`` through ``POST /memory/index`` stamps a
+        published note and stores it in the private collection, where the
+        per-user ``where`` hides it from every other user. Matching
+        ``tier=corpus`` instead would also return every scanned upload the
+        auto-index worker stamps that way. Never ``$or``/``$in`` (the mock
+        supports flat equality only)."""
         physical = self._physical(col_name)
         scoped = await self._query_tier(
             physical, query_embedding, n_results, where, col_name, "private"
@@ -525,7 +548,7 @@ class ChromaSemanticService(SemanticService):
             physical,
             query_embedding,
             n_results,
-            dict(_CORPUS_STAMP),
+            dict(_PUBLISH_STAMP),
             col_name,
             "corpus",
         )
@@ -538,7 +561,7 @@ class ChromaSemanticService(SemanticService):
         physical = self._physical(col_name)
         scoped = await self._get_tier(physical, where, col_name, "private")
         stamped = await self._get_tier(
-            physical, dict(_CORPUS_STAMP), col_name, "corpus"
+            physical, dict(_PUBLISH_STAMP), col_name, "corpus"
         )
         return self._dedupe_by_chunk(scoped + stamped)
 
@@ -939,6 +962,10 @@ class ChromaSemanticService(SemanticService):
         # stored value.
         meta = dict(metadata or {})
         meta["user_id"] = user_context.user_id
+        # #508 r5: the publish stamp is set ONLY by the authorised
+        # ``promote=corpus`` index path, never through this method: drop any
+        # caller-supplied copy (the routes strip it too).
+        meta.pop(PUBLISH_STAMP_KEY, None)
         if tier == "corpus":
             # ADR-062 Phase B (D1): the corpus write TARGET. The
             # promote SCOPE-GATE (memory:corpus:<collection>:write) is
