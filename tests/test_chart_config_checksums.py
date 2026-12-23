@@ -75,6 +75,7 @@ CELLS: dict[str, tuple[str, ...]] = {
         "vault.csi.enabled=true",
         "webui.enabled=true",
         "webui.publicOrigin=https://front.example.test",
+        "keycloak.hostnameUrl=https://front.example.test",
     ),
 }
 
