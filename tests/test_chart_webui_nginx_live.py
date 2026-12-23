@@ -35,6 +35,8 @@ ON = [
     "--set",
     f"webui.publicOrigin={ORIGIN}",
     "--set",
+    f"keycloak.hostnameUrl={ORIGIN}",
+    "--set",
     "console.enabled=true",
 ]
 SECURITY_HEADERS = (

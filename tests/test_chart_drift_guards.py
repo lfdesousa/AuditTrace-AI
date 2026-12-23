@@ -4433,6 +4433,8 @@ class TestCorpusScopeGovernance:
                 "webui.enabled=true",
                 "--set",
                 "webui.publicOrigin=https://front.example.test",
+                "--set",
+                "keycloak.hostnameUrl=https://front.example.test",
             ]
             if webui_on
             else []

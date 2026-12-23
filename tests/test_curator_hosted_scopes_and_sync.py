@@ -28,6 +28,8 @@ ON = [
     "--set",
     "webui.publicOrigin=https://front.example.test",
     "--set",
+    "keycloak.hostnameUrl=https://front.example.test",
+    "--set",
     "console.enabled=true",
 ]
 

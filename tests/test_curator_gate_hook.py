@@ -512,6 +512,8 @@ def test_the_configmap_renders_its_inputs_from_values() -> None:
         "webui.enabled=true",
         "--set",
         f"webui.publicOrigin={ORIGIN}",
+        "--set",
+        f"keycloak.hostnameUrl={ORIGIN}",
         *flags,
     ]
     scripts = {}
