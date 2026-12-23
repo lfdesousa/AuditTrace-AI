@@ -885,6 +885,8 @@ keycloak:
   # ─────────────────────────────────────────────────────────────────────
   # When `webui.enabled`, its origin (scheme://host[:port], path ignored) MUST equal
   # `webui.publicOrigin`; the render fails otherwise (hosted curator sign-in).
+  # Default ports are not normalised: https://h and https://h:443 differ; write the
+  # same literal in both values.
   hostnameUrl: "https://audittrace.local"
   # The realm import seeds one user WITHOUT a credential: a fresh install
   # ships no published password (an internet-exposed deploy must not). Set the
@@ -1749,7 +1751,8 @@ webui:
   # because a wrong origin would register a wrong redirect URI. It MUST be the
   # same origin as `keycloak.hostnameUrl` (scheme://host[:port]; the render fails
   # otherwise): the page signs in on its own origin, and Keycloak's login cookie
-  # is set on that host while its form posts to hostnameUrl.
+  # is set on that host while its form posts to hostnameUrl. Default ports are not
+  # normalised (https://h and https://h:443 differ): write the same literal in both.
   publicOrigin: ""
   # Digest-pinned (index digest of docker.io/nginxinc/nginx-unprivileged:1.29-alpine,
   # amd64 + arm64). A rig with closed egress must side-load this image.

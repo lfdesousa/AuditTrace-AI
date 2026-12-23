@@ -60,10 +60,36 @@ def test_equal_origin_renders_ignoring_path_and_case(hostname: str) -> None:
     assert "audittrace-curator" in _render(_args(ORIGIN, hostname))
 
 
-def test_non_http_hostname_url_is_rejected() -> None:
+SHAPE_MSG = "keycloak.hostnameUrl must be an http(s) URL"
+
+
+@pytest.mark.parametrize(
+    "hostname",
+    [
+        "ftp://a.example:30952",
+        "https://a.example:30952evil",  # only the shape check refuses (garbage after port)
+        "https://a.example:30952?x=1",  # only the shape check refuses (query after port)
+    ],
+)
+def test_malformed_hostname_url_is_rejected_by_shape_check(hostname: str) -> None:
     with pytest.raises(AssertionError) as info:
-        _render(_args(ORIGIN, "ftp://a.example:30952"))
-    assert "keycloak.hostnameUrl" in str(info.value)
+        _render(_args(ORIGIN, hostname))
+    assert SHAPE_MSG in str(info.value)
+
+
+@pytest.mark.parametrize(
+    ("public", "hostname"),
+    [
+        ("https://h.example", "https://h.example:443"),
+        ("https://h.example:443", "https://h.example"),
+    ],
+)
+def test_default_port_is_not_normalised(public: str, hostname: str) -> None:
+    with pytest.raises(AssertionError) as info:
+        _render(_args(public, hostname))
+    text = str(info.value)
+    assert "must be the same origin as keycloak.hostnameUrl" in text
+    assert "default ports are not normalised" in text
 
 
 def test_disabled_webui_skips_the_check() -> None:

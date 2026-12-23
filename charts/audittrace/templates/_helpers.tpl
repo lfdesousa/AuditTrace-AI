@@ -607,7 +607,8 @@ no trailing slash, no wildcard, no userinfo. Fails the render otherwise (a wrong
 origin would silently register a wrong URI). It must also equal the origin
 (scheme://host[:port], path ignored, host case-insensitive) of keycloak.hostnameUrl:
 the page signs in on its own origin while Keycloak posts its login form to
-hostnameUrl, so two origins give LOGIN_ERROR cookie_not_found. Callers include it
+hostnameUrl, so two origins give LOGIN_ERROR cookie_not_found. Default ports are not
+normalised (https://h and https://h:443 differ). Callers include it
 only when webui.enabled.
 */}}
 {{- define "audittrace.webuiOrigin" -}}
@@ -621,7 +622,7 @@ only when webui.enabled.
 {{- end -}}
 {{- $kcOrigin := regexFind "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?" $kc | lower -}}
 {{- if ne $kcOrigin ($origin | lower) -}}
-  {{- fail (printf "webui.publicOrigin (%s) must be the same origin as keycloak.hostnameUrl (%s): the hosted curator page signs in on its own origin, so Keycloak's login cookie would not match" $origin $kc) -}}
+  {{- fail (printf "webui.publicOrigin (%s) must be the same origin as keycloak.hostnameUrl (%s): the hosted curator page signs in on its own origin, so Keycloak's login cookie would not match (default ports are not normalised: https://h and https://h:443 are different origins; write the same literal in both values)" $origin $kc) -}}
 {{- end -}}
 {{- $origin -}}
 {{- end -}}
