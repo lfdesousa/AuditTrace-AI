@@ -23,8 +23,6 @@ updates:
       timezone: "Europe/Zurich"
     open-pull-requests-limit: 5
     ignore:
-      - dependency-name: "langfuse"
-        update-types: ["version-update:semver-major"]
       # 0.x minor: may break the lock compiler. Deferred until after the pilot.
       - dependency-name: "uv"
         update-types: ["version-update:semver-minor"]

@@ -14,6 +14,7 @@ sees the untracked file): the scan includes ``--others --exclude-standard`` (adv
 
 from __future__ import annotations
 
+import copy
 import functools
 import re
 from typing import Any
@@ -497,16 +498,86 @@ def pip_updates() -> list[dict[str, Any]]:
     return [u for u in doc["updates"] if u["package-ecosystem"] == "pip"]
 
 
-def test_dbot_catchall_is_the_last_pip_group_of_the_root_and_the_only_one() -> None:
-    """RED if the `*` group is removed or moved, or an earlier group catches everything
-    (`*`, or no `patterns` key): a dependency goes to the first group that matches it."""
+CATCHALL_NAME = "c7-everything-else"
+CATCHALL_GROUP = {"patterns": ["*"], "update-types": ["minor", "patch"]}
+
+
+def root_pip_groups() -> dict[str, dict[str, Any]]:
     roots = [u for u in pip_updates() if u["directory"] == "/"]
     assert len(roots) == 1
-    groups = list(roots[0]["groups"].values())
-    assert groups, "no pip group on /"
-    assert groups[-1].get("patterns") == ["*"], groups[-1]
-    for group in groups[:-1]:
-        assert group.get("patterns") and "*" not in group["patterns"], group
+    return roots[0]["groups"]
+
+
+def catchall_problems(groups: dict[str, dict[str, Any]]) -> list[str]:
+    """A dependency goes to the first group that matches it. So the last group must be exactly
+    the catch-all (name and keys: an `exclude-patterns` or `applies-to` would narrow it), and no
+    earlier group may match everything (a pattern made only of `*`, or no `patterns`)."""
+    if not groups:
+        return ["no group"]
+    *earlier, last = groups.items()
+    problems = []
+    if last != (CATCHALL_NAME, CATCHALL_GROUP):
+        problems.append(f"{last[0]}: last group is not the exact catch-all")
+    for name, group in earlier:
+        patterns = group.get("patterns")
+        if not patterns:
+            problems.append(f"{name}: no patterns")
+        elif any(not pattern.strip("*") for pattern in patterns):
+            problems.append(f"{name}: all-matching pattern")
+    return problems
+
+
+def test_dbot_catchall_is_the_last_pip_group_of_the_root_and_the_only_one() -> None:
+    """RED on any problem `catchall_problems` finds in the real file."""
+    assert catchall_problems(root_pip_groups()) == []
+
+
+@pytest.mark.parametrize(
+    ("group", "key", "value", "problem"),
+    [
+        pytest.param(
+            CATCHALL_NAME,
+            "exclude-patterns",
+            ["chromadb"],
+            "c7-everything-else: last group is not the exact catch-all",
+            id="catchall-excludes",
+        ),
+        pytest.param(
+            CATCHALL_NAME,
+            "applies-to",
+            "security-updates",
+            "c7-everything-else: last group is not the exact catch-all",
+            id="catchall-applies-to",
+        ),
+        pytest.param(
+            "c1-dev-tooling",
+            "patterns",
+            ["pytest", "**"],
+            "c1-dev-tooling: all-matching pattern",
+            id="earlier-double-star",
+        ),
+        pytest.param(
+            "c1-dev-tooling",
+            "patterns",
+            ["*"],
+            "c1-dev-tooling: all-matching pattern",
+            id="earlier-star",
+        ),
+        pytest.param(
+            "c1-dev-tooling",
+            "patterns",
+            [],
+            "c1-dev-tooling: no patterns",
+            id="earlier-empty",
+        ),
+    ],
+)
+def test_dbot_catchall_guard_is_red_on_each_escape(
+    group: str, key: str, value: object, problem: str
+) -> None:
+    groups = copy.deepcopy(root_pip_groups())
+    groups[group][key] = value
+    assert catchall_problems(groups) == [problem]
 
 
 def test_dbot_lockdirs_name_every_lock_directory_with_version_prs_off() -> None:
