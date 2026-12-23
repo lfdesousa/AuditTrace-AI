@@ -57,6 +57,10 @@ class _ManifestTombstoneCheck(Protocol):
 # 2026-08-03, RESOLVED design choice (b).
 MAX_RECALL_WINDOW = 500
 
+# #508 r4: the flat-equality ``where`` selecting rows stamped ``tier=corpus`` in the
+# PRIVATE physical collection (a published note). Never ``$or``/``$in``.
+_CORPUS_STAMP: dict[str, Any] = {"tier": "corpus"}
+
 # Closed sort/order vocabulary (R2b). ``relevance`` mirrors today's
 # behaviour (ChromaDB distance ascending — closest match first);
 # ``recency``/``id`` turn recall into a pageable ENUMERATION over the
@@ -471,8 +475,72 @@ class ChromaSemanticService(SemanticService):
             return []
         docs = self._shape_query_results(results, col_name)
         for doc in docs:
-            doc.metadata["tier"] = tier
+            doc.metadata["tier"] = self._stored_tier_label(doc, tier)
         return docs
+
+    @staticmethod
+    def _stored_tier_label(doc: Document, read_tier: str) -> str:
+        """The tier a recalled row is LABELLED with: ``"corpus"`` when the row's
+        stored stamp says so, else the tier of the read that returned it (#508
+        r4). The stamp is server-set (``upsert`` overwrites ``tier``/``user_id``
+        unconditionally; ``?promote=corpus`` needs a corpus write scope), so a
+        published note that lives in the PRIVATE physical collection stays
+        ``corpus`` however it was reached -- an admin's unfiltered private read
+        must not relabel it ``private``."""
+        return "corpus" if doc.metadata.get("tier") == "corpus" else read_tier
+
+    @staticmethod
+    def _dedupe_by_chunk(docs: list[Document]) -> list[Document]:
+        """Keep the first row per ChromaDB chunk id (order preserved). The two
+        reads of ONE physical collection (the caller-scoped read and the
+        corpus-stamped read) can return the same row; a dedupe only shrinks
+        the pool, so ``total``/``has_more`` stay honest."""
+        seen: set[str] = set()
+        unique: list[Document] = []
+        for doc in docs:
+            chunk_id = doc.metadata["chunk_id"]
+            if chunk_id not in seen:
+                seen.add(chunk_id)
+                unique.append(doc)
+        return unique
+
+    async def _query_private_collection(
+        self,
+        col_name: str,
+        query_embedding: list[float],
+        n_results: int,
+        where: dict[str, Any] | None,
+    ) -> list[Document]:
+        """Ranked read of the PRIVATE physical collection of ``col_name``:
+        the caller-scoped read plus a flat-equality ``tier=corpus`` read (#508
+        r4). ``?promote=corpus`` through ``POST /memory/index`` stamps a
+        published note ``tier="corpus"`` but stores it in the private
+        collection, where the per-user ``where`` hides it from every other
+        user. Never ``$or``/``$in`` (the mock supports flat equality only)."""
+        physical = self._physical(col_name)
+        scoped = await self._query_tier(
+            physical, query_embedding, n_results, where, col_name, "private"
+        )
+        stamped = await self._query_tier(
+            physical,
+            query_embedding,
+            n_results,
+            dict(_CORPUS_STAMP),
+            col_name,
+            "corpus",
+        )
+        return self._dedupe_by_chunk(scoped + stamped)
+
+    async def _get_private_collection(
+        self, col_name: str, where: dict[str, Any] | None
+    ) -> list[Document]:
+        """Enumeration (``get``) twin of :meth:`_query_private_collection`."""
+        physical = self._physical(col_name)
+        scoped = await self._get_tier(physical, where, col_name, "private")
+        stamped = await self._get_tier(
+            physical, dict(_CORPUS_STAMP), col_name, "corpus"
+        )
+        return self._dedupe_by_chunk(scoped + stamped)
 
     @log_call(logger=logger)
     async def search(
@@ -518,13 +586,8 @@ class ChromaSemanticService(SemanticService):
 
         for col_name in target_collections:
             all_docs.extend(
-                await self._query_tier(
-                    self._physical(col_name),
-                    query_embedding,
-                    k,
-                    where,
-                    col_name,
-                    "private",
+                await self._query_private_collection(
+                    col_name, query_embedding, k, where
                 )
             )
             all_docs.extend(
@@ -673,7 +736,7 @@ class ChromaSemanticService(SemanticService):
             return []
         docs = self._shape_get_results(results, col_name)
         for doc in docs:
-            doc.metadata["tier"] = tier
+            doc.metadata["tier"] = self._stored_tier_label(doc, tier)
         return docs
 
     @log_call(logger=logger)
@@ -789,13 +852,8 @@ class ChromaSemanticService(SemanticService):
             if query_embedding is not None:
                 for col_name in target_collections:
                     pool.extend(
-                        await self._query_tier(
-                            self._physical(col_name),
-                            query_embedding,
-                            probe_window,
-                            where,
-                            col_name,
-                            "private",
+                        await self._query_private_collection(
+                            col_name, query_embedding, probe_window, where
                         )
                     )
                     pool.extend(
@@ -810,11 +868,7 @@ class ChromaSemanticService(SemanticService):
                     )
         else:
             for col_name in target_collections:
-                pool.extend(
-                    await self._get_tier(
-                        self._physical(col_name), where, col_name, "private"
-                    )
-                )
+                pool.extend(await self._get_private_collection(col_name, where))
                 pool.extend(
                     await self._get_tier(
                         self._physical_corpus(col_name), None, col_name, "corpus"

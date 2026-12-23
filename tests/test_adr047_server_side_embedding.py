@@ -202,10 +202,16 @@ class TestSemanticNomic:
             for c in client.get_or_create_collection.call_args_list
             if c.kwargs["name"] == "decisions_v2"
         ]
-        assert len(open_calls) == 1
-        open_kwargs = open_calls[0].kwargs
-        assert open_kwargs["name"] == "decisions_v2"
-        assert open_kwargs["embedding_function"] is None
+        # #508 r4: the private physical collection is read TWICE (the caller-
+        # scoped read and the corpus-stamped read of published notes); both
+        # open it by the same name with no embedding function.
+        assert len(open_calls) == 2
+        for call in open_calls:
+            assert call.kwargs["name"] == "decisions_v2"
+            assert call.kwargs["embedding_function"] is None
+        assert collection.query.await_count == 2
+        wheres = [c.kwargs.get("where") for c in collection.query.await_args_list]
+        assert wheres == [None, {"tier": "corpus"}]  # fixture user is admin: unscoped
         query_kwargs = collection.query.call_args.kwargs
         assert "query_embeddings" in query_kwargs
         assert "query_texts" not in query_kwargs
