@@ -15,9 +15,11 @@ sees the untracked file): the scan includes ``--others --exclude-standard`` (adv
 from __future__ import annotations
 
 import functools
+import re
 from typing import Any
 
 import pytest
+import yaml
 
 from tests._g4_probe_cases import PROBES
 from tests._g4_realfile_forms import FORMS
@@ -485,3 +487,38 @@ def test_synthetic_controls_stay_green() -> None:
     """The synthetic tree is not trivially RED: prose-free, token-free lines pass."""
     assert synthetic("scripts/x.sh", "echo hello\nmake test\n") == []
     assert synthetic("scripts/x.sh", "# virtualenv --download v\n") == []
+
+
+# ------------------------------------------------------------------ .github/dependabot.yml guards
+# DBOT-CATCHALL and DBOT-LOCKDIRS (plan 2026-12-23 ADDENDUM-2 section 5). They sit here because
+# every pip line of that file is also judged by the G4 allow list above.
+def pip_updates() -> list[dict[str, Any]]:
+    doc = yaml.safe_load(real_files()[".github/dependabot.yml"])
+    return [u for u in doc["updates"] if u["package-ecosystem"] == "pip"]
+
+
+def test_dbot_catchall_is_the_last_pip_group_of_the_root_and_the_only_one() -> None:
+    """RED if the `*` group is removed or moved, or an earlier group catches everything
+    (`*`, or no `patterns` key): a dependency goes to the first group that matches it."""
+    roots = [u for u in pip_updates() if u["directory"] == "/"]
+    assert len(roots) == 1
+    groups = list(roots[0]["groups"].values())
+    assert groups, "no pip group on /"
+    assert groups[-1].get("patterns") == ["*"], groups[-1]
+    for group in groups[:-1]:
+        assert group.get("patterns") and "*" not in group["patterns"], group
+
+
+def test_dbot_lockdirs_name_every_lock_directory_with_version_prs_off() -> None:
+    """RED if a lock directory of the scripts/lock.sh matrix has no pip entry, an entry names a
+    directory without a lock, or a non-root entry opens version PRs (limit other than 0)."""
+    locks = re.findall(
+        r'^\s+"([^|"]+)\|', real_files()["scripts/lock.sh"].decode(), re.MULTILINE
+    )
+    lock_dirs = {"/" + lock.rpartition("/")[0] for lock in locks}
+    assert len(lock_dirs) > 1, locks  # an unreadable matrix must not pass vacuously
+    updates = pip_updates()
+    assert sorted(u["directory"] for u in updates) == sorted(lock_dirs)
+    for update in updates:
+        if update["directory"] != "/":
+            assert update.get("open-pull-requests-limit") == 0, update

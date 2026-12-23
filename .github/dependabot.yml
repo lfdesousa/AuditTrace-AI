@@ -1,13 +1,19 @@
 version: 2
 updates:
-  # Python dependencies (pyproject.toml + the hashed locks at root).
-  # DEP-LOCK-AT (ADR-065): direct pins are `==`, so a Dependabot PR bumps
-  # pyproject.toml; the hashed locks are then recompiled with `make lock` and
-  # `lock-check` (a REQUIRED check) fails closed on a PR that did not (operator
-  # ruling Q3/Q4 — verify Dependabot's handling on its first post-merge PR).
-  # Dependabot covers `/` ONLY: bff/requirements.in, images/llm-stub/
-  # requirements.in, requirements-build.in and requirements-gate.in move only
-  # through the deliberate `make lock-upgrade` unit (spec gate C8).
+  # Python dependencies (pyproject.toml + the hashed locks).
+  # DEP-LOCK-AT (ADR-065): direct pins are `==` and every lock is hashed, so a
+  # bump is only complete once the locks are recompiled with `make lock`;
+  # `lock-check` (a REQUIRED check) fails closed on a PR that did not.
+  # Version PRs are opened for `/` only. The other lock directories of the
+  # scripts/lock.sh matrix are named below with a limit of 0; their locks move
+  # through the deliberate `make lock-upgrade` unit. The `/` entry has also
+  # edited bff/requirements.in, requirements-build.in and requirements-gate.in,
+  # and the limit-0 entries are not known to stop that.
+  # Groups: a dependency joins the FIRST group whose pattern matches, so the
+  # order matters and the `*` catch-all stays last (guard DBOT-CATCHALL). A PR
+  # outside these groups (a security update) is triaged within two working days
+  # and is not merged as it stands: the package moves to an exact version with
+  # `make lock-upgrade PKG=<name>==<version>`.
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
@@ -16,11 +22,85 @@ updates:
       time: "06:00"
       timezone: "Europe/Zurich"
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "langfuse"
+        update-types: ["version-update:semver-major"]
+      # 0.x minor: may break the lock compiler. Deferred until after the pilot.
+      - dependency-name: "uv"
+        update-types: ["version-update:semver-minor"]
     groups:
-      python-minor-and-patch:
-        update-types:
-          - "minor"
-          - "patch"
+      c1-dev-tooling:
+        patterns:
+          - "pytest"
+          - "pytest-asyncio"
+          - "pytest-xdist"
+          - "fakeredis"
+          - "ruff"
+          - "mypy"
+          - "black"
+          - "pip"
+          - "semgrep"
+        update-types: ["minor", "patch"]
+      c2-opentelemetry:
+        patterns:
+          - "opentelemetry-*"
+        update-types: ["minor", "patch"]
+      c3-web-stack:
+        patterns:
+          - "fastapi"
+          - "uvicorn"
+          - "pydantic"
+          - "pydantic-settings"
+          - "python-multipart"
+        update-types: ["minor", "patch"]
+      c4-data-and-queues:
+        patterns:
+          - "sqlalchemy"
+          - "alembic"
+          - "redis"
+          - "aio-pika"
+        update-types: ["minor", "patch"]
+      c5-http-and-llm-clients:
+        patterns:
+          - "httpx"
+          - "openai"
+          - "langchain-core"
+        update-types: ["minor", "patch"]
+      c6-pdf-signing-and-the-rest:
+        patterns:
+          - "pyhanko"
+          - "pyhanko-certvalidator"
+          - "pyyaml"
+          - "setuptools"
+        update-types: ["minor", "patch"]
+      c7-everything-else:
+        patterns:
+          - "*"
+        update-types: ["minor", "patch"]
+    labels:
+      - "dependencies"
+      - "python"
+
+  - package-ecosystem: "pip" # lock directory /bff, version PRs off
+    directory: "/bff"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Europe/Zurich"
+    open-pull-requests-limit: 0
+    labels:
+      - "dependencies"
+      - "python"
+
+  - package-ecosystem: "pip" # lock directory /images/llm-stub, version PRs off
+    directory: "/images/llm-stub"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Europe/Zurich"
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "python"
@@ -34,6 +114,11 @@ updates:
       time: "06:00"
       timezone: "Europe/Zurich"
     open-pull-requests-limit: 3
+    ignore:
+      # A Python minor moves 17 pin sites and every lock: a planned item, not a bump.
+      - dependency-name: "python"
+        update-types:
+          ["version-update:semver-major", "version-update:semver-minor"]
     labels:
       - "dependencies"
       - "docker"
@@ -47,6 +132,13 @@ updates:
       time: "06:00"
       timezone: "Europe/Zurich"
     open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "mongo"
+        update-types: ["version-update:semver-major"]
+      # The console compose profile is checked against 0.7.x only.
+      - dependency-name: "danny-avila/librechat"
+        update-types:
+          ["version-update:semver-major", "version-update:semver-minor"]
     labels:
       - "dependencies"
       - "docker-compose"
