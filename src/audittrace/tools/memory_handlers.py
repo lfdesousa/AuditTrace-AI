@@ -100,6 +100,7 @@ from audittrace.dependencies import (
     get_session_memory_service,
 )
 from audittrace.identity import UserContext
+from audittrace.services.memory_keys import logical_id
 from audittrace.services.memory_tombstone import any_hidden
 from audittrace.services.recall_telemetry import emit_recall_telemetry
 from audittrace.services.semantic import MAX_RECALL_WINDOW, SearchPage
@@ -387,12 +388,16 @@ def consume_match_sidecar() -> list[dict[str, Any]] | str | None:
 
 
 def _sidecar_entry(document: Document, user_context: UserContext) -> dict[str, Any]:
-    """Position-aligned with the result's match. The owner's id is compared here
-    and never leaves this function."""
+    """Position-aligned with the result's match. The owner's id is used here
+    and never leaves this function. ``id`` is the result's own (the join key);
+    ``logical_id`` is what the audit row stores."""
+    match_id = _recall_identity_fields(document.metadata)["id"]
+    owner = document.metadata.get("user_id")
     return {
-        "id": _recall_identity_fields(document.metadata)["id"],
+        "id": match_id,
+        "logical_id": logical_id(match_id, owner),
         "tier": document.metadata.get("tier"),
-        "owner_is_caller": document.metadata.get("user_id") == user_context.user_id,
+        "owner_is_caller": owner == user_context.user_id,
     }
 
 

@@ -4,7 +4,8 @@ Taken from the FULL tool result, before ``result_summary`` is cut to 1000 charac
 and joined BY POSITION with the request-scoped sidecar the recall handlers publish
 (``tools/memory_handlers.py``). The sidecar carries what the model-visible result must
 not: the tier of each match and whether the caller owns it. No owner id is ever read
-into the stored record.
+into the stored record: a private chunk's ChromaDB id is ``{owner}__{id}``, so the
+stored ``id``, and a ``source_ref`` that fell back to it, is the LOGICAL id.
 
 The tool result, the tool message, the cache value and the spans are not touched.
 """
@@ -14,6 +15,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from audittrace.services.memory_keys import logical_id
 from audittrace.tools.memory_handlers import SIDECAR_FAILED
 
 logger = logging.getLogger(__name__)
@@ -31,14 +33,15 @@ _RECALL_COLLECTIONS: dict[str, str | None] = {
 
 
 def capture_recall_matches(
-    tool_name: str, result: dict[str, Any], sidecar: Any
+    tool_name: str, result: dict[str, Any], sidecar: Any, caller_sub: str
 ) -> tuple[list[dict[str, Any]] | None, bool | None]:
     """``(recall_matches, recall_matches_truncated)`` of one successful tool call.
 
     ``(None, None)`` = not captured (not a recall tool, or capture failed: the
     failure is logged with its stack and never reaches the chat turn);
     ``([], False)`` = captured, zero matches. ``sidecar`` is ``None`` on a cache
-    hit: tier and ownership are then unknown.
+    hit: tier and ownership are then unknown, and only ``caller_sub``'s own prefix
+    can be stripped from an id.
     """
     if tool_name not in _RECALL_COLLECTIONS or sidecar == SIDECAR_FAILED:
         return None, None
@@ -46,7 +49,7 @@ def capture_recall_matches(
         matches = result["matches"]
         collection = _RECALL_COLLECTIONS[tool_name]
         stored = [
-            _stored_match(collection, match, side)
+            _stored_match(collection, match, side, caller_sub)
             for match, side in zip(matches, _join(matches, sidecar), strict=True)
         ]
         return stored[:RECALL_MATCHES_MAX], len(stored) > RECALL_MATCHES_MAX
@@ -69,11 +72,17 @@ def _join(matches: list[dict[str, Any]], sidecar: Any) -> list[dict[str, Any]]:
 
 
 def _stored_match(
-    collection: str | None, match: dict[str, Any], side: dict[str, Any]
+    collection: str | None,
+    match: dict[str, Any],
+    side: dict[str, Any],
+    caller_sub: str,
 ) -> dict[str, Any]:
+    physical = match["id"]
+    logical = side.get("logical_id") or logical_id(physical, caller_sub)
+    source_ref = match["source_ref"]
     return {
-        "id": match["id"],
-        "source_ref": match["source_ref"],
+        "id": logical,
+        "source_ref": logical if source_ref == physical else source_ref,
         "sha256": match["sha256"],
         "distance": match["distance"],
         "collection": match["source"] if collection is None else collection,

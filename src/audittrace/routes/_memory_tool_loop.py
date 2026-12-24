@@ -797,7 +797,7 @@ async def _execute_memory_tool(
                 cache_source_refs = _source_refs_from_result(result)
                 # No handler ran, so there is no sidecar: tier unknown.
                 cache_matches, cache_truncated = capture_recall_matches(
-                    tool_name, result, None
+                    tool_name, result, None, user_context.user_id
                 )
                 cache_summary = json.dumps({"cache_hit": True, **result})[:1000]
             pending.append(
@@ -834,7 +834,7 @@ async def _execute_memory_tool(
             # JSON string.
             source_refs = _source_refs_from_result(result)
             recall_matches, recall_truncated = capture_recall_matches(
-                tool_name, result, sidecar
+                tool_name, result, sidecar, user_context.user_id
             )
             # Truncated JSON summary for the audit row so the column stays
             # bounded even on huge result sets.
