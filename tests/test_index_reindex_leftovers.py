@@ -194,7 +194,10 @@ async def test_a_shorter_pdf_reindex_leaves_no_old_chunk(
     assert [d for d, _ in mine.values()] == ["new short text"]
     # another document's chunks are untouched.
     assert {i: after[i] for i in other} == other
-    _audit.assert_awaited_once()
+    assert [c.kwargs["detail_extra"]["state"] for c in _audit.await_args_list] == [
+        "removing",
+        "removed",
+    ]
     assert _audit.await_args.kwargs["op"] == "delete"
     assert _audit.await_args.kwargs["detail_extra"]["removed"] == (
         len(before) - len(other) - 1

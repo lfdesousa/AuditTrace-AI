@@ -54,7 +54,7 @@ class TestStaleTailUnit:
 
         assert asyncio.run(run()) == 2
         collection.delete.assert_awaited_once_with(ids=["owner__0", "owner__1"])
-        assert audit.await_count == 1
+        assert audit.await_count == 2  # intent, then outcome
 
     def test_an_empty_tail_removes_nothing_and_audits_nothing(self) -> None:
         collection = AsyncMock()

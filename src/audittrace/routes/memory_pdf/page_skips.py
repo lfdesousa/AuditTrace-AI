@@ -1,11 +1,18 @@
-"""The pages a PDF index run skipped, and whether their old chunks may go.
+"""The pages a PDF index run skipped, and whether their old chunks may stay.
 
-A re-index removes the chunks the new run did not write. For a page the run
-SKIPPED that is only right when the cause is deterministic: the same file under
-the same settings skips it again (#508 r8). Every other cause (a parse timeout,
-OCR disabled or without text, an image-probe error, an unknown redaction policy)
-keeps the earlier chunks, and a later clean re-index replaces them. A cause that
-is not in :data:`REMOVING_SKIP_CAUSES` keeps: the default is to delete nothing.
+A re-index removes the chunks the new run did not write. An earlier chunk of a
+SKIPPED page stays only when both hold (#508 r8, r9):
+
+* the skip cause is not in :data:`REMOVING_SKIP_CAUSES` (those are
+  deterministic: the same file under the same settings skips the page again);
+* the chunk's stored ``document_hash`` is the new file's: the same bytes. A
+  changed file (a redacted new version, say) removes the chunk whatever the
+  cause, and a chunk with no stored hash counts as changed.
+
+Keeping is for a transient failure on an unchanged file (a parse timeout, OCR
+disabled or without text, an image-probe error, an unknown redaction policy).
+It is not a promise that a later run replaces the kept chunk: a page that gives
+no text on every run keeps its chunk until the file changes.
 """
 
 from __future__ import annotations
@@ -17,9 +24,10 @@ REMOVING_SKIP_CAUSES: frozenset[str] = frozenset(
 
 
 class PageSkips:
-    """The pages of ONE document whose earlier chunks this run must keep."""
+    """The pages of ONE document whose earlier chunks this run may keep."""
 
-    def __init__(self) -> None:
+    def __init__(self, document_hash: str) -> None:
+        self._document_hash = document_hash
         self._pages: set[int] = set()
         self._from: int | None = None
 
@@ -33,8 +41,9 @@ class PageSkips:
         if cause not in REMOVING_SKIP_CAUSES:
             self._from = number
 
-    def keeps(self, number: int) -> bool:
-        """Whether the earlier chunks of page *number* stay."""
-        return number in self._pages or (
-            self._from is not None and number >= self._from
+    def keeps(self, number: int, stored_hash: str | None) -> bool:
+        """Whether an earlier chunk of page *number*, written from the file
+        with *stored_hash*, stays."""
+        return stored_hash == self._document_hash and (
+            number in self._pages or (self._from is not None and number >= self._from)
         )

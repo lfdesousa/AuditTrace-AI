@@ -1,12 +1,15 @@
 """#508 round 8: which earlier chunks a PDF re-index removes, and in what order.
 
-* A page the run skipped loses its earlier chunks only when the cause is
-  deterministic (:data:`REMOVING_SKIP_CAUSES`); every other cause keeps them.
-* The removal is audited BEFORE anything is deleted (write-ahead), in the PDF
-  tail and in the markdown writer's stale tail: no audit row, no delete.
+* A page the run skipped loses its earlier chunks when the cause is
+  deterministic (:data:`REMOVING_SKIP_CAUSES`) or the file changed (#508 r9);
+  otherwise it keeps them.
+* The removal is audited as an intent BEFORE anything is deleted (write-ahead)
+  and as an outcome after it, in the PDF tail and in the markdown writer's stale
+  tail: no intent row, no delete; a failed delete never leaves a lone success.
 
-Falsifiable: widen the removing set, stop recording one skip, move the audit
-after the delete, or delete when the audit raises, and the named tests fail.
+Falsifiable: widen the removing set, stop recording one skip, move the intent
+after the delete, delete when the audit raises, or drop the failed outcome, and
+the named tests fail.
 """
 
 from __future__ import annotations
@@ -22,8 +25,10 @@ from fastapi import HTTPException
 
 from audittrace.config import get_settings
 from audittrace.db.factory import MockChromaDBFactory
+from audittrace.db.postgres import InMemoryPostgresFactory
 from audittrace.routes.memory import _index_md_objects
 from audittrace.routes.memory_pdf import pipeline
+from audittrace.services.memory_manifest import MemoryManifestService
 from tests.test_corpus_publish_recall_e2e import (  # noqa: F401
     CURATOR,
     _fresh_registry_with_handlers,
@@ -107,6 +112,14 @@ def audit() -> Iterator[AsyncMock]:
         yield emit
 
 
+def _records(emit: AsyncMock) -> list[tuple[str, str]]:
+    """(state, audit status) of every removal record, in order."""
+    return [
+        (c.kwargs["detail_extra"]["state"], c.kwargs.get("outcome", "success"))
+        for c in emit.await_args_list
+    ]
+
+
 @contextmanager
 def _cause(name: str) -> Iterator[None]:
     """Make the re-index skip pages for exactly one cause."""
@@ -178,7 +191,7 @@ async def test_a_skipped_page_loses_its_chunks_only_for_a_deterministic_cause(
     if len(left) == 4:
         audit.assert_not_awaited()
     else:
-        audit.assert_awaited_once()
+        assert _records(audit) == [("removing", "success"), ("removed", "success")]
         assert audit.await_args.kwargs["detail_extra"]["removed"] == 4 - len(left)
     # a later clean re-index converges on the first one again.
     await _index_clean(col, data)
@@ -188,12 +201,11 @@ async def test_a_skipped_page_loses_its_chunks_only_for_a_deterministic_cause(
 @pytest.mark.parametrize(
     ("cause", "data", "left"),
     [
-        # the run stopped at page 2: pages 2.. are all kept, also the ones the
-        # new, shorter document no longer has.
-        ("parse_timeout", _pdf("new one", "new two"), [1, 2, 3, 4]),
-        # the run went to the end: only the skipped page is kept, the pages
-        # past the new length go.
-        ("ocr_no_text", _with_raster(2, TEXTS[:2]), [1, 2]),
+        # the run stopped at page 2 of a changed file: nothing of the old
+        # version stays (#508 r9; round 8 kept pages 2..4).
+        ("parse_timeout", _pdf("new one", "new two"), [1]),
+        # a changed file whose page 2 has no OCR text: its old chunk goes too.
+        ("ocr_no_text", _with_raster(2, TEXTS[:2]), [1]),
     ],
     ids=["stopped-early", "ran-to-the-end"],
 )
@@ -235,7 +247,7 @@ class _Manifest:
     def __init__(self, order: list[str]) -> None:
         self.order = order
 
-    async def record_delete(self, *_: Any, **__: Any) -> None:
+    async def record_delete_many(self, *_: Any, **__: Any) -> None:
         self.order.append("tombstone")
 
 
@@ -302,8 +314,11 @@ async def test_the_audit_row_is_written_before_anything_is_removed(
     order: list[str] = []
     real_delete = col.delete
 
-    async def emit(**_: Any) -> None:
-        order.append("audit")
+    records: list[dict[str, Any]] = []
+
+    async def emit(**kwargs: Any) -> None:
+        order.append(kwargs["detail_extra"]["state"])
+        records.append(kwargs)
 
     async def delete(**kwargs: Any) -> Any:
         order.append("delete")
@@ -312,9 +327,13 @@ async def test_the_audit_row_is_written_before_anything_is_removed(
     with patch(TAIL_EMIT, emit), patch.object(col, "delete", delete):
         await _refold(col, writer, _Manifest(order))
 
-    assert order[0] == "audit" and order[-1] == "delete"
-    assert order == ["audit", *["tombstone"] * len(tail), "delete"]
+    assert order == ["removing", "tombstone", "delete", "removed"]
     assert not set(tail) & set(await _rows(col))
+    intent, outcome = (r["detail_extra"] for r in records)
+    assert intent["chunk_ids"] == outcome["chunk_ids"] == sorted(tail)
+    assert "removed" not in intent
+    assert outcome["removed"] == len(tail)
+    assert [r.get("outcome", "success") for r in records] == ["success", "success"]
 
 
 @pytest.mark.parametrize("writer", WRITERS)
@@ -335,7 +354,7 @@ async def test_without_an_audit_row_nothing_is_removed_and_the_run_fails(
 
 
 @pytest.mark.parametrize("writer", WRITERS)
-async def test_a_failed_delete_leaves_the_audit_row_and_a_retry_repeats_both(
+async def test_a_failed_delete_is_recorded_as_failed_and_a_retry_repeats_it(
     writer: str, audit: AsyncMock
 ) -> None:
     col, tail = await _seed(writer)
@@ -344,9 +363,104 @@ async def test_a_failed_delete_leaves_the_audit_row_and_a_retry_repeats_both(
         pytest.raises(RuntimeError, match="chroma"),
     ):
         await _refold(col, writer, _Manifest([]))
-    assert audit.await_count == 1
+    assert _records(audit) == [("removing", "success"), ("failed", "failed")]
+    assert "removed" not in audit.await_args.kwargs["detail_extra"]
     assert set(tail) <= set(await _rows(col))
 
     await _refold(col, writer, _Manifest([]))
-    assert audit.await_count == 2
+    assert _records(audit)[2:] == [("removing", "success"), ("removed", "success")]
     assert not set(tail) & set(await _rows(col))
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+async def test_a_failed_tombstone_is_recorded_as_failed(
+    writer: str, audit: AsyncMock
+) -> None:
+    col, tail = await _seed(writer)
+    manifest = _Manifest([])
+    with (
+        patch.object(
+            manifest, "record_delete_many", AsyncMock(side_effect=RuntimeError("pg"))
+        ),
+        pytest.raises(RuntimeError, match="pg"),
+    ):
+        await _refold(col, writer, manifest)
+    assert _records(audit) == [("removing", "success"), ("failed", "failed")]
+    assert set(tail) <= set(await _rows(col))
+
+
+async def test_a_refused_outcome_row_after_the_delete_fails_the_run() -> None:
+    col, tail = await _seed("pdf")
+    emit = AsyncMock(side_effect=[None, RuntimeError("audit down")])
+    with patch(TAIL_EMIT, emit), pytest.raises(HTTPException) as raised:
+        await _refold(col, "pdf", _Manifest([]))
+    assert raised.value.status_code == 500
+    assert "outcome" in raised.value.detail
+    assert not set(tail) & set(await _rows(col))
+
+
+async def test_a_refused_failed_row_keeps_the_delete_error_and_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    col, tail = await _seed("pdf")
+    emit = AsyncMock(side_effect=[None, RuntimeError("audit down")])
+    with (
+        patch(TAIL_EMIT, emit),
+        patch.object(col, "delete", AsyncMock(side_effect=RuntimeError("chroma"))),
+        pytest.raises(RuntimeError, match="chroma"),
+    ):
+        await _refold(col, "pdf", _Manifest([]))
+    (record,) = [
+        r
+        for r in caplog.records
+        if r.levelname == "ERROR" and r.name.endswith("memory_fold_tail")
+    ]
+    assert record.exc_info is not None
+    assert set(tail) <= set(await _rows(col))
+
+
+# -- expected missing manifest rows do not log errors -------------------------
+
+
+async def _sql_manifest() -> Any:
+    factory = InMemoryPostgresFactory()
+    await factory.create_schema()
+    return MemoryManifestService(factory.get_session_factory())
+
+
+def _errors(caplog: pytest.LogCaptureFixture) -> list[Any]:
+    return [r for r in caplog.records if r.levelname == "ERROR"]
+
+
+async def test_removing_pdf_chunks_without_manifest_rows_logs_no_error(
+    audit: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    col = await _collection()
+    await _index_pdf(col, KEY, _pdf("alpha", "beta", "delta", "gamma", "omega"))
+    manifest = await _sql_manifest()
+    caplog.clear()
+
+    await _refold(col, "pdf", manifest)
+
+    assert audit.await_args.kwargs["detail_extra"]["removed"] == 4
+    assert [r.getMessage()[:60] for r in _errors(caplog)] == []
+
+
+async def test_a_real_manifest_failure_still_logs_one_error_with_its_stack(
+    audit: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    col, tail = await _seed("pdf")
+    manifest = await _sql_manifest()
+    caplog.clear()
+    with (
+        patch.object(
+            manifest, "_fetch_rows", AsyncMock(side_effect=RuntimeError("db"))
+        ),
+        pytest.raises(RuntimeError, match="db"),
+    ):
+        await _refold(col, "pdf", manifest)
+
+    (record,) = _errors(caplog)
+    assert record.exc_info is not None
+    assert _records(audit) == [("removing", "success"), ("failed", "failed")]
+    assert set(tail) <= set(await _rows(col))

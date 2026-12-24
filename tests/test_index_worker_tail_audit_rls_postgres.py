@@ -173,8 +173,9 @@ async def test_the_workers_removal_is_audited_for_the_uploader(rig: _Rig) -> Non
     # "page three" is the only page whose text is over 10 bytes.
     await rig.run_worker(pdf_max_page_text_bytes=10)
 
-    ((user, detail),) = rig.audit_rows()
-    assert user == UPLOADER
+    (intent_user, intent), (user, detail) = rig.audit_rows()
+    assert intent_user == user == UPLOADER
+    assert (intent["state"], detail["state"]) == ("removing", "removed")
     assert (detail["op"], detail["removed"], detail["tier"]) == ("delete", 1, "corpus")
     assert await rig.pages() == [1, 2, 4]
     assert rig.scan_row() == (True, 0)

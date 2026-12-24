@@ -141,8 +141,9 @@ async def _index_pdf_objects(
     A document that reaches the ``ok=True`` flush then loses the chunks an
     earlier index of it wrote that this run did not (fewer pages, fewer
     chunks): see ``find_document_rows`` for which rows count. A skipped page
-    loses them only for a cause in ``REMOVING_SKIP_CAUSES`` (see
-    ``page_skips``). The removal is audited before anything is deleted. A
+    keeps them only for a cause not in ``REMOVING_SKIP_CAUSES`` and only when
+    they came from the same file bytes (see ``page_skips``). The removal is
+    audited as an intent before anything is deleted and as an outcome after. A
     refused or unparseable document removes nothing; neither does a dry run.
 
     *user* (SPEC security-memory-write-authorization-choke, 2026-08-30 —
@@ -319,7 +320,7 @@ async def _index_pdf_objects(
             )
             await earlier.authorize(manifest_service, user, tier)
         written: set[str] = set()
-        skips = PageSkips()
+        skips = PageSkips(document_hash)
         try:
             # Assign through Any so mypy doesn't flag pymupdf.open's
             # untyped Document return.
