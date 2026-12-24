@@ -44,6 +44,7 @@ Operator policy (2026-10-18): pin every dependency; upgrade only on purpose.
 6. **Pre-commit** runs ruff and mypy as `repo: local` hooks through `make lint-ruff` / `make typecheck`, so the hook and `make lint` use the same lock-pinned tools. Autofix is dropped from the hook (check-only); `make format` fixes.
 7. **Semgrep** (C7): its own hashed gate lock into an isolated `.gate-venv` (`make gate-venv`); `make security-lint` accepts no semgrep from anywhere else.
 8. **Upgrades are deliberate:** `make lock-upgrade [PKG=name]`, then the full gates, then a PR whose body names the pin diff. Dependabot (`/` only) bumps direct pins in `pyproject.toml`; `lock-check` then fails until the locks are recompiled. `bff/requirements.in`, `images/llm-stub/requirements.in`, `requirements-build.in` and `requirements-gate.in` move only through `make lock-upgrade` (C8). Whether Dependabot regenerates uv-style hashed files is verified on its first post-merge PR (Q3).
+   - *Correction by addition (2026-12-23).* A Dependabot group PR for `/` may also edit `bff/requirements.in`, `requirements-build.in` and `requirements-gate.in` (seen on an earlier group branch). `lock-check` fails closed on such a PR until the locks are recompiled, so the change still lands through `make lock-upgrade`.
 
 ## Baseline (spec gate A2)
 
