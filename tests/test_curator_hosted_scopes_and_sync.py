@@ -35,7 +35,7 @@ ON = [
 
 
 def _hosted_scopes(page: str) -> set[str]:
-    m = re.search(r"const HOSTED_SCOPES = ((?:\s*\+?\s*'[^']*')+);", page)
+    m = re.search(r"const HOSTED_SCOPES = ('[^']*'(?:\s*\+\s*'[^']*')*);", page)
     assert m is not None, "HOSTED_SCOPES constant not found in webui/index.html"
     return set("".join(re.findall(r"'([^']*)'", m.group(1))).split())
 
