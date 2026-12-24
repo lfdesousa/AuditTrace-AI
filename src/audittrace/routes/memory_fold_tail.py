@@ -50,6 +50,11 @@ logger = logging.getLogger(__name__)
 #: Audit status of each removal state; any other state is a ``success``.
 _STATE_STATUS = {"removing": MEMORY_AUDIT_STATUS_PENDING, "failed": "failed"}
 
+#: Rows per ``get`` of one document's chunks (#508 r11). One ChromaDB ``get``
+#: cannot return more than 32766 rows ("too many SQL variables") and costs the
+#: server memory for every row it does return.
+DOCUMENT_PAGE_SIZE = 1000
+
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class StaleTail:
@@ -225,6 +230,38 @@ async def find_stale_tail(
         start += CHUNK_READ_WINDOW
 
 
+async def _metadata_by_id(
+    collection: Any, where: dict[str, Any]
+) -> dict[str, dict[str, Any] | None]:
+    """``{id: metadata}`` of every row *where* matches, in pages of
+    :data:`DOCUMENT_PAGE_SIZE`. A failed page raises.
+
+    Offset pages are no snapshot: a row deleted between two of them moves the
+    later rows down, past the next offset (measured on 1.5.7). So a result of
+    more than one page is read a second time from the last page down, where a
+    moved row lands in a page still to be read.
+    """
+    found: dict[str, dict[str, Any] | None] = {}
+
+    async def page(offset: int) -> int:
+        got = await collection.get(
+            where=where,
+            include=["metadatas"],
+            limit=DOCUMENT_PAGE_SIZE,
+            offset=offset,
+        )
+        found.update(zip(got["ids"], got["metadatas"], strict=True))
+        return len(got["ids"])
+
+    last = 0
+    while await page(last) == DOCUMENT_PAGE_SIZE:
+        last += DOCUMENT_PAGE_SIZE
+    if last:
+        for offset in range(last, -1, -DOCUMENT_PAGE_SIZE):
+            await page(offset)
+    return found
+
+
 async def find_document_rows(
     collection: Any,
     user: UserContext,
@@ -244,11 +281,11 @@ async def find_document_rows(
     :func:`find_stale_tail`: corpus takes bare ids not stamped private; private
     takes the caller's own prefixed ids and their own bare pre-LC-9 rows.
     """
-    got = await collection.get(where={"source_key": source_key}, include=["metadatas"])
+    stored = await _metadata_by_id(collection, {"source_key": source_key})
     rows: list[tuple[str, str]] = []
     pages: dict[str, int] = {}
     hashes: dict[str, str | None] = {}
-    for pid, raw_meta in zip(got["ids"], got["metadatas"], strict=True):
+    for pid, raw_meta in stored.items():
         meta = raw_meta or {}
         lid = chunk_id(
             col_name, f"{source_key}:p{meta.get('page')}", meta.get("chunk", -1)
