@@ -176,6 +176,11 @@ async def test_the_workers_removal_is_audited_for_the_uploader(rig: _Rig) -> Non
     (intent_user, intent), (user, detail) = rig.audit_rows()
     assert intent_user == user == UPLOADER
     assert (intent["state"], detail["state"]) == ("removing", "removed")
+    # the intent row claims no outcome (round 10); 'pending' fits the real column.
+    assert rig.admin_exec("SELECT status FROM interactions ORDER BY id") == [
+        ("pending",),
+        ("success",),
+    ]
     assert (detail["op"], detail["removed"], detail["tier"]) == ("delete", 1, "corpus")
     assert await rig.pages() == [1, 2, 4]
     assert rig.scan_row() == (True, 0)

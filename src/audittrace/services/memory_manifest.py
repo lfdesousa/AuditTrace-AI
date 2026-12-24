@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import logging
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, fields
 from datetime import datetime
 from typing import Any
@@ -532,6 +533,17 @@ def _rows_to_entries(
     return entries
 
 
+#: asyncpg refuses a statement with more than 32767 arguments, and a key list
+#: binds one per key (a removal asks for two keys per chunk). Such a list is
+#: queried in slices of this size, well under the limit.
+KEY_SLICE = 10_000
+
+
+def _key_slices(keys: Iterable[str]) -> Iterator[tuple[str, ...]]:
+    """The distinct *keys*, sorted, ``KEY_SLICE`` at a time."""
+    return itertools.batched(sorted(set(keys)), KEY_SLICE)
+
+
 class MemoryManifestService:
     """Postgres-backed manifest of operator-managed memory items.
 
@@ -548,19 +560,17 @@ class MemoryManifestService:
     async def _fetch_rows(
         self, session: AsyncSession, layer: str, keys: Iterable[str]
     ) -> dict[str, MemoryItem]:
-        """Rows of ``layer`` stored at any of *keys*, by stored key."""
-        rows = (
-            (
-                await session.execute(
-                    select(MemoryItem).where(
-                        MemoryItem.layer == layer, MemoryItem.key.in_(list(keys))
-                    )
+        """Rows of ``layer`` stored at any of *keys*, by stored key. Sliced
+        queries in the caller's own transaction."""
+        found: dict[str, MemoryItem] = {}
+        for part in _key_slices(keys):
+            rows = await session.execute(
+                select(MemoryItem).where(
+                    MemoryItem.layer == layer, MemoryItem.key.in_(part)
                 )
             )
-            .scalars()
-            .all()
-        )
-        return {r.key: r for r in rows}
+            found.update({r.key: r for r in rows.scalars().all()})
+        return found
 
     async def _resolve_write_in(
         self,
@@ -1218,17 +1228,18 @@ class MemoryManifestService:
         key_list = list(keys)
         if not key_list:
             return set()
+        deleted: set[str] = set()
         async with self._session_factory() as session:
-            rows = (
-                await session.execute(
+            for part in _key_slices(key_list):
+                rows = await session.execute(
                     select(MemoryItem.key).where(
                         MemoryItem.layer == layer,
-                        MemoryItem.key.in_(key_list),
+                        MemoryItem.key.in_(part),
                         MemoryItem.deleted_at_ms.is_not(None),
                     )
                 )
-            ).scalars()
-            return set(rows.all())
+                deleted.update(rows.scalars().all())
+        return deleted
 
 
 class MockMemoryManifestService(MemoryManifestService):

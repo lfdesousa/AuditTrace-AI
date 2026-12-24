@@ -5,8 +5,9 @@ its chunks at index ``n`` and above stay in ChromaDB and in the manifest: the
 old text stays readable and recallable. The fold finds that tail and authorizes
 its removal BEFORE it writes anything, and removes it after its own chunks land.
 The removal is audited twice: an intent record before anything is deleted
-(write-ahead, #508 r8; without it nothing is removed and the fold fails) and an
-outcome record after, ``removed`` or ``failed`` (#508 r9).
+(write-ahead, #508 r8; without it nothing is removed and the fold fails), with
+audit status ``pending`` (#508 r10), and an outcome record after, ``removed``
+(``success``) or ``failed`` (``failed``) (#508 r9).
 
 A fold that yields NO chunk (a blank document) has ``n = 0``: the "tail" is every
 chunk of the file, and it is removed the same way (gate r3 S14). Without that,
@@ -32,7 +33,10 @@ from fastapi import HTTPException
 
 from audittrace.identity import UserContext
 from audittrace.routes.memory_write_support import semantic_key
-from audittrace.services.memory_audit import emit_memory_audit_event
+from audittrace.services.memory_audit import (
+    MEMORY_AUDIT_STATUS_PENDING,
+    emit_memory_audit_event,
+)
 from audittrace.services.memory_chunk_ids import (
     CHUNK_READ_WINDOW,
     chunk_id,
@@ -42,6 +46,9 @@ from audittrace.services.memory_keys import private_physical_id
 from audittrace.services.memory_manifest import authorize_write
 
 logger = logging.getLogger(__name__)
+
+#: Audit status of each removal state; any other state is a ``success``.
+_STATE_STATUS = {"removing": MEMORY_AUDIT_STATUS_PENDING, "failed": "failed"}
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -98,7 +105,8 @@ class StaleTail:
         **extra: Any,
     ) -> None:
         """Write one removal record; raise a 500 saying *failure* if it cannot
-        be written. ``state=failed`` carries the audit status ``failed``."""
+        be written. ``state=removing`` carries the audit status ``pending``,
+        ``state=failed`` the status ``failed``."""
         try:
             await emit_memory_audit_event(
                 user=user,
@@ -107,7 +115,7 @@ class StaleTail:
                 collection=self.col_name,
                 key=self.filename,
                 tier=tier,
-                outcome="failed" if state == "failed" else "success",
+                outcome=_STATE_STATUS.get(state, "success"),
                 detail_extra={
                     "reason": "refold_stale_tail",
                     "state": state,
@@ -135,12 +143,12 @@ class StaleTail:
         ids and the *tier* the fold ran under (the same one its own write audit
         records). Returns how many chunks were removed.
 
-        Write-ahead: if the intent record (``state=removing``) cannot be written
-        nothing is removed and this raises. A failed tombstone or delete is
+        Write-ahead: if the intent record (``state=removing``, status
+        ``pending``) cannot be written nothing is removed and this raises. A failed tombstone or delete is
         recorded as ``state=failed`` (audit status ``failed``) and re-raised; a
         retry records and deletes again. An outcome record that cannot be
         written after the delete raises too: the intent record stays alone,
-        saying only that a removal was started."""
+        ``pending``, saying only that a removal was started."""
         if not self.rows:
             return 0
         ids = sorted({lid for lid, _ in self.rows})

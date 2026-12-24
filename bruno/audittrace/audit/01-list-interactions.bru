@@ -52,7 +52,8 @@ docs {
   `memory:conversational:read-own`.
 
   Filters: project, user_id, session_id, source, since (ISO ts),
-  status (success|failed), limit, offset.
+  status (success|failed|pending), limit, offset. `pending` is the
+  write-ahead intent row of a memory removal (ADR-029).
 
   `limit` and `since` come from the environment (`auditLimit`, default 20;
   `auditSince`, default the epoch) and are overridable per run:

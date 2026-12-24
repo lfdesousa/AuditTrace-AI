@@ -191,7 +191,7 @@ async def test_a_skipped_page_loses_its_chunks_only_for_a_deterministic_cause(
     if len(left) == 4:
         audit.assert_not_awaited()
     else:
-        assert _records(audit) == [("removing", "success"), ("removed", "success")]
+        assert _records(audit) == [("removing", "pending"), ("removed", "success")]
         assert audit.await_args.kwargs["detail_extra"]["removed"] == 4 - len(left)
     # a later clean re-index converges on the first one again.
     await _index_clean(col, data)
@@ -333,7 +333,7 @@ async def test_the_audit_row_is_written_before_anything_is_removed(
     assert intent["chunk_ids"] == outcome["chunk_ids"] == sorted(tail)
     assert "removed" not in intent
     assert outcome["removed"] == len(tail)
-    assert [r.get("outcome", "success") for r in records] == ["success", "success"]
+    assert [r.get("outcome", "success") for r in records] == ["pending", "success"]
 
 
 @pytest.mark.parametrize("writer", WRITERS)
@@ -363,12 +363,12 @@ async def test_a_failed_delete_is_recorded_as_failed_and_a_retry_repeats_it(
         pytest.raises(RuntimeError, match="chroma"),
     ):
         await _refold(col, writer, _Manifest([]))
-    assert _records(audit) == [("removing", "success"), ("failed", "failed")]
+    assert _records(audit) == [("removing", "pending"), ("failed", "failed")]
     assert "removed" not in audit.await_args.kwargs["detail_extra"]
     assert set(tail) <= set(await _rows(col))
 
     await _refold(col, writer, _Manifest([]))
-    assert _records(audit)[2:] == [("removing", "success"), ("removed", "success")]
+    assert _records(audit)[2:] == [("removing", "pending"), ("removed", "success")]
     assert not set(tail) & set(await _rows(col))
 
 
@@ -385,7 +385,7 @@ async def test_a_failed_tombstone_is_recorded_as_failed(
         pytest.raises(RuntimeError, match="pg"),
     ):
         await _refold(col, writer, manifest)
-    assert _records(audit) == [("removing", "success"), ("failed", "failed")]
+    assert _records(audit) == [("removing", "pending"), ("failed", "failed")]
     assert set(tail) <= set(await _rows(col))
 
 
@@ -462,5 +462,5 @@ async def test_a_real_manifest_failure_still_logs_one_error_with_its_stack(
 
     (record,) = _errors(caplog)
     assert record.exc_info is not None
-    assert _records(audit) == [("removing", "success"), ("failed", "failed")]
+    assert _records(audit) == [("removing", "pending"), ("failed", "failed")]
     assert set(tail) <= set(await _rows(col))
