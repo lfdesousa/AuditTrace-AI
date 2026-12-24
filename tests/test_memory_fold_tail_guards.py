@@ -84,16 +84,20 @@ class TestFoldTailGuards:
             d for d in memory_audit_details() if d.get("reason") == "refold_stale_tail"
         ]
 
+        ids = removals[0]["chunk_ids"]
+        assert len(ids) == was - now
+        base = {
+            "op": "delete",
+            "layer": "semantic",
+            "collection": "decisions",
+            "key": "doc.md",
+            "tier": "private",
+            "reason": "refold_stale_tail",
+            "chunk_ids": ids,
+        }
         assert removals == [
-            {
-                "op": "delete",
-                "layer": "semantic",
-                "collection": "decisions",
-                "key": "doc.md",
-                "tier": "private",
-                "reason": "refold_stale_tail",
-                "removed": was - now,
-            }
+            {**base, "state": "removing"},
+            {**base, "state": "removed", "removed": was - now},
         ]
 
     def test_a_fold_with_no_tail_writes_no_removal_event(
@@ -124,7 +128,7 @@ class TestStaleTailAuditTier:
             if d.get("reason") == "refold_stale_tail"
         ]
 
-        assert tiers == ["private"]
+        assert tiers == ["private", "private"]
 
     def test_a_corpus_fold_records_corpus_on_the_stale_tail_event(
         self, client: TestClient
@@ -139,4 +143,4 @@ class TestStaleTailAuditTier:
             if d.get("reason") == "refold_stale_tail"
         ]
 
-        assert tiers == ["corpus"]
+        assert tiers == ["corpus", "corpus"]

@@ -54,7 +54,7 @@ class TestStaleTailUnit:
 
         assert asyncio.run(run()) == 2
         collection.delete.assert_awaited_once_with(ids=["owner__0", "owner__1"])
-        assert audit.await_count == 1
+        assert audit.await_count == 2  # intent, then outcome
 
     def test_an_empty_tail_removes_nothing_and_audits_nothing(self) -> None:
         collection = AsyncMock()
@@ -72,7 +72,9 @@ class TestStaleTailUnit:
         collection.delete.assert_not_awaited()
         audit.assert_not_awaited()
 
-    def test_an_audit_that_cannot_be_written_is_a_500_after_the_removal(self) -> None:
+    def test_an_audit_that_cannot_be_written_is_a_500_and_nothing_is_removed(
+        self,
+    ) -> None:
         collection = AsyncMock()
         audit = AsyncMock(side_effect=RuntimeError("audit store down"))
 
@@ -89,8 +91,9 @@ class TestStaleTailUnit:
 
         assert raised.value.status_code == 500
         assert raised.value.detail == (
-            "memory audit-write failed — mutation not confirmed audited: audit store down"
+            "memory audit-write failed — nothing was removed: audit store down"
         )
+        collection.delete.assert_not_awaited()
 
     def test_a_legacy_row_that_is_not_the_callers_own_private_row_is_not_in_the_tail(
         self, client: TestClient

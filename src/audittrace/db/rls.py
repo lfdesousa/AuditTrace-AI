@@ -26,7 +26,9 @@ the FastAPI dependency graph happens in the respective modules.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+from collections.abc import Iterator
 from contextvars import ContextVar
 from typing import Any
 
@@ -62,6 +64,17 @@ def set_current_user_id(user_id: str | None) -> None:
     denied by the RLS policy — useful on logout paths or error cleanup.
     """
     _current_user_id.set(user_id)
+
+
+@contextlib.contextmanager
+def bound_user_id(user_id: str) -> Iterator[None]:
+    """Bind *user_id* for a block that runs outside a request (a background
+    worker), and restore the previous binding on every exit."""
+    token = _current_user_id.set(user_id)
+    try:
+        yield
+    finally:
+        _current_user_id.reset(token)
 
 
 def current_user_id() -> str | None:

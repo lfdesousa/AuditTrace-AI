@@ -159,6 +159,43 @@ def test_register_default_dependencies_wires_manifest_into_semantic_service(
     assert semantic._manifest is manifest
 
 
+def test_register_default_dependencies_wires_semantic_into_default_recall_collections(
+    monkeypatch,
+):
+    """#508 -- production-wiring gate for the default recall collections.
+
+    ``_register_memory_services`` builds the real ``ChromaSemanticService``;
+    its default collection list is what chat ``recall_semantic`` and inject
+    mode ``/context`` search when the caller names none. ``semantic`` (where
+    ``/memory/semantic`` notes and curator corpus publishes land) must be in
+    it, asserted as a literal so neutering either the constant or the wiring
+    turns this RED.
+    Neuter: put the old 5-item list back in ``dependencies.py`` -> RED.
+    """
+    from audittrace import dependencies as deps_module
+    from audittrace.config import Settings
+    from audittrace.services.semantic import ChromaSemanticService
+
+    monkeypatch.setattr(
+        deps_module,
+        "HTTPChromaDBFactory",
+        lambda url, token=None: MockChromaDBFactory(),
+    )
+    monkeypatch.setattr(
+        deps_module,
+        "_create_object_storage_provider",
+        lambda settings: object(),
+    )
+    monkeypatch.setattr(deps_module, "_create_minio_client", lambda settings: object())
+
+    register_default_dependencies(Settings(chroma_url="http://localhost:8000"))
+
+    semantic = deps_module.container._instances["semantic"]
+    assert isinstance(semantic, ChromaSemanticService)
+    assert "semantic" in semantic._default_collections
+    assert semantic._default_collections == list(deps_module.DEFAULT_RECALL_COLLECTIONS)
+
+
 def test_register_default_dependencies_wires_embed_api_key_into_semantic_service(
     monkeypatch,
 ):

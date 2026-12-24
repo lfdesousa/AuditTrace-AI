@@ -4861,8 +4861,10 @@ paths:
           - type: 'null'
           description: ISO-8601 timestamp. Only rows with timestamp >= since are returned.
           title: Since
-      - description: 'Filter by status: ''success'' or ''failed'' (migration 007 / ADR-033). Use ''failed'' to enumerate rows
-          where the chat path errored out.'
+      - description: 'Filter by status: ''success'', ''failed'' or ''pending'' (migration 007 / ADR-033 / ADR-029). Use ''failed''
+          to enumerate rows where the chat path or a memory operation errored. ''pending'' is the write-ahead intent row of
+          a memory removal (event_class=memory_access): it says only that a removal was started; the outcome is a separate
+          ''success'' or ''failed'' row.'
         in: query
         name: status
         required: false
@@ -4870,8 +4872,10 @@ paths:
           anyOf:
           - type: string
           - type: 'null'
-          description: 'Filter by status: ''success'' or ''failed'' (migration 007 / ADR-033). Use ''failed'' to enumerate
-            rows where the chat path errored out.'
+          description: 'Filter by status: ''success'', ''failed'' or ''pending'' (migration 007 / ADR-033 / ADR-029). Use
+            ''failed'' to enumerate rows where the chat path or a memory operation errored. ''pending'' is the write-ahead
+            intent row of a memory removal (event_class=memory_access): it says only that a removal was started; the outcome
+            is a separate ''success'' or ''failed'' row.'
           title: Status
       - description: 'Filter by event_class: ''interaction'' | ''security'' | ''assessment'' | ''memory_access'' | ''acl_authz''
           | ''image_gen'' (ADR-048 / ADR-058 / ADR-062 §5 / the Sovereign Authorization Layer EPIC). Pull a whole recorded

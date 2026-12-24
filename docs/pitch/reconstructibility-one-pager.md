@@ -118,7 +118,7 @@ What this hop proves:
 - **Who** — `user_id` is the Keycloak `sub`. Forgery is blocked by JWT signature verification + RLS — a bad actor cannot read another user's interactions even with a forged `?user_id=` query parameter.
 - **What** — full prompt in `question`, full completion (including any `[tool_call]` lines the model emitted) in `answer`.
 - **How much** — token counts and wall-clock `duration_ms`.
-- **Success or failure** — `status` and `failure_class` (from migration 007 / ADR-033). Filter with `?status=failed` to enumerate upstream errors.
+- **Success or failure** — `status` and `failure_class` (from migration 007 / ADR-033). Filter with `?status=failed` to enumerate upstream errors. A memory removal writes an intent row with `status=pending` before anything is deleted, then a separate `success` or `failed` outcome row (ADR-029).
 
 ---
 

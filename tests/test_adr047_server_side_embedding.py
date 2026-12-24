@@ -23,7 +23,11 @@ import pytest
 
 from audittrace.services import embedder
 from audittrace.services.embedder import EmbeddingServerError, embed_via_nomic
-from audittrace.services.semantic import ChromaSemanticService
+from audittrace.services.semantic import (
+    PUBLISH_STAMP_KEY,
+    PUBLISH_STAMP_VALUE,
+    ChromaSemanticService,
+)
 
 EMBED_URL = "http://embed.test/v1"
 
@@ -202,10 +206,17 @@ class TestSemanticNomic:
             for c in client.get_or_create_collection.call_args_list
             if c.kwargs["name"] == "decisions_v2"
         ]
-        assert len(open_calls) == 1
-        open_kwargs = open_calls[0].kwargs
-        assert open_kwargs["name"] == "decisions_v2"
-        assert open_kwargs["embedding_function"] is None
+        # #508 r4/r5: the private physical collection is read TWICE (the caller-
+        # scoped read and the publish-stamped read of published notes); both
+        # open it by the same name with no embedding function.
+        assert len(open_calls) == 2
+        for call in open_calls:
+            assert call.kwargs["name"] == "decisions_v2"
+            assert call.kwargs["embedding_function"] is None
+        assert collection.query.await_count == 2
+        wheres = [c.kwargs.get("where") for c in collection.query.await_args_list]
+        # fixture user is admin: unscoped; the second read is the publish stamp
+        assert wheres == [None, {PUBLISH_STAMP_KEY: PUBLISH_STAMP_VALUE}]
         query_kwargs = collection.query.call_args.kwargs
         assert "query_embeddings" in query_kwargs
         assert "query_texts" not in query_kwargs

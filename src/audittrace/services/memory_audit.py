@@ -72,6 +72,10 @@ MEMORY_AUDIT_SOURCE = "memory-audit"
 
 MemoryOp = Literal["read", "list", "write", "delete"]
 
+#: Audit status of a write-ahead intent row: the operation was started and the
+#: row claims no outcome. The outcome is a later ``success`` / ``failed`` row.
+MEMORY_AUDIT_STATUS_PENDING = "pending"
+
 # A list enumerates the caller's private tier AND the corpus in one call.
 MEMORY_AUDIT_TIER_BOTH = "private+corpus"
 MEMORY_AUDIT_TIERS = frozenset({"private", "corpus", MEMORY_AUDIT_TIER_BOTH})
@@ -144,7 +148,11 @@ def _build_row(
         user_id=user.user_id,
         trace_id=trace_id if trace_id is not None else _current_trace_id_hex(),
         status=outcome,
-        failure_class=None if outcome == "success" else "memory_access_failed",
+        failure_class=(
+            None
+            if outcome in ("success", MEMORY_AUDIT_STATUS_PENDING)
+            else "memory_access_failed"
+        ),
         error_detail=json.dumps(detail),
         event_class=MEMORY_AUDIT_EVENT_CLASS,
     )

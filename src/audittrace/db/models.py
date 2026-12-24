@@ -95,6 +95,8 @@ class InteractionRecord(Base):
     ``status`` == 'failed' rows carry ``failure_class`` +
     ``error_detail`` and typically have ``answer=''`` and
     ``*_tokens=0``. See migration 007 for the motivation.
+    ``status`` == 'pending' is the write-ahead intent row of a memory removal
+    (``event_class=memory_access``): it claims no outcome (ADR-029).
     """
 
     __tablename__ = "interactions"
