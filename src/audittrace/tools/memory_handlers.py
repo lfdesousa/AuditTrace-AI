@@ -100,7 +100,7 @@ from audittrace.dependencies import (
     get_session_memory_service,
 )
 from audittrace.identity import UserContext
-from audittrace.services.memory_keys import logical_id
+from audittrace.services.memory_keys import unprefixed_id
 from audittrace.services.memory_tombstone import any_hidden
 from audittrace.services.recall_telemetry import emit_recall_telemetry
 from audittrace.services.semantic import MAX_RECALL_WINDOW, SearchPage
@@ -395,7 +395,7 @@ def _sidecar_entry(document: Document, user_context: UserContext) -> dict[str, A
     owner = document.metadata.get("user_id")
     return {
         "id": match_id,
-        "logical_id": logical_id(match_id, owner),
+        "logical_id": unprefixed_id(match_id, owner),
         "tier": document.metadata.get("tier"),
         "owner_is_caller": owner == user_context.user_id,
     }

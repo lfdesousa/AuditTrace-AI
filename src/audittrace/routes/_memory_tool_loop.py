@@ -50,7 +50,10 @@ from audittrace.media.redaction import redact_media_payloads
 from audittrace.routes import _upstream_errors as upstream_errors
 from audittrace.routes._llama_client import LLAMA_HTTPX_LIMITS, llama_auth_headers
 from audittrace.routes._model_route import upstream_host
-from audittrace.routes._recall_capture import capture_recall_matches
+from audittrace.routes._recall_capture import (
+    capture_recall_matches,
+    with_short_source_refs,
+)
 from audittrace.tools import get_tool_by_name, invoke_tool
 from audittrace.tools.memory_handlers import consume_match_sidecar
 
@@ -794,7 +797,11 @@ async def _execute_memory_tool(
                 # 1000-char audit truncation below (M3-SOURCES-TRAILER-
                 # TRUNCATION-FIX) — the trailer reads this structural
                 # field, never the truncated JSON string.
-                cache_source_refs = _source_refs_from_result(result)
+                cache_source_refs = _source_refs_from_result(
+                    with_short_source_refs(
+                        tool_name, result, None, user_context.user_id
+                    )
+                )
                 # No handler ran, so there is no sidecar: tier unknown.
                 cache_matches, cache_truncated = capture_recall_matches(
                     tool_name, result, None, user_context.user_id
@@ -832,7 +839,9 @@ async def _execute_memory_tool(
             # audit truncation (M3-SOURCES-TRAILER-TRUNCATION-FIX) — the
             # trailer reads this structural field, never the truncated
             # JSON string.
-            source_refs = _source_refs_from_result(result)
+            source_refs = _source_refs_from_result(
+                with_short_source_refs(tool_name, result, sidecar, user_context.user_id)
+            )
             recall_matches, recall_truncated = capture_recall_matches(
                 tool_name, result, sidecar, user_context.user_id
             )

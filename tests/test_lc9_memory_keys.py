@@ -50,6 +50,7 @@ from audittrace.services.memory_keys import (
     resolve_read,
     resolve_write,
     tier_conflict_message,
+    unprefixed_id,
 )
 
 
@@ -180,6 +181,23 @@ class TestLogicalId:
 
     def test_no_owner_untouched(self) -> None:
         assert logical_id("user-a__d", None) == "user-a__d"
+
+
+@pytest.mark.parametrize(
+    ("physical", "owner", "expected"),
+    [
+        ("u__u__u__a.md", "u", "a.md"),
+        ("u__a__u__b", "u", "a__u__b"),
+        ("v__a", "u", "v__a"),
+        ("__a", "", "__a"),
+        ("u__a", None, "u__a"),
+    ],
+)
+def test_every_leading_owner_prefix_is_removed(
+    physical: str, owner: str | None, expected: str
+) -> None:
+    """Neuter: strip one prefix only -> RED."""
+    assert unprefixed_id(physical, owner) == expected
 
 
 class TestDeletedKeyCandidates:
