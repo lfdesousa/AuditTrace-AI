@@ -251,47 +251,56 @@ class TestAsyncJWKSHotPath:
     cache misses must collapse into a single fetch (single-flight)."""
 
     async def test_fetch_yields_event_loop_and_does_not_block(self):
-        """A slow (0.3s) JWKS fetch must NOT delay a trivial concurrent
-        coroutine — the fetch awaits and yields the loop.
+        """The JWKS fetch must yield the event loop, proven by ORDERING.
 
-        Falsifiability (verified manually by the builder): flip the mocked
-        fetch body from ``await asyncio.sleep(0.3)`` to a blocking
-        ``time.sleep(0.3)`` (the pre-#391 behaviour) and this assertion
-        FAILS because the trivial coroutine is held off for the full 0.3s.
+        The mocked fetch records that it started, then parks on an
+        ``asyncio.Event`` gate. A concurrent coroutine runs while the fetch is
+        parked, records whether the fetch had started but not finished, then
+        opens the gate. No assertion measures time, so machine load cannot
+        change the outcome.
+
+        Falsifiability (executed by the builder, see the build record): make
+        the mocked fetch blocking (a sync body that never awaits, the
+        pre-#391 shape: ``time.sleep`` then return, no gate). The fetch task
+        then runs to completion before the concurrent coroutine gets the
+        loop, the coroutine observes ``fetch_finished`` already set, and the
+        ordering assertion FAILS deterministically (it does not hang).
+
+        The ``asyncio.timeout`` below is a hang backstop only: it turns a
+        deadlock (gate never opened) into a failure. It never makes the test
+        pass; the ordering assertions decide.
         """
 
-        fetch_delay = 0.3
+        fetch_started = asyncio.Event()
+        fetch_finished = asyncio.Event()
+        gate = asyncio.Event()
+        observed: dict[str, bool] = {}
 
-        async def slow_fetch(_url):
-            await asyncio.sleep(fetch_delay)
+        async def gated_fetch(_url):
+            fetch_started.set()
+            await gate.wait()
+            fetch_finished.set()
             return [TEST_JWK]
 
-        # ``t0`` is captured BEFORE gather so ``trivial`` measures wall time
-        # since the concurrent work was scheduled — NOT just its own internal
-        # sleep. gather schedules the fetch task first; if that task BLOCKS the
-        # loop (pre-#391 sync sleep) ``trivial`` cannot run until it returns, so
-        # ``trivial_elapsed`` would be ~fetch_delay. With the async fix the
-        # fetch yields immediately and ``trivial`` completes in ~0.01s.
-        t0 = time.perf_counter()
-
-        async def trivial():
-            await asyncio.sleep(0.01)
-            return time.perf_counter() - t0
+        async def concurrent():
+            await fetch_started.wait()
+            observed["pending_when_run"] = (
+                fetch_started.is_set() and not fetch_finished.is_set()
+            )
+            gate.set()
 
         with (
-            patch("audittrace.auth._fetch_jwks_keys", slow_fetch),
+            patch("audittrace.auth._fetch_jwks_keys", gated_fetch),
             patch("audittrace.auth.get_settings", return_value=_mock_settings()),
         ):
-            keys, trivial_elapsed = await asyncio.gather(
-                _get_jwks_keys("http://keycloak:8080/jwks"),
-                trivial(),
-            )
+            async with asyncio.timeout(10):  # hang backstop, never a pass path
+                keys, _ = await asyncio.gather(
+                    _get_jwks_keys("http://keycloak:8080/jwks"),
+                    concurrent(),
+                )
 
         assert keys == [TEST_JWK]
-        # If the loop were blocked by the fetch, trivial() could not finish
-        # until the full fetch_delay elapsed. It must finish an order of
-        # magnitude faster because the fetch yields.
-        assert trivial_elapsed < fetch_delay / 2
+        assert observed["pending_when_run"] is True
 
     async def test_single_flight_collapses_concurrent_misses(self):
         """N concurrent calls against an expired cache → exactly ONE fetch."""
