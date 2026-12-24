@@ -113,11 +113,12 @@ class TestBlankRefoldClearsTheDocument:
         removals = [
             d for d in memory_audit_details() if d.get("reason") == "refold_stale_tail"
         ]
-        assert len(removals) == 1
-        assert removals[0]["op"] == "delete"
-        assert removals[0]["key"] == "doc.md"
-        assert removals[0]["removed"] == count
-        assert removals[0]["tier"] == "private"
+        assert [d["state"] for d in removals] == ["removing", "removed"]
+        outcome = removals[1]
+        assert outcome["op"] == "delete"
+        assert outcome["key"] == "doc.md"
+        assert outcome["removed"] == count == len(outcome["chunk_ids"])
+        assert outcome["tier"] == "private"
 
     def test_a_corpus_blank_refold_is_audited_with_the_corpus_tier(
         self, client: TestClient
@@ -129,7 +130,7 @@ class TestBlankRefoldClearsTheDocument:
         removals = [
             d for d in memory_audit_details() if d.get("reason") == "refold_stale_tail"
         ]
-        assert [d["tier"] for d in removals] == ["corpus"]
+        assert [d["tier"] for d in removals] == ["corpus", "corpus"]
 
     def test_a_blank_document_that_was_never_folded_removes_and_audits_nothing(
         self, client: TestClient

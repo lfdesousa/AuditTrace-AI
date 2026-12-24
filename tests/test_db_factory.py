@@ -4,6 +4,9 @@ ADR-020: SQLiteChromaDBFactory removed. ChromaDB is server-mode only.
 HTTPChromaDBFactory now supports token-based authentication.
 """
 
+import pytest
+from chromadb.errors import DuplicateIDError
+
 from audittrace.db.factory import (
     HTTPChromaDBFactory,
     MemoryChromaDBFactory,
@@ -264,6 +267,25 @@ async def test_mock_collection_upsert_appends_when_id_is_new():
     assert rows["documents"] == ["doc-a", "doc-b"]
 
 
+async def test_mock_collection_upsert_merges_metadata_like_chromadb():
+    """The contract measured on a real ChromaDB 1.5.7 server: a key left out of
+    a re-write keeps its value, a ``None`` value removes the key, and a ``None``
+    value on a new id is not stored."""
+    collection = MockCollection("merge")
+    await collection.upsert(
+        ids=["a"], documents=["one"], metadatas=[{"kept": "k", "gone": "g"}]
+    )
+    await collection.upsert(
+        ids=["a", "b"],
+        documents=["two", "new"],
+        metadatas=[{"gone": None, "added": "x"}, {"gone": None, "added": "y"}],
+    )
+    got = await collection.get()
+    assert got["ids"] == ["a", "b"]
+    assert got["documents"] == ["two", "new"]
+    assert got["metadatas"] == [{"kept": "k", "added": "x"}, {"added": "y"}]
+
+
 async def test_mock_collection_delete_without_ids_is_a_noop():
     """``delete()`` with no ids must delete nothing.
 
@@ -428,3 +450,50 @@ async def test_http_factory_retries_on_connection_error(monkeypatch):
 
     assert client is sentinel
     assert len(calls) == 2
+
+
+# ── MockCollection write contract, measured on a ChromaDB 1.5.7 server ───────
+
+
+async def test_mock_collection_add_ignores_an_existing_id_like_chromadb():
+    collection = MockCollection("test")
+    await collection.add(ids=["a"], documents=["one"], metadatas=[{"k": "1"}])
+    await collection.add(
+        ids=["a", "b"],
+        documents=["two", "bee"],
+        metadatas=[{"k": "2", "z": "new"}, {"k": "b"}],
+    )
+
+    stored = await collection.get()
+    assert stored["ids"] == ["a", "b"]
+    assert stored["documents"] == ["one", "bee"]
+    assert stored["metadatas"] == [{"k": "1"}, {"k": "b"}]
+
+
+@pytest.mark.parametrize("write", ["add", "upsert"])
+async def test_mock_collection_refuses_a_duplicate_id_in_one_batch(write):
+    collection = MockCollection("test")
+    with pytest.raises(DuplicateIDError):
+        await getattr(collection, write)(ids=["d", "d"], documents=["p", "q"])
+    assert await collection.count() == 0
+
+
+@pytest.mark.parametrize("documents", [None, [None]], ids=["omitted", "none"])
+async def test_mock_collection_upsert_without_documents_keeps_the_text(documents):
+    collection = MockCollection("test")
+    await collection.upsert(ids=["a"], documents=["one"], metadatas=[{"k": "1"}])
+
+    await collection.upsert(
+        ids=["a", "n"], documents=documents and [None, None], metadatas=[{"m": "2"}] * 2
+    )
+
+    stored = await collection.get()
+    assert stored["documents"] == ["one", None]
+    assert stored["metadatas"] == [{"k": "1", "m": "2"}, {"m": "2"}]
+
+
+async def test_mock_collection_add_without_documents_stores_none():
+    collection = MockCollection("test")
+    await collection.add(ids=["a"], metadatas=[{"k": "1"}])
+
+    assert (await collection.get())["documents"] == [None]

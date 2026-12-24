@@ -124,6 +124,18 @@ from audittrace.services.trust_store import (
 
 logger = logging.getLogger(__name__)
 
+# Collections the semantic recall default (``recall_semantic``, inject-mode
+# ``/context``) searches when the caller names none. Single definition so the
+# regression test asserts the same object production wires.
+DEFAULT_RECALL_COLLECTIONS: tuple[str, ...] = (
+    "decisions",
+    "skills",
+    "ai_research",  # legacy index-chromadb.py corpus (host-side script)
+    "ai_research_papers",  # /memory/index?collections=ai_research_papers (PDF corpus, ADR-047 path)
+    "scm_coursework",
+    "semantic",  # #508: /memory/semantic CRUD + curator corpus publishes land here
+)
+
 
 def _resolve_coroutine(coro: Any) -> Any:
     """Run an awaitable to completion from synchronous code.
@@ -488,13 +500,7 @@ def _register_memory_services(settings: Settings, pg_factory: PostgresFactory) -
     chroma_client = container.get_instance("chromadb")
     semantic = ChromaSemanticService(
         client=chroma_client,
-        default_collections=[
-            "decisions",
-            "skills",
-            "ai_research",  # legacy index-chromadb.py corpus (host-side script)
-            "ai_research_papers",  # /memory/index?collections=ai_research_papers (PDF corpus, ADR-047 path)
-            "scm_coursework",
-        ],
+        default_collections=list(DEFAULT_RECALL_COLLECTIONS),
         # ADR-047 — vectors computed on the dedicated nomic embed server.
         embed_url=settings.embed_url,
         embed_model=settings.embed_model,
