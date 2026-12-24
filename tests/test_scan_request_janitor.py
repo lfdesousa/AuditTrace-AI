@@ -12,6 +12,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import types
+from collections.abc import Callable
 from unittest.mock import MagicMock
 
 import pytest
@@ -287,21 +289,183 @@ class TestTickOnce:
         assert env.scan_id == "orphan-x"
 
 
-class TestRunLoop:
-    async def test_run_cancels_cleanly(self) -> None:
-        _f = InMemoryPostgresFactory()
-        await _f.create_schema()
-        factory = _f.get_session_factory()
-        queue: asyncio.Queue[ScanRequestEnvelope] = asyncio.Queue()
-        janitor = ScanRequestJanitor(
-            # Tiny interval so the loop ticks quickly in test.
-            settings=_settings(grace=60, interval=1),
-            session_factory=factory,
-            queue=queue,
+_JANITOR_LOGGER = "audittrace.services.scan_request_janitor"
+# Interval the janitor reads from settings; asserted on the sleep call so a
+# wrong or missing argument to the interval sleep is caught.
+_INTERVAL_S = 7
+# Hang backstop only: turns a deadlock into a test failure. It is never a
+# synchronisation device (progress is awaited on an Event, not on time).
+_HANG_BACKSTOP_S = 10
+
+
+class _LoopProbe:
+    """Stands in for ``asyncio.sleep`` inside the janitor module.
+
+    The first ``pass_through`` calls return at once (the loop turns over);
+    the next call records that the loop reached its interval sleep, sets
+    ``reached`` and parks on a gate nobody sets, so the test cancels a loop
+    whose position is known by ordering, not by elapsed time.
+    """
+
+    def __init__(
+        self, pass_through: int = 0, on_call: Callable[[], None] | None = None
+    ) -> None:
+        self.calls: list[float] = []
+        self.reached = asyncio.Event()
+        self._gate = asyncio.Event()
+        self._pass_through = pass_through
+        self._on_call = on_call
+
+    async def sleep(self, delay: float) -> None:
+        self.calls.append(delay)
+        if self._on_call is not None:
+            self._on_call()
+        if len(self.calls) <= self._pass_through:
+            return
+        self.reached.set()
+        await self._gate.wait()
+
+
+@pytest.fixture
+def probe_factory(monkeypatch):
+    """Return ``make(pass_through) -> _LoopProbe`` with the janitor module's
+    ``asyncio`` swapped for a copy whose ``sleep`` is the probe. Only the
+    janitor module sees the fake; the real ``asyncio.sleep`` is untouched."""
+    from audittrace.services import scan_request_janitor as module
+
+    def make(
+        pass_through: int = 0, on_call: Callable[[], None] | None = None
+    ) -> _LoopProbe:
+        probe = _LoopProbe(pass_through, on_call)
+        patched = types.SimpleNamespace(
+            **{name: getattr(asyncio, name) for name in dir(asyncio)}
         )
-        task = asyncio.create_task(janitor.run())
-        # Let it spin once.
-        await asyncio.sleep(0.05)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        patched.sleep = probe.sleep
+        monkeypatch.setattr(module, "asyncio", patched)
+        return probe
+
+    return make
+
+
+async def _new_janitor(settings_interval: int = _INTERVAL_S):
+    _f = InMemoryPostgresFactory()
+    await _f.create_schema()
+    factory = _f.get_session_factory()
+    queue: asyncio.Queue[ScanRequestEnvelope] = asyncio.Queue()
+    janitor = ScanRequestJanitor(
+        settings=_settings(grace=60, interval=settings_interval),
+        session_factory=factory,
+        queue=queue,
+    )
+    return janitor, factory, queue
+
+
+def _messages(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == _JANITOR_LOGGER]
+
+
+class TestRunLoop:
+    """Every arm of ``ScanRequestJanitor.run`` is owned by an ordering proof:
+    the test observes the loop reach its interval sleep (an Event), never
+    waits a fixed time."""
+
+    @pytest.mark.parametrize("orphans", [0, 1], ids=["empty-db", "one-orphan"])
+    async def test_tick_then_interval_sleep_then_clean_cancel(
+        self, probe_factory, caplog, orphans: int
+    ) -> None:
+        janitor, factory, queue = await _new_janitor()
+        if orphans:
+            await _seed_pending(factory, scan_id="orphan-run", age_seconds=200)
+        probe = probe_factory(pass_through=0)
+
+        with caplog.at_level(logging.INFO, logger=_JANITOR_LOGGER):
+            task = asyncio.create_task(janitor.run())
+            async with asyncio.timeout(_HANG_BACKSTOP_S):
+                await probe.reached.wait()
+            # Ordering proof: the tick ran BEFORE the loop reached its sleep.
+            assert queue.qsize() == orphans
+            if orphans:
+                assert (await queue.get()).scan_id == "orphan-run"
+            assert probe.calls == [_INTERVAL_S]
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                async with asyncio.timeout(_HANG_BACKSTOP_S):
+                    await task
+
+        msgs = _messages(caplog)
+        assert msgs[0] == "scan_janitor.run.start"
+        assert "scan_janitor.tick_failed" not in msgs
+        assert msgs[-1] == "scan_janitor.run.cancelled"
+
+    async def test_tick_failure_is_logged_and_loop_continues(
+        self, probe_factory, monkeypatch, caplog
+    ) -> None:
+        janitor, _factory, _queue = await _new_janitor()
+        ticks: list[int] = []
+        seen_at_sleep: list[list[str]] = []
+        # First sleep returns at once (loop turns over), second parks.
+        probe = probe_factory(
+            pass_through=1, on_call=lambda: seen_at_sleep.append(_messages(caplog))
+        )
+
+        async def failing_tick() -> int:
+            ticks.append(len(ticks) + 1)
+            raise RuntimeError(f"db down {len(ticks)}")
+
+        monkeypatch.setattr(janitor, "_tick_once", failing_tick)
+
+        with caplog.at_level(logging.INFO, logger=_JANITOR_LOGGER):
+            task = asyncio.create_task(janitor.run())
+            async with asyncio.timeout(_HANG_BACKSTOP_S):
+                await probe.reached.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                async with asyncio.timeout(_HANG_BACKSTOP_S):
+                    await task
+
+        # The loop survived the first failure: a second tick ran.
+        assert ticks == [1, 2]
+        failed = [
+            r
+            for r in caplog.records
+            if r.name == _JANITOR_LOGGER
+            and r.getMessage() == "scan_janitor.tick_failed"
+        ]
+        assert [r.levelno for r in failed] == [logging.ERROR, logging.ERROR]
+        assert [r.reason for r in failed] == ["db down 1", "db down 2"]  # type: ignore[attr-defined]
+        # Ordering: each failure was logged BEFORE the sleep that followed it.
+        assert seen_at_sleep[0].count("scan_janitor.tick_failed") == 1
+        assert seen_at_sleep[1].count("scan_janitor.tick_failed") == 2
+        assert _messages(caplog)[-1] == "scan_janitor.run.cancelled"
+
+    async def test_cancel_during_tick_propagates_and_logs(
+        self, probe_factory, monkeypatch, caplog
+    ) -> None:
+        """CancelledError raised inside a tick is NOT swallowed by the
+        ``except Exception`` arm (it is a BaseException): it reaches the
+        outer handler, is logged, and re-raised."""
+        janitor, _factory, _queue = await _new_janitor()
+        probe = probe_factory(pass_through=0)
+        in_tick = asyncio.Event()
+        never = asyncio.Event()
+
+        async def hanging_tick() -> int:
+            in_tick.set()
+            await never.wait()
+            return 0
+
+        monkeypatch.setattr(janitor, "_tick_once", hanging_tick)
+
+        with caplog.at_level(logging.INFO, logger=_JANITOR_LOGGER):
+            task = asyncio.create_task(janitor.run())
+            async with asyncio.timeout(_HANG_BACKSTOP_S):
+                await in_tick.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                async with asyncio.timeout(_HANG_BACKSTOP_S):
+                    await task
+
+        msgs = _messages(caplog)
+        assert "scan_janitor.tick_failed" not in msgs
+        assert msgs[-1] == "scan_janitor.run.cancelled"
+        assert probe.calls == []  # never reached the interval sleep

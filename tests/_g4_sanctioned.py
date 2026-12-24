@@ -102,6 +102,16 @@ SANCTIONED_STATEMENTS: frozenset[tuple[str, str]] = frozenset(
 ALLOWED_CONFIGURATION: frozenset[tuple[str, str]] = frozenset(
     {
         (".github/dependabot.yml", '  - package-ecosystem: "pip"'),
+        (
+            ".github/dependabot.yml",
+            '  - package-ecosystem: "pip" # lock directory /bff, version PRs off',
+        ),
+        (
+            ".github/dependabot.yml",
+            '  - package-ecosystem: "pip" # lock directory /images/llm-stub, version PRs off',
+        ),
+        (".github/dependabot.yml", '          - "pip"'),
+        (".github/dependabot.yml", '      - dependency-name: "uv"'),
         (".github/workflows/ci.yml", "      - name: Cache pip dependencies"),
         (".github/workflows/ci.yml", "          path: ~/.cache/pip"),
         (
