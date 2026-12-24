@@ -14,6 +14,7 @@ sub-package gets composed into a per-file → per-page pipeline:
   9. AcroForm widget extraction
   10. Chunking + embedding upsert
   11. Manifest write + per-document outcome accumulator
+  12. Removal of the chunks an earlier index of the document left (#508 r7)
 
 Each step delegates to a small helper from the sibling modules in
 this sub-package, so the orchestrator stays a sequence of clearly-
@@ -38,6 +39,7 @@ from typing import Any
 
 from audittrace.config import get_settings
 from audittrace.identity import UserContext
+from audittrace.routes.memory_fold_tail import find_document_rows
 from audittrace.routes.memory_pdf.classification import (
     _classify_pdf_extraction_error,
 )
@@ -134,6 +136,11 @@ async def _index_pdf_objects(
     ``MemoryManifestService.upsert_pdf_metadata`` as its fail-closed
     shared-write authorization. The manifest-layer DEFENSE-IN-DEPTH guard,
     behind *user* below.
+
+    A document that reaches the ``ok=True`` flush then loses every chunk an
+    earlier index of it wrote that this run did not (fewer pages, fewer
+    chunks, a skipped page): see ``find_document_rows`` for which rows count.
+    A refused or unparseable document removes nothing; neither does a dry run.
 
     *user* (SPEC security-memory-write-authorization-choke, 2026-08-30 —
     SUPERSEDES relying on the manifest-layer guard alone) — the PRIMARY
@@ -294,6 +301,21 @@ async def _index_pdf_objects(
         # alongside signature_status. Returns ``None`` for
         # unsigned / no-DSS PDFs.
         ltv_data_doc = _summarize_ltv(raw)
+        # #508 r7 — what this document already has, authorized for removal
+        # before anything is written (as the markdown writer's stale tail).
+        earlier = None
+        if not dry_run:
+            earlier = await find_document_rows(
+                collection,
+                user,
+                tier,
+                col_name,
+                obj["filename"],
+                source_key=source_key,
+                category=category,
+            )
+            await earlier.authorize(manifest_service, user, tier)
+        written: set[str] = set()
         try:
             # Assign through Any so mypy doesn't flag pymupdf.open's
             # untyped Document return.
@@ -692,6 +714,7 @@ async def _index_pdf_objects(
                             collection, _chroma_ids(user, tier, ids), chunks, metadatas
                         )
                         total += len(chunks)
+                        written.update(ids)
                     # Tier-C #23 — chunks_written_doc reflects what
                     # *would* have been written, so dry-run response
                     # shape matches real-run shape exactly.
@@ -775,4 +798,16 @@ async def _index_pdf_objects(
             )
             _record_outcome(False)
             continue
+        else:
+            # Reached only when the document was processed to its end (every
+            # rejection above ``continue``s). Outside the ``try`` so a refused
+            # or unaudited removal is never classified as a bad PDF.
+            if earlier is not None:
+                await earlier.without(written).drop(
+                    collection,
+                    manifest_service,
+                    user,
+                    tier,
+                    caller_can_write_shared=caller_can_write_shared,
+                )
     return total

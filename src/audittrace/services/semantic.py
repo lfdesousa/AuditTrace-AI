@@ -999,7 +999,9 @@ class ChromaSemanticService(SemanticService):
             await self.check_private_targets(
                 col, user_context, collection, [document_id]
             )
-        # ChromaDB's `upsert` is exactly what we want — insert or replace.
+        # ChromaDB's `upsert` inserts a new id or updates an existing one: the
+        # document is replaced, but metadata is MERGED (a key left out keeps its
+        # old value; a key sent as ``None`` is removed).
         # The vector is computed on the nomic server and supplied explicitly;
         # an embed failure propagates so a write never silently drops the doc.
         await col.upsert(

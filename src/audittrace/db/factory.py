@@ -11,6 +11,7 @@ from abc import ABC, abstractmethod
 from typing import Any, Protocol
 
 import chromadb
+from chromadb.errors import DuplicateIDError
 
 from audittrace.logging_config import log_call
 
@@ -158,18 +159,31 @@ class MockCollection:
         metadatas: list[dict[str, Any]] | None = None,
         **kwargs: Any,
     ) -> list[str]:
-        ids = ids or []
+        """Insert new ids only, as ChromaDB does: a write to an EXISTING id is
+        ignored (document and metadata unchanged)."""
+        ids = self._unique(ids)
         documents = documents or []
         metadatas = metadatas or [{} for _ in ids]
+        existing = {row["id"] for row in self.data}
         for i, doc_id in enumerate(ids):
+            if doc_id in existing:
+                continue
             self.data.append(
                 {
                     "id": doc_id,
-                    "document": documents[i] if i < len(documents) else "",
+                    "document": documents[i] if i < len(documents) else None,
                     "metadata": metadatas[i] if i < len(metadatas) else {},
                 }
             )
         return list(ids)
+
+    @staticmethod
+    def _unique(ids: list[str] | None) -> list[str]:
+        """ChromaDB refuses a batch that names one id twice; nothing is written."""
+        ids = ids or []
+        if len(set(ids)) != len(ids):
+            raise DuplicateIDError("Expected IDs to be unique")
+        return ids
 
     @log_call(logger=logger)
     async def query(
@@ -241,19 +255,22 @@ class MockCollection:
 
         On an EXISTING id the metadata is MERGED, not replaced: a key the
         caller leaves out keeps its old value, and a key set to ``None`` is
-        removed. On a new id a ``None``-valued key is not stored. The document
-        is replaced.
+        removed. On a new id a ``None``-valued key is not stored. A document
+        that is given replaces the old one; without one (omitted or ``None``)
+        the old text is kept, and a new id stores ``None``.
         """
-        ids = ids or []
+        ids = self._unique(ids)
         documents = documents or []
         metadatas = metadatas or [{} for _ in ids]
         for i, doc_id in enumerate(ids):
-            doc = documents[i] if i < len(documents) else ""
+            doc = documents[i] if i < len(documents) else None
             meta = metadatas[i] if i < len(metadatas) else {}
             j = next(
                 (n for n, row in enumerate(self.data) if row["id"] == doc_id), None
             )
             previous = {} if j is None else self.data[j]["metadata"]
+            if doc is None and j is not None:
+                doc = self.data[j]["document"]
             merged = {k: v for k, v in {**previous, **meta}.items() if v is not None}
             row = {"id": doc_id, "document": doc, "metadata": merged}
             if j is None:

@@ -1074,10 +1074,14 @@ async def _index_md_objects(
             }
             for i in range(len(chunks))
         ]
+        # The chunk id does not carry the category, and ChromaDB upsert MERGES
+        # metadata: every other write sends ``skill`` as ``None``, which clears
+        # the value an earlier SKILL write of this id left (#508 r7).
+        skill_name = None
         if category == "procedural" and obj["filename"].startswith("SKILL-"):
             skill_name = obj["filename"].replace("SKILL-", "").replace(".md", "")
-            for m in metadatas:
-                m["skill"] = skill_name
+        for m in metadatas:
+            m["skill"] = skill_name
         # SPEC security-memory-write-authorization-choke (2026-08-30) — the
         # PRIMARY pre-write choke, BEFORE the ChromaDB upsert two lines
         # below. Every chunk this file would land at is checked; the first

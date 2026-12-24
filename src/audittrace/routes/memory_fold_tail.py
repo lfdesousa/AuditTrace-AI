@@ -9,6 +9,10 @@ A fold that yields NO chunk (a blank document) has ``n = 0``: the "tail" is ever
 chunk of the file, and it is removed the same way (gate r3 S14). Without that,
 the previous fold would stay readable, ``verified``, while the stored object is
 blank.
+
+A PDF's chunk ids are per page, so its tail is not one contiguous run:
+:func:`find_document_rows` lists what the document already has, and the PDF
+writer drops the rows its new run did not write (#508 r7).
 """
 
 from __future__ import annotations
@@ -23,7 +27,11 @@ from fastapi import HTTPException
 from audittrace.identity import UserContext
 from audittrace.routes.memory_write_support import semantic_key
 from audittrace.services.memory_audit import emit_memory_audit_event
-from audittrace.services.memory_chunk_ids import CHUNK_READ_WINDOW, document_chunk_ids
+from audittrace.services.memory_chunk_ids import (
+    CHUNK_READ_WINDOW,
+    chunk_id,
+    document_chunk_ids,
+)
 from audittrace.services.memory_keys import private_physical_id
 from audittrace.services.memory_manifest import authorize_write
 
@@ -43,6 +51,11 @@ class StaleTail:
     def keys(self) -> list[str]:
         """The manifest keys of the tail, one per logical chunk."""
         return sorted({semantic_key(self.col_name, lid) for lid, _ in self.rows})
+
+    def without(self, written: set[str]) -> StaleTail:
+        """The rows whose LOGICAL id the new run did not write."""
+        rows = tuple(row for row in self.rows if row[0] not in written)
+        return dataclasses.replace(self, rows=rows)
 
     async def authorize(
         self, manifest_service: Any | None, user: UserContext, tier: str
@@ -145,3 +158,41 @@ async def find_stale_tail(
             return StaleTail(col_name, filename, tuple(stale))
         stale.extend(found)
         start += CHUNK_READ_WINDOW
+
+
+async def find_document_rows(
+    collection: Any,
+    user: UserContext,
+    tier: str,
+    col_name: str,
+    filename: str,
+    *,
+    source_key: str,
+    category: str,
+) -> StaleTail:
+    """Every chunk of one PDF that a write at *tier* by this caller may remove.
+
+    A row counts only when its id is the one the PDF writer derives for
+    ``(source_key, page, chunk)``, so a row that merely claims the
+    ``source_key`` is never touched, and *category* separates the same file
+    name under ``episodic/`` and ``procedural/``. Ownership is as in
+    :func:`find_stale_tail`: corpus takes bare ids not stamped private; private
+    takes the caller's own prefixed ids and their own bare pre-LC-9 rows.
+    """
+    got = await collection.get(where={"source_key": source_key}, include=["metadatas"])
+    rows: list[tuple[str, str]] = []
+    for pid, raw_meta in zip(got["ids"], got["metadatas"], strict=True):
+        meta = raw_meta or {}
+        lid = chunk_id(
+            col_name, f"{source_key}:p{meta.get('page')}", meta.get("chunk", -1)
+        )
+        own_bare = pid == lid and meta.get("user_id") == user.user_id
+        if tier == "corpus":
+            mine = pid == lid and meta.get("tier") != "private"
+        else:
+            mine = pid == private_physical_id(user, lid) or (
+                own_bare and meta.get("tier") == "private"
+            )
+        if mine and meta.get("category") == category:
+            rows.append((lid, pid))
+    return StaleTail(col_name, filename, tuple(rows))
