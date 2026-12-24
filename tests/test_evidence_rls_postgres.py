@@ -19,6 +19,7 @@ foreign row -> (b) RED; drop the ``user_id`` conjunct AND the policy -> (b) RED.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -32,7 +33,14 @@ from audittrace import config, dependencies
 from audittrace.db.models import InteractionRecord
 from audittrace.db.rls import install_rls_listener, set_current_user_id
 from audittrace.integrity import content_hash
+from audittrace.routes._memory_tool_loop import PendingToolCall
+from audittrace.routes.chat import _flush_pending_tool_calls
 from audittrace.server import create_app
+from audittrace.services.async_persist import (
+    deserialise_record,
+    reconstruct_pending_tool_calls,
+    serialise_record,
+)
 from tests._evidence_rig import get
 from tests.test_acl_ownership_rls import (
     _APP_PASSWORD,
@@ -227,3 +235,74 @@ def test_tool_calls_out_of_range_id_is_not_a_500_on_postgres(
     r = get(h.client, f"/interactions/{bad}/tool-calls", ALICE)
     assert r.status_code == 200
     assert r.json()["tool_calls"] == [] and r.json()["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_recorded_sources_persist_and_read_back_under_rls(h: Harness) -> None:
+    """WU-B A9 + A10: the loop's flush writes ``recall_matches`` as the NOBYPASSRLS
+    role through the async session, after the stream round trip; the owner reads it
+    back unchanged, another user gets the 404 of a random id.
+
+    Neuters: drop the two columns from ``_flush_pending_tool_calls``; drop the field
+    from the stream payload; store ``'null'`` JSON for a call that captured nothing;
+    bypass RLS together with the service filter -> RED."""
+    h.seed_as_admin(ALICE, MID)
+    matches = [
+        {
+            "id": "c-1",
+            "source_ref": "note-\u00e9.md",
+            "sha256": None,
+            "distance": 0.123456789012,
+            "collection": "decisions",
+            "tier": "corpus",
+            "owner_is_caller": False,
+        }
+    ]
+    common: dict[str, Any] = {
+        "user_id": ALICE,
+        "agent_type": "librechat",
+        "args": "{}",
+        "result_summary": None,
+        "error": None,
+        "started_at": datetime(2026, 1, 1),
+        "duration_ms": 1,
+        "granted_scope": "memory:episodic:read",
+    }
+    entry = serialise_record(
+        kwargs={},
+        pending_tool_calls=[
+            PendingToolCall(
+                tool_name="recall_decisions",
+                recall_matches=matches,
+                recall_matches_truncated=False,
+                **common,
+            ),
+            PendingToolCall(tool_name="read_decision", **common),
+        ],
+    )
+    set_current_user_id(ALICE)
+    await _flush_pending_tool_calls(
+        reconstruct_pending_tool_calls(deserialise_record(entry)[1]), 1
+    )
+    with h.admin.begin() as conn:
+        conn.execute(text(f'SET search_path TO "{h.schema}"'))
+        stored = conn.execute(
+            text(
+                "SELECT tool_name, recall_matches IS NULL, "
+                "recall_matches_truncated FROM tool_calls ORDER BY tool_name"
+            )
+        ).all()
+    assert [tuple(r) for r in stored] == [
+        ("read_decision", True, None),
+        ("recall_decisions", False, False),
+    ]
+
+    body = get(h.client, f"/evidence/messages/{MID}", ALICE).json()
+    assert body["sources"]["status"] == "recorded"
+    assert [i["source_ref"] for i in body["sources"]["items"]] == ["note-\u00e9.md"]
+    by_name = {tc["tool_name"]: tc["recall_matches"] for tc in body["tool_calls"]}
+    assert by_name == {"recall_decisions": matches, "read_decision": None}
+    theirs = get(h.client, f"/evidence/messages/{MID}", BOB)
+    random = get(h.client, "/evidence/messages/no-such-message", BOB)
+    assert (theirs.status_code, theirs.text) == (random.status_code, random.text)
+    assert theirs.status_code == 404

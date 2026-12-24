@@ -272,6 +272,9 @@ def _tool_call_to_dict(row: ToolCallRow) -> dict[str, Any]:
         # The audit-relevant field: "" on a refusal, so a reader can tell
         # a denied call from one that never happened.
         "granted_scope": row.granted_scope,
+        # WU-B: what the recall consulted; both null when not captured.
+        "recall_matches": row.recall_matches,
+        "recall_matches_truncated": row.recall_matches_truncated,
     }
 
 

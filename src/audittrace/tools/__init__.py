@@ -387,7 +387,11 @@ async def invoke_tool(
     """
     # Import locally to avoid a module-level cycle with cache → config.
     from audittrace.tools.cache import get_tool_result_cache
+    from audittrace.tools.memory_handlers import consume_match_sidecar
 
+    # WU-B: a caller that never consumes (MCP) must not leave its matches for
+    # the next dispatch.
+    consume_match_sidecar()
     cache = get_tool_result_cache()
     # ONE predicate guards both the read and the write below. An empty
     # identity cannot name a cache namespace, so the handler runs uncached;

@@ -779,6 +779,8 @@ async def _flush_pending_tool_calls(
                         downstream_tool=rec.downstream_tool,
                         args_digest=rec.args_digest,
                         result_digest=rec.result_digest,
+                        recall_matches=rec.recall_matches,
+                        recall_matches_truncated=rec.recall_matches_truncated,
                     )
                 )
             await db.commit()
