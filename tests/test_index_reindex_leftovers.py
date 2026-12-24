@@ -8,9 +8,11 @@ Two leftovers of the round 6 advisories:
 * A1b: the PDF writer had no tail removal, so re-indexing (or re-publishing) a
   PDF with fewer pages or chunks left the old ones, published or not.
 
-Falsifiable: drop the ``skill`` clear, the tail drop, or any one of the
-filters that keep the drop to the chunks of that one document, and the named
-tests fail.
+Falsifiable: drop the ``skill`` clear, the tail drop, or one of the row
+filters that keep the drop to the chunks of that one document (category, derived
+id, private ownership, the corpus tier filter), and the named tests fail. The
+``source_key`` query only narrows the read: the derived id already contains the
+``source_key``, so no test can tell it apart.
 """
 
 from __future__ import annotations
@@ -248,6 +250,20 @@ async def test_a_corpus_reindex_never_removes_a_private_chunk() -> None:
     after = await _rows(col)
     assert {i: after[i] for i in alice} == alice
     assert sorted(d for i, (d, _) in after.items() if i not in alice) == ["gamma"]
+
+
+async def _legacy_row_of_the_curator(col: Any) -> str:
+    """A bare row (corpus id form) on page 2 that is stamped private."""
+    return await _legacy_row(col, 2, user_id=CURATOR, tier="private")
+
+
+async def test_a_corpus_reindex_never_removes_a_bare_private_row() -> None:
+    """#508 r8 (r7 F2): only the tier stamp keeps a corpus re-index off a bare
+    row that is private."""
+    col = await _collection()
+    private = await _legacy_row_of_the_curator(col)
+    await _index_pdf(col, "episodic/memo.pdf", _pdf("gamma"))
+    assert private in await _rows(col)
 
 
 async def _legacy_row(

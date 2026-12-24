@@ -52,6 +52,7 @@ from audittrace.routes.memory_pdf.extraction import (
 from audittrace.routes.memory_pdf.ltv import _summarize_ltv
 from audittrace.routes.memory_pdf.manifest import _flush_pdf_manifest
 from audittrace.routes.memory_pdf.metadata import _extract_pdf_metadata
+from audittrace.routes.memory_pdf.page_skips import PageSkips
 from audittrace.routes.memory_pdf.pdfa import _extract_pdfa_conformance
 from audittrace.routes.memory_pdf.redactions import (
     _page_bbox,
@@ -137,10 +138,12 @@ async def _index_pdf_objects(
     shared-write authorization. The manifest-layer DEFENSE-IN-DEPTH guard,
     behind *user* below.
 
-    A document that reaches the ``ok=True`` flush then loses every chunk an
+    A document that reaches the ``ok=True`` flush then loses the chunks an
     earlier index of it wrote that this run did not (fewer pages, fewer
-    chunks, a skipped page): see ``find_document_rows`` for which rows count.
-    A refused or unparseable document removes nothing; neither does a dry run.
+    chunks): see ``find_document_rows`` for which rows count. A skipped page
+    loses them only for a cause in ``REMOVING_SKIP_CAUSES`` (see
+    ``page_skips``). The removal is audited before anything is deleted. A
+    refused or unparseable document removes nothing; neither does a dry run.
 
     *user* (SPEC security-memory-write-authorization-choke, 2026-08-30 —
     SUPERSEDES relying on the manifest-layer guard alone) — the PRIMARY
@@ -316,6 +319,7 @@ async def _index_pdf_objects(
             )
             await earlier.authorize(manifest_service, user, tier)
         written: set[str] = set()
+        skips = PageSkips()
         try:
             # Assign through Any so mypy doesn't flag pymupdf.open's
             # untyped Document return.
@@ -487,6 +491,7 @@ async def _index_pdf_objects(
                                 "pages_processed": page_num - 1,
                             }
                         )
+                        skips.rest(page_num, "parse_timeout")
                         break
                     # Item #8 — unflattened redaction handling.
                     redaction_rects = _redaction_rects(page)
@@ -514,6 +519,7 @@ async def _index_pdf_objects(
                                     "redaction_count": len(redaction_rects),
                                 }
                             )
+                            skips.rest(page_num, "redaction_rejected")
                             break
                         if settings.pdf_redaction_policy == "clip-extract":
                             text = _text_clipped_around_redactions(
@@ -549,6 +555,7 @@ async def _index_pdf_objects(
                                 page_num,
                                 settings.pdf_redaction_policy,
                             )
+                            skips.rest(page_num, "unknown_redaction_policy")
                             break
                     else:
                         text = page.get_text()
@@ -576,6 +583,7 @@ async def _index_pdf_objects(
                                 "cap": settings.pdf_max_page_text_bytes,
                             }
                         )
+                        skips.page(page_num, "max_page_text")
                         continue
                     text = text.strip()
                     # Tier-B item #1 — OCR fallback for raster-only pages.
@@ -586,6 +594,7 @@ async def _index_pdf_objects(
                             has_images = bool(page.get_images(full=False))
                         except Exception:
                             has_images = False
+                            skips.page(page_num, "image_probe_error")
                         if has_images:
                             ocr_text, ocr_source, ocr_conf = _ocr_render_page(
                                 page,
@@ -614,6 +623,7 @@ async def _index_pdf_objects(
                                         "page": page_num,
                                     }
                                 )
+                                skips.page(page_num, "ocr_no_text")
                                 continue
                         else:
                             # Truly empty page — benign, no warning.
@@ -803,7 +813,7 @@ async def _index_pdf_objects(
             # rejection above ``continue``s). Outside the ``try`` so a refused
             # or unaudited removal is never classified as a bad PDF.
             if earlier is not None:
-                await earlier.without(written).drop(
+                await earlier.without(written, keeps_page=skips.keeps).drop(
                     collection,
                     manifest_service,
                     user,

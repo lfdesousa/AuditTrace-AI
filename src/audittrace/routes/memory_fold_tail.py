@@ -4,6 +4,8 @@ A fold writes chunks ``0..n-1``. If an earlier fold of the same file wrote more,
 its chunks at index ``n`` and above stay in ChromaDB and in the manifest: the
 old text stays readable and recallable. The fold finds that tail and authorizes
 its removal BEFORE it writes anything, and removes it after its own chunks land.
+The removal is audited first (write-ahead, #508 r8): without the audit row
+nothing is removed and the fold fails.
 
 A fold that yields NO chunk (a blank document) has ``n = 0``: the "tail" is every
 chunk of the file, and it is removed the same way (gate r3 S14). Without that,
@@ -12,7 +14,8 @@ blank.
 
 A PDF's chunk ids are per page, so its tail is not one contiguous run:
 :func:`find_document_rows` lists what the document already has, and the PDF
-writer drops the rows its new run did not write (#508 r7).
+writer drops the rows its new run did not write (#508 r7), except those of a
+page it skipped for a cause that does not remove (#508 r8).
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import HTTPException
@@ -46,15 +50,24 @@ class StaleTail:
     col_name: str
     filename: str
     rows: tuple[tuple[str, str], ...]
+    #: ChromaDB id -> page, filled for a PDF's rows only.
+    pages: dict[str, int] = dataclasses.field(default_factory=dict)
 
     @property
     def keys(self) -> list[str]:
         """The manifest keys of the tail, one per logical chunk."""
         return sorted({semantic_key(self.col_name, lid) for lid, _ in self.rows})
 
-    def without(self, written: set[str]) -> StaleTail:
-        """The rows whose LOGICAL id the new run did not write."""
-        rows = tuple(row for row in self.rows if row[0] not in written)
+    def without(
+        self, written: set[str], *, keeps_page: Callable[[int], bool]
+    ) -> StaleTail:
+        """The rows whose LOGICAL id the new run did not write, on pages whose
+        earlier chunks *keeps_page* does not keep."""
+        rows = tuple(
+            (lid, pid)
+            for lid, pid in self.rows
+            if lid not in written and not keeps_page(self.pages[pid])
+        )
         return dataclasses.replace(self, rows=rows)
 
     async def authorize(
@@ -79,22 +92,16 @@ class StaleTail:
         *,
         caller_can_write_shared: bool,
     ) -> int:
-        """Delete the tail rows, tombstone their manifest rows, and write ONE
-        audit event for the fold, recording the *tier* the fold ran under (the
-        same one its own write audit records). Returns how many chunks were
-        removed."""
+        """Write ONE audit event for the fold, recording the *tier* the fold
+        ran under (the same one its own write audit records), THEN tombstone
+        the tail's manifest rows and delete the rows. Returns how many chunks
+        were removed.
+
+        Write-ahead: if the audit row cannot be written nothing is removed and
+        this raises. A delete that fails after it raises too; the retry audits
+        and deletes again, so one removal can have two audit rows."""
         if not self.rows:
             return 0
-        if manifest_service is not None:
-            for key in self.keys:
-                with contextlib.suppress(LookupError):
-                    await manifest_service.record_delete(
-                        "semantic",
-                        key,
-                        user.user_id,
-                        caller_can_write_shared=caller_can_write_shared,
-                    )
-        await collection.delete(ids=[pid for _, pid in self.rows])
         removed = len({lid for lid, _ in self.rows})
         try:
             await emit_memory_audit_event(
@@ -109,10 +116,18 @@ class StaleTail:
         except Exception as exc:
             raise HTTPException(
                 status_code=500,
-                detail=(
-                    f"memory audit-write failed — mutation not confirmed audited: {exc}"
-                ),
+                detail=f"memory audit-write failed — nothing was removed: {exc}",
             ) from exc
+        if manifest_service is not None:
+            for key in self.keys:
+                with contextlib.suppress(LookupError):
+                    await manifest_service.record_delete(
+                        "semantic",
+                        key,
+                        user.user_id,
+                        caller_can_write_shared=caller_can_write_shared,
+                    )
+        await collection.delete(ids=[pid for _, pid in self.rows])
         logger.info("fold removed %d stale tail chunks of %s", removed, self.filename)
         return removed
 
@@ -181,6 +196,7 @@ async def find_document_rows(
     """
     got = await collection.get(where={"source_key": source_key}, include=["metadatas"])
     rows: list[tuple[str, str]] = []
+    pages: dict[str, int] = {}
     for pid, raw_meta in zip(got["ids"], got["metadatas"], strict=True):
         meta = raw_meta or {}
         lid = chunk_id(
@@ -195,4 +211,5 @@ async def find_document_rows(
             )
         if mine and meta.get("category") == category:
             rows.append((lid, pid))
-    return StaleTail(col_name, filename, tuple(rows))
+            pages[pid] = meta["page"]
+    return StaleTail(col_name, filename, tuple(rows), pages)
