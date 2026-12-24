@@ -140,8 +140,12 @@ async def list_interactions(
     status: str | None = Query(
         None,
         description=(
-            "Filter by status: 'success' or 'failed' (migration 007 / ADR-033). "
-            "Use 'failed' to enumerate rows where the chat path errored out."
+            "Filter by status: 'success', 'failed' or 'pending' (migration 007 / "
+            "ADR-033 / ADR-029). Use 'failed' to enumerate rows where the chat "
+            "path or a memory operation errored. 'pending' is the write-ahead "
+            "intent row of a memory removal (event_class=memory_access): it says "
+            "only that a removal was started; the outcome is a separate "
+            "'success' or 'failed' row."
         ),
     ),
     event_class: str | None = Query(

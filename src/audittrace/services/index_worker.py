@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select, update
 
 from audittrace.db.models import MemoryItem
+from audittrace.db.rls import bound_user_id
 from audittrace.identity import UserContext
 from audittrace.routes.memory_pdf.classification import (
     PERMANENT_INDEX_FAILURE_CODES,
@@ -149,31 +150,35 @@ async def default_indexer(envelope: IndexRequestEnvelope, settings: Settings) ->
         scopes=(),
         is_admin=True,
     )
-    await _index_pdf_objects(
-        collection,
-        _get_minio_client(),
-        bucket,
-        [{"key": envelope.key, "filename": envelope.key.rsplit("/", 1)[-1]}],
-        envelope.collection,
-        category=layer_prefix.rstrip("/"),
-        layer_prefix=layer_prefix,
-        user_id=envelope.user_id,
-        ingestion_ts_ms=_now_ms(),
-        user=system_user,
-        manifest_service=get_memory_manifest_service(),
-        outcomes=outcomes,
-        # SPEC security-memory-manifest-tier-authz (2026-08-30) — the
-        # manifest-layer DEFENSE-IN-DEPTH guard (same trusted-system
-        # rationale as ``system_user`` above): it never gains a DEMOTE
-        # bypass because ``upsert_pdf_metadata`` never reassigns
-        # ``tier``/``created_by_user_id`` on an existing row in the first
-        # place — this flag only lets it PASS the corpus-overwrite guard
-        # on metadata fields, same "preserve tier/owner on legitimate
-        # re-index" contract as an authorized human caller gets.
-        caller_can_write_shared=True,
-        # The worker drains the SHARED bucket only (above): corpus ids stay bare.
-        tier="corpus",
-    )
+    # #508 r8 — no request binds the RLS identity here, and the pipeline
+    # writes audit rows: bind the uploader (``MemoryItem.created_by_user_id``,
+    # carried on the envelope) for this work only.
+    with bound_user_id(envelope.user_id):
+        await _index_pdf_objects(
+            collection,
+            _get_minio_client(),
+            bucket,
+            [{"key": envelope.key, "filename": envelope.key.rsplit("/", 1)[-1]}],
+            envelope.collection,
+            category=layer_prefix.rstrip("/"),
+            layer_prefix=layer_prefix,
+            user_id=envelope.user_id,
+            ingestion_ts_ms=_now_ms(),
+            user=system_user,
+            manifest_service=get_memory_manifest_service(),
+            outcomes=outcomes,
+            # SPEC security-memory-manifest-tier-authz (2026-08-30) — the
+            # manifest-layer DEFENSE-IN-DEPTH guard (same trusted-system
+            # rationale as ``system_user`` above): it never gains a DEMOTE
+            # bypass because ``upsert_pdf_metadata`` never reassigns
+            # ``tier``/``created_by_user_id`` on an existing row in the first
+            # place — this flag only lets it PASS the corpus-overwrite guard
+            # on metadata fields, same "preserve tier/owner on legitimate
+            # re-index" contract as an authorized human caller gets.
+            caller_can_write_shared=True,
+            # The worker drains the SHARED bucket only (above): corpus ids stay bare.
+            tier="corpus",
+        )
     return bool(outcomes) and outcomes[-1]
 
 
