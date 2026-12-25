@@ -1,0 +1,85 @@
+meta {
+  name: POST /v1/web/search (audited web search)
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/v1/web/search
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "query": "{{searchQuery}}",
+    "max_results": 5,
+    "fetch_pages": 3
+  }
+}
+
+script:pre-request {
+  const body = {
+    query: bru.getEnvVar("searchQuery"),
+    max_results: Number(bru.getEnvVar("searchMaxResults")),
+    fetch_pages: Number(bru.getEnvVar("searchFetchPages"))
+  };
+  const language = bru.getEnvVar("searchLanguage");
+  if (language) {
+    body.language = language;
+  }
+  req.setBody(body);
+}
+
+tests {
+  test("200 with the contract, the event row id and the model context", function() {
+    expect(res.getStatus()).to.equal(200);
+    const body = res.getBody();
+    expect(body.contract).to.equal("audittrace.web_search.v1");
+    expect(body.interaction_id).to.be.a("number");
+    expect(body.model_context).to.be.a("string");
+    expect(body.model_context.length).to.be.above(0);
+    expect(body.trace_id).to.match(/^[0-9a-f]{32}$/);
+    bru.setVar("searchInteractionId", String(body.interaction_id));
+    bru.setVar("searchTraceId", body.trace_id);
+  });
+  test("a page that was fetched carries a 64 hex sha256, a refused page carries none", function() {
+    const pages = res.getBody().pages;
+    expect(pages).to.be.an("array");
+    pages.forEach(function(p) {
+      if (p.fetch === "fetched") {
+        expect(p.sha256).to.match(/^[0-9a-f]{64}$/);
+      } else {
+        expect(p.sha256 === null || p.sha256 === undefined).to.equal(true);
+      }
+    });
+  });
+}
+
+docs {
+  B6 WU-L. The audited web search through the public API. Needs the scope
+  `audittrace:web_search` on `{{accessToken}}`. The scope is bound OPTIONAL to the
+  device-flow client `audittrace-opencode` (never to `audittrace-restricted`), so it is not in
+  the default login: log in with
+  `AUDITTRACE_EXTRA_SCOPES="audittrace:web_search" scripts/audittrace-login`. The default login
+  holds `audittrace:audit` (for 05) but NOT `audittrace:admin` (for 03/04/06/07, see their docs).
+
+  Inputs (env vars, defaults in environments/*.bru): `searchQuery`, `searchMaxResults`,
+  `searchFetchPages`, and the optional `searchLanguage`. Before the provider is configured the route answers 501
+  `web_search_not_configured` (spec L1); that is a different outcome from this request's 200.
+
+  Language: the request body carries a `language` field only when `searchLanguage` is set and
+  non-empty (no environment file defines it, so the default request is unchanged). Run
+  `--env-var searchLanguage=fr` for French, `--env-var searchLanguage=en` for English. The server
+  accepts two lowercase letters with an optional region of two capitals (`fr`, `en`, `fr-CH`);
+  anything else (`FR`, `fra`, `fr_CH`) answers 400 with the param `language`. The engine receives
+  it as its search language (SearXNG `language`, the API provider `search_lang`).
+
+  Stashes `searchInteractionId` and `searchTraceId` for 05 (read-back) and for Tempo/Loki.
+  A page the read policy or the address guard refuses is NOT a failed call: the call is 200
+  and the page has a `fetch` code other than `fetched` and no hash.
+}

@@ -26,6 +26,13 @@
       }
     },
     {
+      "name": "audittrace:web_search",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
       "name": "audittrace:index",
       "protocol": "openid-connect",
       "attributes": {
@@ -643,6 +650,7 @@
         "memory:semantic:read"
       ],
       "optionalClientScopes": [
+        "audittrace:web_search",
         "audittrace:admin",
         "audittrace:assessment:ingest",
         "memory:episodic:write",
@@ -728,8 +736,6 @@
       "serviceAccountsEnabled": false,
       "protocol": "openid-connect",
       "redirectUris": [
-        "https://audittrace.local/oauth2/callback",
-        "https://audittrace.local:30952/oauth2/callback",
         "http://localhost:8765/"
       ],
       "webOrigins": [
@@ -853,6 +859,7 @@
         "audittrace:query",
         "audittrace:context",
         "audittrace:audit",
+        "audittrace:web_search",
         "memory:episodic:read",
         "memory:procedural:read",
         "memory:conversational:read-own",
@@ -1009,6 +1016,37 @@
       ]
     },
     {
+      "description": "Token-exchange audience for the audited web search (B6 WEB-SEARCH-AUDITED). No flow of its own: its only DEFAULT scope is audittrace:web_search (bff/web_search_scopes.py), so an exchange to this audience grants exactly that and nothing else.",
+      "clientId": "audittrace-librechat-search",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "protocol": "openid-connect",
+      "attributes": {
+        "token-exchange.authorized-source-client": "audittrace-librechat-bff"
+      },
+      "defaultClientScopes": [
+        "audittrace:web_search"
+      ],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "aud-audittrace-server",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "audittrace-server",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
       "description": "ACL WU-2c E2E-only device-flow client (sunset: WU-4 merge, keycloak.aclE2eClient.enabled=false). Holds ONLY memory:acl:read-own + memory:acl:write; no offline_access, no refresh, consent required.",
       "clientId": "audittrace-acl-e2e",
       "enabled": true,
@@ -1098,6 +1136,74 @@
   ],
   "identityProviders": [],
   "identityProviderMappers": [],
+  "roles": {
+    "realm": [
+      {
+        "name": "audittrace-admin",
+        "description": "Holders may obtain the audittrace:admin scope (SPEC webui corpus curator ADDENDUM-1 A1-R3). Given by runbook to named operators; never by the chart to a person."
+      },
+      {
+        "name": "corpus-curator",
+        "description": "Holders may obtain the memory:corpus:<collection>:read|write scopes (SPEC webui corpus curator R1). Given by runbook to ONE named curator; never by the chart to a person."
+      }
+    ]
+  },
+  "scopeMappings": [
+    {
+      "clientScope": "audittrace:admin",
+      "roles": [
+        "audittrace-admin"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:decisions:read",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:decisions:write",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:skills:read",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:skills:write",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:semantic:read",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:semantic:write",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:ai_research_papers:read",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:ai_research_papers:write",
+      "roles": [
+        "corpus-curator"
+      ]
+    }
+  ],
   "users": [
     {
       "username": "demo-user",
@@ -1108,6 +1214,16 @@
       "email": "demo-user@example.invalid",
       "realmRoles": [
         "default-roles-audittrace"
+      ]
+    },
+    {
+      "username": "service-account-admin-client",
+      "enabled": true,
+      "serviceAccountClientId": "admin-client",
+      "realmRoles": [
+        "default-roles-audittrace",
+        "audittrace-admin",
+        "corpus-curator"
       ]
     }
   ],

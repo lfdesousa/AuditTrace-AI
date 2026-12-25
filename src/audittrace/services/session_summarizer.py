@@ -62,6 +62,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from audittrace.config import Settings
 from audittrace.db.models import InteractionRecord, SessionRecord
 from audittrace.routes._llama_client import llama_auth_headers
+from audittrace.services.web_search import session_view
 
 logger = logging.getLogger(__name__)
 
@@ -1114,6 +1115,14 @@ def _format_transcript(turns: Sequence[InteractionRecord]) -> str:
     lines: list[str] = []
     for i, t in enumerate(turns, start=1):
         q = (t.question or "").strip()
+        if session_view.is_search(t):
+            # A web search turn: its query and the URLs read; its answer is page text
+            # (untrusted data) and NEVER reaches a summary.
+            urls = " ".join(session_view.urls_read(t))
+            lines.append(
+                f"[{i}] [web search] {q}" + (f"\n    read: {urls}" if urls else "")
+            )
+            continue
         a = (t.answer or "").strip()
         lines.append(f"[{i}] Q: {q}\n    A: {a}")
     return "\n\n".join(lines)

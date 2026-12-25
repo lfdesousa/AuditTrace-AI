@@ -351,6 +351,25 @@ FAKE_KCADM = textwrap.dedent(
         # Step 6 — plain client-field update (redirectUris/webOrigins).
         sys.exit(0)
 
+    # SPEC webui corpus curator Step 5b: realm roles, role-to-scope mappings.
+    if cmd == "get" and args[1] == "roles":
+        for r in state.setdefault("roles", []):
+            print(r)
+        sys.exit(0)
+
+    if cmd == "get" and args[1].startswith("roles/"):
+        print("rid-" + args[1].split("/", 1)[1])
+        sys.exit(0)
+
+    if cmd == "create" and args[1] == "roles":
+        state.setdefault("roles", []).append(flag("-s").split("=", 1)[1])
+        save()
+        sys.exit(0)
+
+    if cmd == "create" and args[1].endswith("/scope-mappings/realm"):
+        json.load(sys.stdin)
+        sys.exit(0)
+
     if cmd == "config":
         sys.exit(0)
 
@@ -2278,6 +2297,22 @@ _ALLOWED_FAIL_HOMES = (
     "evid_aud_scope_names",
     "evid_aud_strip_scopes",
     "evid_aud_verify",
+    # SPEC webui corpus curator (Step 5b: realm-role gates + the curator client): the
+    # helpers of the shared `curator-gate` block (same shape, same rules; behaviour
+    # proven by tests/test_curator_gate_hook.py).
+    "gate_ensure_role",
+    "gate_grant_service_account",
+    "gate_map_role_on_scope",
+    "curator_lookup",
+    "curator_strip_unpinned",
+    # B6 WEB-SEARCH-AUDITED: the web search audience client's helpers (a copy of the
+    # evidence audience's, same shape, same rules).
+    "srch_aud_compact",
+    "srch_aud_lookup",
+    "srch_aud_resolve_scope",
+    "srch_aud_scope_names",
+    "srch_aud_strip_scopes",
+    "srch_aud_verify",
 )
 
 
@@ -3753,6 +3788,21 @@ class RunFullHarness:
             **(extra_env or {}),
         )
 
+    def _bash_argv(self, script: str) -> list[str]:
+        """argv that runs the EXACT ``build_script`` text from a file.
+
+        rc/1.37.0-rc1 integration: the merged ConfigMap script (curator Step 5b +
+        B6 Step 4d) is 139 KB once template-stripped, past Linux's 128 KiB limit
+        for ONE argv string (MAX_ARG_STRLEN), so ``bash -c <script>`` fails with
+        ``OSError: Argument list too long``. A script FILE has no such limit, is
+        how the Job really runs it (``bash /work/ensure-memory-scopes.sh``), and
+        reports the same ``BASH_LINENO`` numbers as ``-c`` (measured: the
+        unreached-line table is unchanged between the two transports).
+        """
+        path = self.tmp / "run-full-script.sh"
+        path.write_text(script, encoding="utf-8")
+        return ["bash", str(path)]
+
     def run(
         self,
         *,
@@ -3764,7 +3814,7 @@ class RunFullHarness:
         self.state_path.write_text(json.dumps(state))
         script = self.build_script(tcp_port=tcp_port)
         result = subprocess.run(
-            ["bash", "-c", script],
+            self._bash_argv(script),
             capture_output=True,
             text=True,
             env=self._env(extra_env),
@@ -3787,7 +3837,7 @@ class RunFullHarness:
         self.state_path.write_text(json.dumps(state))
         script = self.build_script(tcp_port=tcp_port)
         return subprocess.Popen(
-            ["bash", "-c", script],
+            self._bash_argv(script),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -4310,62 +4360,108 @@ class TestRunFullWholeScriptCoverage:
             # block moved by +2 (a two-line comment correction above it);
             # the rows after it moved by the block as well.
             # CORPUS_SCOPES gained the two ai_research_papers names (+2 lines before every row below).
+            # B6 WEB-SEARCH-AUDITED (Step 4d + the search audience client) merged with the
+            # curator Step 5b (rc/1.37.0-rc1 integration). B6 added the web search scope array
+            # and the search audience block, so every row sits at its B6 number (the B6 rows
+            # (2003, 2005) and (2035, 2037) are the search audience's resolve-scope list call,
+            # never reached because the scope is resolved and cached by the ensure-loop first,
+            # and its strip delete; exercised by tests/test_search_audience_hook.py, which runs
+            # the block alone), and the curator rows follow Step 4d, so they are the
+            # curator-only numbers +227.
+            # B6 #513 merge: SRCH_OPENCODE_OPTIONAL_SCOPES (+10 array, +7 bind loop): rows before the
+            # bind loop +10, rows after it +17 (measured from the merge diff, confirmed by the test).
             expected_unreached = {
-                (564, 565),
-                (611, 613),
-                (906, 908),
+                (582, 583),
+                (629, 631),
+                (938, 940),
                 # ACL e2e mapper pin: the ACL client's narrow mapper reconcile update (only for the
                 # Keycloak-defaults shape; exercised by tests/test_acl_e2e_mapper_reconcile.py).
-                (1064, 1067),
-                1156,
-                (1211, 1212),
+                (1096, 1099),
+                1188,
+                (1243, 1244),
                 # LC-10a: the session E2E clone (same two named reasons as
                 # the acl rows above: nothing to strip in a RunFull state;
                 # the sunset delete runs only with enabled=false).
-                (1318, 1320),
+                (1350, 1352),
                 # LC-10a r6 step 2: the narrow mapper reconcile's update
                 # (only for the Keycloak-24-defaults shape; exercised by
                 # tests/test_session_e2e_mapper_reconcile.py).
-                (1480, 1483),
-                (1555, 1556),
+                (1512, 1515),
+                (1587, 1588),
                 # LC10A-CHAT-EXCHANGE-SCOPE: the chat audience client's strip
-                # delete (the created client's defaults equal the pinned set
-                # and the verify-existing state has nothing extra, so there is
-                # never anything to strip in a RunFull state; exercised by
+                # delete (never anything to strip in a RunFull state; exercised by
                 # tests/test_chat_audience_hook.py).
-                (1648, 1650),
+                (1680, 1682),
                 # CONSOLE-AUDIT-EVIDENCE WU-C: the evidence audience client's strip
                 # delete (same reason as the chat audience's above; exercised by
                 # tests/test_evidence_audience_hook.py).
-                (1834, 1836),
-                # was (1818, 1819): shifted +186 by the evidence audience block
-                # (client block + Step 4c) inserted above it.
-                (2052, 2053),
+                (1866, 1868),
+                # B6 search audience: resolve-scope list call, then its strip delete.
+                (2020, 2022),
+                (2052, 2054),
+                # was (1818, 1819): shifted by the evidence audience block (client block +
+                # Step 4c) and the search audience block inserted above it.
+                (2270, 2271),
+                # SPEC webui corpus curator Step 5b (the shared `curator-gate` block). 2502: the
+                # process-substitution BASH_LINENO mismatch described above (`gate_scope_id`,
+                # called hundreds of times). The rest are the ENABLED branch's calls and the
+                # disabled branch's delete: this harness strips every template action, so the
+                # curator flag is never "true" here, and a curator client is never present
+                # (create, strip, redirect set; sunset delete). Exercised by
+                # tests/test_curator_gate_hook.py, both sites, against a stateful fake.
+                2519,
+                (2595, 2597),
+                (2608, 2609),
+                (2625, 2626),
+                (2640, 2644),
+                (2669, 2670),
             }
         else:
+            # B6 #513 merge: SRCH_OPENCODE_OPTIONAL_SCOPES (+10 array, +7 bind loop) shifts rows by +17 here.
             # LC10A-HOOK-AWK: rows after the session resolver moved +8, after the
             # chat resolver +16 (pure-bash row scan replaces awk).
             # (1193,1195)/(1430,1431): the LC-10a session E2E clone's strip
             # delete and sunset delete (reasons as (834,836)/(1094,1095)).
             # WU-P r7: +12 lines (the admin password rides a command group's stdin).
             # CORPUS_SCOPES gained the two ai_research_papers names (+2 lines before every row below).
+            # B6 WEB-SEARCH-AUDITED (Step 4d + the search audience client) merged with the
+            # curator Step 5b (rc/1.37.0-rc1 integration): every B6 row sits at its B6 number
+            # +2 (CORPUS_SCOPES gained two names above it); the two search rows (1946, 1948) and
+            # (1978, 1980) are the search audience's resolve-scope list call (never reached: the
+            # scope is resolved and cached by the ensure-loop first) and its strip delete (same
+            # reason as the evidence audience's); both exercised by
+            # tests/test_search_audience_hook.py. Step 4d sits BEFORE the curator block, so the
+            # curator rows are the curator-only numbers +227.
             expected_unreached = {
-                (849, 851),
+                (881, 883),
                 # ACL e2e mapper pin: the ACL client's narrow mapper reconcile update (exercised by
                 # tests/test_acl_e2e_mapper_reconcile.py).
-                (1007, 1010),
-                1099,
-                (1154, 1155),
-                (1261, 1263),
+                (1039, 1042),
+                1131,
+                (1186, 1187),
+                (1293, 1295),
                 # LC-10a r6 step 2: the narrow mapper reconcile's update.
-                (1423, 1426),
-                (1498, 1499),
+                (1455, 1458),
+                (1530, 1531),
                 # LC10A-CHAT-EXCHANGE-SCOPE: the chat audience client's strip
                 # delete (reason as (1584,1586) of the ConfigMap site).
-                (1591, 1593),
+                (1623, 1625),
                 # CONSOLE-AUDIT-EVIDENCE WU-C: the evidence audience client's strip
                 # delete (same reason; exercised by tests/test_evidence_audience_hook.py).
-                (1777, 1779),
+                (1809, 1811),
+                # B6 search audience: resolve-scope list call, then its strip delete.
+                (1963, 1965),
+                (1995, 1997),
+                # SPEC webui corpus curator Step 5b (the shared `curator-gate` block): same rows
+                # and reasons as the ConfigMap site's curator rows (here the
+                # flag defaults to "false" and no curator client exists in the state);
+                # exercised by tests/test_curator_gate_hook.py.
+                2352,
+                (2428, 2430),
+                (2441, 2442),
+                (2458, 2459),
+                (2473, 2477),
+                (2502, 2503),
             }
         # Named per range (line numbers re-measured after every edit
         # that shifts them — e.g. this round's R4/B3 production fixes;

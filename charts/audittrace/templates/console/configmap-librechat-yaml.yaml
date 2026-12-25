@@ -29,8 +29,35 @@ data:
   librechat.yaml: |
     version: 1.2.8
     cache: true
+{{- if .Values.webSearch.enabled }}
+
+    # B6 WEB-SEARCH-AUDITED: the upstream direct search (it runs in the console's own
+    # Node process and would call a provider outside the audit trail) is switched off in
+    # two layers: the interface switch here, and the agents capability list below, which
+    # is the fork's default list WITHOUT `web_search`. Search goes through the
+    # audittrace_web_search tool and the BFF.
+    interface:
+      webSearch: false
+{{- end }}
 
     endpoints:
+{{- if .Values.webSearch.enabled }}
+      agents:
+        capabilities:
+          - deferred_tools
+          - execute_code
+          - file_search
+          - artifacts
+          - subagents
+          - actions
+          - context
+          - skills
+          - memory
+          - ask_user_question
+          - tools
+          - chain
+          - ocr
+{{- end }}
       custom:
         - name: "AuditTrace"
           apiKey: 'dummy'

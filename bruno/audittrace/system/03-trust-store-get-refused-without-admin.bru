@@ -1,0 +1,40 @@
+meta {
+  name: GET /system/trust-store — refused without audittrace:admin (403)
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/system/trust-store
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("exactly 403", function() {
+    expect(res.getStatus()).to.equal(403);
+  });
+  test("JSON content type", function() {
+    expect(res.getHeader("content-type")).to.match(/^application\/json/);
+  });
+  test("body is exactly the scope refusal and nothing else", function() {
+    expect(res.getBody()).to.deep.equal({ detail: "Required scope: audittrace:admin" });
+  });
+}
+
+docs {
+  Refusal leg for the admin gate (SPEC webui corpus curator, leg L9).
+
+  Run it with a token of a user that does NOT hold the realm role
+  ``audittrace-admin`` (the role gates the scope ``audittrace:admin``; a user
+  without it gets a token without the scope). The sibling request
+  ``01-trust-store-get.bru`` is the positive leg and accepts 200 or 404; this one
+  cannot be satisfied by either, so a gate that stops working turns it RED.
+
+  The refusal is the same whether or not a bundle is provisioned: the trust store
+  is not consulted before the scope check.
+}

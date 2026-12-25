@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: E402
 from jose import jwk, jwt  # noqa: E402
 
 from bff import auth as bff_auth  # noqa: E402
+from bff import refusal_record  # noqa: E402
 from bff.config import get_settings  # noqa: E402
 
 # ── Test RSA key pair (BFF's own realm; independent of test_auth.py's) ──────
@@ -79,9 +80,14 @@ def make_token(
 
 @pytest.fixture(autouse=True)
 def _reset_bff_state():
-    """Isolate every test from cached Settings + the JWKS cache."""
+    """Isolate every test from cached Settings, the JWKS cache and the refusal-record
+    rate window (a per-user minute bound that survives across modules: a later test that
+    asserts a recorded refusal would otherwise depend on how many earlier ones the same
+    user already spent)."""
     get_settings.cache_clear()
     bff_auth.reset_jwks_state_for_tests()
+    refusal_record.reset_rate_state_for_tests()
     yield
     get_settings.cache_clear()
     bff_auth.reset_jwks_state_for_tests()
+    refusal_record.reset_rate_state_for_tests()

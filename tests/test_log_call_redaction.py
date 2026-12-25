@@ -3218,6 +3218,19 @@ _FROZEN_TRACER_ESCAPE_SITES_IN_TESTS: tuple[tuple[str, str, str], ...] = (
         "test_start_span_uses_otel_tracer",
         "setattr(telemetry,_tracer)",
     ),
+    # WEB-SEARCH-AUDITED (widened BY HAND, as this guard requires): the route's and the
+    # fetcher's trace tests need a real SDK span on the row and in the exported spans;
+    # each installs a recording tracer and restores it (monkeypatch).
+    (
+        "tests/test_web_search_fetcher_telemetry.py",
+        "fetcher_rig",
+        "setattr(telemetry,_tracer)",
+    ),
+    (
+        "tests/test_web_search_trace_headers.py",
+        "run",
+        "setattr(telemetry,_tracer)",
+    ),
 )
 
 

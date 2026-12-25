@@ -903,6 +903,10 @@ keycloak:
   # until every existing token has expired (token TTL ~5 min in
   # production, refresh TTL longer).
   # ─────────────────────────────────────────────────────────────────────
+  # When `webui.enabled`, its origin (scheme://host[:port], path ignored) MUST equal
+  # `webui.publicOrigin`; the render fails otherwise (hosted curator sign-in).
+  # Default ports are not normalised: https://h and https://h:443 differ; write the
+  # same literal in both values.
   hostnameUrl: "https://audittrace.local"
   # The realm import seeds one user WITHOUT a credential: a fresh install
   # ships no published password (an internet-exposed deploy must not). Set the
@@ -930,9 +934,12 @@ keycloak:
   # a stricter deployment profile can override `devRedirectUris: []` /
   # `devWebOrigins: []` to drop the dev entries entirely.
   webui:
-    redirectUris:
-      - "https://audittrace.local/oauth2/callback"
-      - "https://audittrace.local:30952/oauth2/callback"
+    # OIDC-REDIRECT-URI-DRIFT (SPEC webui corpus curator R6): no page is served
+    # at the old https `/oauth2/callback` paths (no route answers them), so they
+    # are no longer registered. The hosted page logs in through the dedicated
+    # `audittrace-curator` client (see the top-level `webui:` block); this
+    # client keeps the local-dev page only (`devRedirectUris`).
+    redirectUris: []
     devRedirectUris:
       - "http://localhost:8765/"
     webOrigins:
@@ -1196,6 +1203,10 @@ console:
     # the ensure-memory-scopes hook (and declared in realm-audittrace.json).
     # Never empty: there is no fallback audience.
     evidenceExchangeAudience: audittrace-librechat-evidence
+    # The web search proxy's token-exchange audience (B6 WEB-SEARCH-AUDITED): a
+    # dedicated client whose only DEFAULT scope is audittrace:web_search, declared in
+    # realm-audittrace.json. Never empty: there is no fallback audience.
+    webSearchExchangeAudience: audittrace-librechat-search
 
   # ── D2 — LibreChat: the sovereign fork (M3-WU-D2-4 cutover) ─────────────
   # M3-WU-D2-4 (2026-08-31) supersedes the D1 "stock image, no source edit"
@@ -1749,6 +1760,37 @@ vault:
     enabled: true
     serviceType: ClusterIP
 
+# -- Hosted curator page (SPEC webui corpus curator R5) -------------------------
+# The memory back-office page (webui/index.html) served by an unprivileged nginx
+# pod at <publicOrigin>/curator/, same origin as the API and Keycloak. Off by
+# default: enabled adds EXACTLY a Deployment, Service, ServiceAccount, two
+# ConfigMaps and one AuthorizationPolicy, one `/curator/` route in the memory
+# VirtualService, and the `audittrace-curator` Keycloak client (realm file + hook).
+# The page is files/webui/index.html, byte-equal to webui/index.html; refresh it,
+# and the two CSP hashes in files/webui/csp-hashes.json, with `make webui-chart-sync`.
+webui:
+  enabled: false
+  # The front-door origin the page is served from, exactly `https://host[:port]`
+  # (no path, no trailing slash). Required when enabled; there is no default
+  # because a wrong origin would register a wrong redirect URI. It MUST be the
+  # same origin as `keycloak.hostnameUrl` (scheme://host[:port]; the render fails
+  # otherwise): the page signs in on its own origin, and Keycloak's login cookie
+  # is set on that host while its form posts to hostnameUrl. Default ports are not
+  # normalised (https://h and https://h:443 differ): write the same literal in both.
+  publicOrigin: ""
+  # Digest-pinned (index digest of docker.io/nginxinc/nginx-unprivileged:1.29-alpine,
+  # amd64 + arm64). A rig with closed egress must side-load this image.
+  image: "docker.io/nginxinc/nginx-unprivileged@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6"
+  port: 8080
+  replicas: 1
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+
 # -- Audited image generation (IMAGES-AUDITED) ---------------------------------
 # POST /v1/images/generations through the audited path. Disabled by default: no
 # AUDITTRACE_IMAGES_* / AUDITTRACE_IMAGE_* env is rendered and the server answers an
@@ -1785,3 +1827,121 @@ images:
   model: "flux"
   size: "1024x1024"
   toolTimeoutMs: 130000
+
+# -- Audited web search (B6 WEB-SEARCH-AUDITED) --------------------------------
+# POST /v1/web/search through the audit trail. OFF by default. With enabled=false NO web
+# search workload, policy object, env or storage grant is rendered. What every render DOES
+# carry, by design (every console user may search): the realm scope audittrace:web_search,
+# the search token-exchange audience client audittrace-librechat-search, the scope's default
+# binding to the console client, and the provisioning hook's Step 4d that authorizes the
+# exchange. Nothing is bound to audittrace-restricted (SC-09).
+#
+# enabled=true needs `provider`:
+#   searxng  engines are reached by a SearXNG. `searxng.enabled=true` ships one in the
+#            cluster (Deployment, Service, settings, own identity, engine hosts as
+#            ServiceEntries, REGISTRY_ONLY Sidecar); with `searxng.enabled=false`,
+#            `searxng.url` is the base URL of one you run yourself. `searxng.engineHosts`
+#            register the hosts that SearXNG's engines are allowed to reach (one
+#            ServiceEntry per host, port 443 TLS, never a wildcard).
+#   api      a paid search API. `api.host` is its single host (one ServiceEntry).
+#            The endpoint and the key are NEVER values: they are read from Vault
+#            kv/<pathPrefix>/web_search/api (keys `url` and `key`). Needs
+#            vault.enabled=true. Seeding that path is done at onboarding;
+#            scripts/setup-vault.sh does not seed it yet (known gap). The policy line is
+#            rendered only for provider=api.
+# What a page fetch may read is NOT a value: it is the read-policy file
+# policy/web-search/read-policy.json in the shared object-storage bucket
+# (PUT /system/web-search/read-policy). There is no `fetchHosts` value; setting
+# one fails the render.
+webSearch:
+  enabled: false
+  provider: ""
+  searxng:
+    # true: the chart ships an in-cluster SearXNG (Deployment, Service, settings, own
+    # identity) and the memory server calls it at http://<release>-searxng:<port> unless
+    # `url` is set. false with `url`: an SearXNG you run yourself.
+    enabled: false
+    url: ""
+    # The engines SearXNG may query, as DNS names (no wildcard, no IP literal, no port).
+    # One ServiceEntry each; its sidecar is REGISTRY_ONLY, so nothing else is reachable.
+    engineHosts: []
+    # ADDENDUM-4: the engine CEILING. SearXNG loads ONLY these engines; the memory
+    # server validates the runtime selection of the read policy against these names.
+    # Each entry: {name: <SearXNG engine name>, hosts: [<DNS names that engine reaches>]}.
+    # With searxng.enabled=true the union of `hosts` must EQUAL engineHosts.
+    engines: []
+    # ADDENDUM-4 -- the operator's contact (mailto: or https://). SearXNG sends it to the
+    # engines that ask for one (wikipedia, wikidata, openstreetmap). No default: it is YOUR
+    # address, and the render fails if one of those engines is in the ceiling without it.
+    contactUrl: ""
+    port: 8080
+    replicaCount: 1
+    # Pinned by digest, resolved from the registry (tag 2026.12.12-24d2ed53d = latest at
+    # 2026-12-16). An empty digest fails the render: a tag alone is a moving image.
+    # BEFORE a new digest is pinned, re-measure what the engine selection (ADDENDUM-4) reads
+    # from this image, offline (`measure_dyn.py boot`, specs ADDENDUM-4): which characters
+    # make a query word a command and which separate words (S9, D1, D2); the names the image
+    # does not load and the onion and contact engines (S3, S12, S13); the plugin hosts (S14);
+    # and the reported-engine result shape, `results[].engine`, `results[].engines` and
+    # `unresponsive_engines` (S10), which the memory server pins every answer against.
+    image:
+      repository: docker.io/searxng/searxng
+      tag: "2026.12.12-24d2ed53d"
+      digest: "sha256:2c7656ab9a5f6d50783c9345174d126c070de859ac784045b603b90db7effcd0"
+      pullPolicy: IfNotPresent
+    # The image's own non-root user (searxng, uid 977).
+    runAsUser: 977
+    strategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxSurge: 0
+        maxUnavailable: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+  api:
+    host: ""
+  # The page fetcher: the ONLY workload that reads pages from the public internet. Its
+  # own Deployment and service account (same image as the memory server), no secret,
+  # no database, no telemetry export. Its sidecar passes unknown destinations (so the
+  # address the application validated is the address dialled); its NetworkPolicy is the
+  # egress-side address control: public IPv4 on TCP 443, DNS and istiod, nothing else.
+  fetcher:
+    replicaCount: 1
+    port: 8770
+    strategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxSurge: 0
+        maxUnavailable: 1
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    # IPv4 networks the NetworkPolicy refuses. It must EQUAL the application's rule
+    # (audittrace.services.web_search.resolver.REFUSED_IPV4_NETWORKS) at the default;
+    # a value may ADD networks and may never remove one (the render fails, naming it).
+    deniedCidrs:
+      - "0.0.0.0/8"
+      - "10.0.0.0/8"
+      - "100.64.0.0/10"
+      - "127.0.0.0/8"
+      - "169.254.0.0/16"
+      - "172.16.0.0/12"
+      - "192.0.0.0/24"
+      - "192.0.2.0/24"
+      - "192.168.0.0/16"
+      - "198.18.0.0/15"
+      - "198.51.100.0/24"
+      - "203.0.113.0/24"
+      - "224.0.0.0/3"
+  # Console tool timeout (AUDITTRACE_WEB_SEARCH_TIMEOUT_MS on the LibreChat pod): above
+  # the server's 25 s total budget so the server's answer and audit row win the race.
+  toolTimeoutMs: 40000

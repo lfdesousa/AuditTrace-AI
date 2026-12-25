@@ -7,9 +7,9 @@ from typing import Any, Literal
 
 from fastapi.responses import JSONResponse
 
-#: The two BFF routes whose own refusals share this catalogue and the durable record
-#: (``bff/refusal_record.py``); the memory server accepts exactly these two.
-RouteName = Literal["chat", "images"]
+#: The BFF routes whose own refusals share this catalogue and the durable record
+#: (``bff/refusal_record.py``); the memory server accepts exactly these.
+RouteName = Literal["chat", "images", "web_search"]
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

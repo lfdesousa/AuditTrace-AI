@@ -1,0 +1,26 @@
+{{- if and .Values.webSearch.enabled .Values.istio.enabled }}
+# B6 WEB-SEARCH-AUDITED (ADDENDUM-1 ruling 2, ADDENDUM-2 C3) -- the ONE workload whose
+# sidecar passes unknown destinations. ALLOW_ANY sends a connection to the address the
+# application dialled (original destination), so the address the fetcher validated is the
+# address used. The workload selector is what keeps this off every other pod: a Sidecar
+# without one would open the whole namespace.
+# `egress.hosts: istio-system/*` imports no namespace service, so the provider
+# ServiceEntries (exportTo ".", visible to every sidecar of the namespace) never reach this
+# Envoy: it cannot route a page on an engine host by SNI to that entry's own DNS cluster.
+apiVersion: networking.istio.io/v1
+kind: Sidecar
+metadata:
+  name: {{ .Release.Name }}-web-fetcher
+  labels:
+    {{- include "audittrace.labels" . | nindent 4 }}
+spec:
+  workloadSelector:
+    labels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: web-fetcher
+  egress:
+    - hosts:
+        - "istio-system/*"
+  outboundTrafficPolicy:
+    mode: ALLOW_ANY
+{{- end }}

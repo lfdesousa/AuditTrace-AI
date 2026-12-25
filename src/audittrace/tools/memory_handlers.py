@@ -777,6 +777,16 @@ async def recall_recent_sessions(
         # finalised session records.
         if s.get("synthetic"):
             snippet = f"[draft — not yet summarised] {snippet}"
+        # B6: the session's web searches, as the query, the interaction id, the status and
+        # the URLs read. Never page text (untrusted data does not re-enter a summary).
+        for found in s.get("web_searches") or []:
+            snippet += (
+                f"\nWeb search: {found['query']} (interaction {found['interaction_id']}, "
+                f"{found['status']}"
+            )
+            if found["urls"]:
+                snippet += ", read: " + " ".join(found["urls"])
+            snippet += ")"
         matches.append(
             {
                 "title": s.get("id", "session"),

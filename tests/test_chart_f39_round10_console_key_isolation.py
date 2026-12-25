@@ -41,6 +41,9 @@ from audittrace.services.layer_cache import (
     layer_list_cache_key,
     layer_list_cache_key_private,
 )
+from audittrace.services.web_search.rate_limit import (
+    KEY_PREFIX as WEB_SEARCH_RATE_PREFIX,
+)
 from audittrace.tools.cache import ToolResultCache
 from tests.test_chart_f39_round5_console_acl import FIXTURE, OVERLAYS
 from tests.test_chart_f39_round6_console_keys import _key_patterns, _redis_glob
@@ -66,7 +69,7 @@ def memory_server_keys() -> list[str]:
         str(fields["async_persist_dlq"].default),
     ]
     for ident in ("a" * 64, *EVIL_IDS):
-        keys += [f"{tok}{ident}", f"{tool}{ident}"]
+        keys += [f"{tok}{ident}", f"{tool}{ident}", f"{WEB_SEARCH_RATE_PREFIX}{ident}"]
     for layer in ("episodic", "procedural"):
         keys.append(layer_list_cache_key(layer))
         for user in ("6f1e0c1a-uuid", *EVIL_IDS):
@@ -98,6 +101,7 @@ def test_the_key_shapes_cover_every_memory_server_prefix_in_source() -> None:
         LAYER_CACHE_PREFIX,
         TokenCache.KEY_PREFIX,
         ToolResultCache.KEY_PREFIX,
+        WEB_SEARCH_RATE_PREFIX,
     }
 
 

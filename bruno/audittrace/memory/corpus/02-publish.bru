@@ -1,0 +1,45 @@
+meta {
+  name: POST /memory/index?file=...&promote=corpus — publish ONE own document to the shared corpus
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/memory/index?file={{publishFileKey}}&promote=corpus
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+query {
+  file: {{publishFileKey}}
+  promote: corpus
+}
+
+tests {
+  test("returns 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("the answer says it wrote the corpus tier", function() {
+    const body = res.getBody();
+    expect(body.status).to.equal("indexed");
+    expect(body.tier).to.equal("corpus");
+    expect(body.total_chunks).to.be.at.least(1);
+  });
+}
+
+docs {
+  Publishes a document the caller already stored (spec R2, the call the web page's
+  "Publish to shared corpus" button makes). The key must start with the caller's own `sub`:
+  a publish never reads another user's object. Needs the layer write scope AND
+  `memory:corpus:<collection>:write` for every collection the document is indexed into
+  (`decisions` for an episodic key; `ai_research_papers` for a PDF); without it the answer
+  is 403 (see 03-publish-refused.bru).
+
+  Run with `--env-var publishFileKey=<the key POST /memory/upload returned>`. There is no
+  default on purpose: a publish makes the text readable by every user. To remove a wrongly
+  published document see "Removing a wrongly published document" in `webui/README.md`.
+}

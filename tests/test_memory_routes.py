@@ -7120,6 +7120,10 @@ class TestEventClassValues:
             "acl_authz",
             # IMAGES-AUDITED: every call of ``POST /v1/images/generations``.
             "image_gen",
+            # WEB-SEARCH-AUDITED: every call of ``POST /v1/web/search``, and every
+            # change of the page-read policy (``PUT /system/web-search/read-policy``).
+            "web_search",
+            "policy_change",
         }
         assert _EVENT_CLASS_VALUES == expected
 

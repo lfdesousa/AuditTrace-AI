@@ -207,6 +207,15 @@ spec:
                 echo "  ✓ created ${SHARED_BUCKET}"
               fi
 
+              {{- if .Values.webSearch.enabled }}
+              # B6 WEB-SEARCH-AUDITED (ADDENDUM-1 4.5): the read policy lives under policy/
+              # in the shared bucket. Versioning keeps every earlier document in the
+              # bucket; the audit does not depend on it (the policy_change rows hold the
+              # whole document), so a store that refuses versioning is not fatal.
+              mc version enable "local/${SHARED_BUCKET}" \
+                || echo "  ⊝ versioning not enabled on ${SHARED_BUCKET} (non-fatal; policy_change rows are the history)"
+              {{- end }}
+
               echo "▶ Ensuring quarantine/ prefix is present..."
               # MinIO has no native concept of empty prefixes; we put
               # an .keep marker so listing the bucket shows quarantine/
@@ -299,7 +308,12 @@ spec:
                       "arn:aws:s3:::${PRIVATE_BUCKET}",
                       "arn:aws:s3:::${PRIVATE_BUCKET}/*"
                     ]
-                  }
+                  }{{ if .Values.webSearch.enabled }},
+                  {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject", "s3:PutObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/policy/*"]
+                  }{{ end }}
                 ]
               }
               JSON
@@ -333,7 +347,8 @@ spec:
                     "Action": ["s3:GetObject"],
                     "Resource": [
                       "arn:aws:s3:::${SHARED_BUCKET}/procedural/*",
-                      "arn:aws:s3:::${SHARED_BUCKET}/trust-store/*"
+                      "arn:aws:s3:::${SHARED_BUCKET}/trust-store/*"{{ if .Values.webSearch.enabled }},
+                      "arn:aws:s3:::${SHARED_BUCKET}/policy/*"{{ end }}
                     ]
                   }
                 ]

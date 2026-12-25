@@ -292,6 +292,15 @@ vault.hashicorp.com/agent-inject-template-env: |
   export AUDITTRACE_LANGFUSE_SECRET_KEY='{{ "{{ .Data.data.secret_key }}" }}'
   {{ "{{ end }}" }}
   {{- end }}
+  {{- if and .Values.webSearch.enabled (eq .Values.webSearch.provider "api") }}
+  {{ "{{ with secret \"kv/data/audittrace/web_search/api\" }}" }}
+  # B6 WEB-SEARCH-AUDITED -- the paid search API's endpoint and key: never a chart value.
+  # Single-quoted exports (PM-4); the seeded values carry no quote, space, dollar,
+  # backtick or backslash.
+  export AUDITTRACE_WEB_SEARCH_API_URL='{{ "{{ .Data.data.url }}" }}'
+  export AUDITTRACE_WEB_SEARCH_API_KEY='{{ "{{ .Data.data.key }}" }}'
+  {{ "{{ end }}" }}
+  {{- end }}
   {{- if eq (include "audittrace.objectStorageBackend" .) "minio" }}
   {{ "{{ with secret \"kv/data/audittrace/minio/audittrace_app\" }}" }}
   # ADR-048 PR-B8 — memory-server's MinIO client uses the scoped
@@ -600,6 +609,34 @@ install / upgrade.
 {{- end -}}
 
 {{/*
+audittrace.webuiOrigin -> webui.publicOrigin, validated. The hosted curator page's
+origin is registered as an exact redirect URI of the `audittrace-curator` client
+and as its web origin, so it must be an https origin and nothing else: no path,
+no trailing slash, no wildcard, no userinfo. Fails the render otherwise (a wrong
+origin would silently register a wrong URI). It must also equal the origin
+(scheme://host[:port], path ignored, host case-insensitive) of keycloak.hostnameUrl:
+the page signs in on its own origin while Keycloak posts its login form to
+hostnameUrl, so two origins give LOGIN_ERROR cookie_not_found. Default ports are not
+normalised (https://h and https://h:443 differ). Callers include it
+only when webui.enabled.
+*/}}
+{{- define "audittrace.webuiOrigin" -}}
+{{- $origin := .Values.webui.publicOrigin | default "" -}}
+{{- if not (regexMatch "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$" $origin) -}}
+  {{- fail (printf "webui.publicOrigin must be an https origin like https://host[:port] (no path, no trailing slash), got %q" $origin) -}}
+{{- end -}}
+{{- $kc := .Values.keycloak.hostnameUrl | default "" -}}
+{{- if not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/.*)?$" $kc) -}}
+  {{- fail (printf "keycloak.hostnameUrl must be an http(s) URL like https://host[:port][/path], got %q" $kc) -}}
+{{- end -}}
+{{- $kcOrigin := regexFind "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?" $kc | lower -}}
+{{- if ne $kcOrigin ($origin | lower) -}}
+  {{- fail (printf "webui.publicOrigin (%s) must be the same origin as keycloak.hostnameUrl (%s): the hosted curator page signs in on its own origin, so Keycloak's login cookie would not match (default ports are not normalised: https://h and https://h:443 are different origins; write the same literal in both values)" $origin $kc) -}}
+{{- end -}}
+{{- $origin -}}
+{{- end -}}
+
+{{/*
 console.librechat.models -> the JSON list rendered as the custom endpoint's
 `models.default`. The proxy forwards the model name unchanged (ADR-024), so a
 deployment fronting a hosted API names that API's model here. Fail closed on
@@ -678,4 +715,79 @@ vault.hashicorp.com/agent-inject-template-env: |
   {{ "{{ with secret \"kv/data/audittrace/redis/console\" }}" }}
   export REDIS_URI='redis://console:{{ "{{ .Data.data.password }}" }}@{{ .Release.Name }}-redis-master:6379/{{ int .Values.console.librechat.redis.db }}'
   {{ "{{ end }}" }}
+{{- end }}
+
+{{/*
+B6 WEB-SEARCH-AUDITED -- the IPv4 networks the page fetcher's NetworkPolicy must refuse.
+This is the floor: webSearch.fetcher.deniedCidrs may ADD networks and may never remove
+one of these. It mirrors audittrace.services.web_search.resolver.REFUSED_IPV4_NETWORKS;
+tests/test_chart_web_search_addendum2.py pins the values default, the render and the code
+to one tuple.
+*/}}
+{{- define "audittrace.webSearch.requiredDeniedCidrs" -}}
+{{- list "0.0.0.0/8" "10.0.0.0/8" "100.64.0.0/10" "127.0.0.0/8" "169.254.0.0/16" "172.16.0.0/12" "192.0.0.0/24" "192.0.2.0/24" "192.168.0.0/16" "198.18.0.0/15" "198.51.100.0/24" "203.0.113.0/24" "224.0.0.0/3" | toJson -}}
+{{- end }}
+
+{{/* ADDENDUM-4 -- the engine ceiling as a JSON list of names, in the order of the value. */}}
+{{- define "audittrace.webSearch.engineNames" -}}
+{{- $names := list }}
+{{- range (.Values.webSearch.searxng.engines | default list) }}{{ $names = append $names .name }}{{ end }}
+{{- $names | toJson -}}
+{{- end }}
+
+{{/*
+B6 WEB-SEARCH-AUDITED -- fail the render, naming the value, on any web search value
+that is stale, unsafe or incomplete. Called from templates/web-search/ (every render).
+*/}}
+{{- define "audittrace.webSearch.validate" -}}
+{{- $ws := .Values.webSearch }}
+{{- if hasKey $ws "fetchHosts" }}{{ fail "webSearch.fetchHosts is no longer a chart value: what a page fetch may read is the read-policy file in object storage (PUT /system/web-search/read-policy)" }}{{ end }}
+{{- if and (hasKey $ws.api "key") $ws.api.key }}{{ fail "webSearch.api.key must not be a chart value: the search API key is read from Vault kv/<pathPrefix>/web_search/api" }}{{ end }}
+{{- $required := include "audittrace.webSearch.requiredDeniedCidrs" . | fromJsonArray }}
+{{- $given := $ws.fetcher.deniedCidrs | default list }}
+{{- range $required }}
+{{- if not (has . $given) }}{{ fail (printf "webSearch.fetcher.deniedCidrs must contain %s (a value may add networks, never remove one)" .) }}{{ end }}
+{{- end }}
+{{- if $ws.enabled }}
+{{- if not (has $ws.provider (list "searxng" "api")) }}{{ fail (printf "webSearch.provider must be \"searxng\" or \"api\" when webSearch.enabled=true, got %q" (toString $ws.provider)) }}{{ end }}
+{{- /* a DNS name: dotted labels, the last one starting with a letter (so an IPv4 literal never matches) */ -}}
+{{- $hostPattern := "^([a-z0-9]([-a-z0-9]*[a-z0-9])?\\.)+[a-z]([-a-z0-9]*[a-z0-9])?$" }}
+{{- if eq $ws.provider "searxng" }}
+{{- $engines := $ws.searxng.engines | default list }}
+{{- if or (not $engines) (gt (len $engines) 32) }}{{ fail "webSearch.searxng.engines must list 1 to 32 engines when webSearch.provider=searxng: each entry is {name, hosts}; SearXNG loads only these and the memory server validates the engine selection of the read policy against them" }}{{ end }}
+{{- $names := list }}
+{{- $claimed := list }}
+{{- $contact := $ws.searxng.contactUrl | default "" }}
+{{- if and $contact (or (not (kindIs "string" $contact)) (not (regexMatch "^(mailto:[!-?A-~]+@[!-?A-~]+|https://[!-~]+)$" (toString $contact))) (gt (len (toString $contact)) 254)) }}{{ fail (printf "webSearch.searxng.contactUrl: %q must be mailto:<address> or https://<url>, without whitespace or control characters" (toString $contact)) }}{{ end }}
+{{- range $engines }}
+{{- if and (kindIs "map" .) (has .name (list "ahmia" "torch")) }}{{ fail (printf "webSearch.searxng.engines: %q is an onion engine; this chart configures no Tor proxy, so it can never load" .name) }}{{ end }}
+{{- if and (kindIs "map" .) (has .name (list "openstreetmap" "wikidata" "wikipedia")) (not $contact) }}{{ fail (printf "webSearch.searxng.engines: %q needs webSearch.searxng.contactUrl (SearXNG refuses to load it without a contact)" .name) }}{{ end }}
+{{- if not (kindIs "map" .) }}{{ fail (printf "webSearch.searxng.engines: %q is not an entry of the form {name, hosts}" (toString .)) }}{{ end }}
+{{- if or (not (kindIs "string" .name)) (not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9 ._-]{0,62}[A-Za-z0-9])?$" (toString .name))) }}{{ fail (printf "webSearch.searxng.engines: %q is not a SearXNG engine name (letters, digits, space, dot, underscore, hyphen; 1 to 64 characters)" (toString .name)) }}{{ end }}
+{{- if has .name $names }}{{ fail (printf "webSearch.searxng.engines: %q is listed twice" .name) }}{{ end }}
+{{- $names = append $names .name }}
+{{- $hosts := .hosts | default list }}
+{{- if and $ws.searxng.enabled (not $hosts) }}{{ fail (printf "webSearch.searxng.engines: %q must list the hosts it reaches (hosts) when webSearch.searxng.enabled=true" .name) }}{{ end }}
+{{- if and (not $ws.searxng.enabled) $hosts }}{{ fail (printf "webSearch.searxng.engines: %q lists hosts, but webSearch.searxng.enabled=false renders no egress for a SearXNG you run yourself" .name) }}{{ end }}
+{{- range $hosts }}
+{{- if not (has . $ws.searxng.engineHosts) }}{{ fail (printf "webSearch.searxng.engines: host %q is not in webSearch.searxng.engineHosts" (toString .)) }}{{ end }}
+{{- $claimed = append $claimed . }}
+{{- end }}
+{{- end }}
+{{- if $ws.searxng.enabled }}
+{{- range $ws.searxng.engineHosts }}
+{{- if not (has . $claimed) }}{{ fail (printf "webSearch.searxng.engineHosts: %q is reached by no engine of webSearch.searxng.engines (an egress host needs an engine that names it)" (toString .)) }}{{ end }}
+{{- end }}
+{{- if not $ws.searxng.engineHosts }}{{ fail "webSearch.searxng.engineHosts must list at least one host when webSearch.searxng.enabled=true" }}{{ end }}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" (toString $ws.searxng.image.digest)) }}{{ fail "webSearch.searxng.image.digest must be a sha256 digest (sha256:<64 hex>): the SearXNG image is pinned by digest, never by tag alone" }}{{ end }}
+{{- range $ws.searxng.engineHosts }}
+{{- if or (not (kindIs "string" .)) (not (regexMatch $hostPattern .)) }}{{ fail (printf "webSearch.searxng.engineHosts: %q must be a lowercase DNS name (no wildcard, no IP literal, no port)" (toString .)) }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if eq $ws.provider "api" }}
+{{- if not .Values.vault.enabled }}{{ fail "webSearch.provider=api needs vault.enabled=true: the endpoint and the key are read from Vault, never from a value" }}{{ end }}
+{{- if not (and (kindIs "string" $ws.api.host) (regexMatch $hostPattern $ws.api.host)) }}{{ fail (printf "webSearch.api.host must be a lowercase DNS name (no wildcard, no IP literal, no port), got %q" (toString $ws.api.host)) }}{{ end }}
+{{- end }}
+{{- end }}
 {{- end }}

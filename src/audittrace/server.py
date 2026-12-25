@@ -33,6 +33,8 @@ from audittrace.routes import (
     memory,
     refusals,
     session,
+    web_search,
+    web_search_policy,
 )
 from audittrace.routes.console_acl import router as console_acl_router
 from audittrace.routes.console_agents import router as console_agents_router
@@ -610,9 +612,19 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     # IMAGES-AUDITED: ONE keep-alive client for every image upstream (PYTHON-ENGINEERING
     # section 2), built here (not at import: it binds to the running loop) and closed
     # below. The timeout is set per request from ``images_upstream_timeout_s``.
-    async with httpx.AsyncClient(follow_redirects=False) as images_client:
+    async with (
+        httpx.AsyncClient(follow_redirects=False) as images_client,
+        # B6 WEB-SEARCH-AUDITED: the shared client of the search provider (and of in-process
+        # page reads). It never follows a redirect: every hop is validated by the fetch path.
+        httpx.AsyncClient(follow_redirects=False) as web_search_client,
+    ):
         app.state.images_client = images_client
+        app.state.web_search_client = web_search_client
+        app.state.web_search_page_fetcher = None
         yield
+        page_fetcher = app.state.web_search_page_fetcher
+        if page_fetcher is not None:
+            await page_fetcher.aclose()
 
     logger.info("Shutting down audittrace-server")
     if summarizer_task is not None:  # pragma: no cover - paired with startup
@@ -849,6 +861,7 @@ def create_app() -> FastAPI:
 
     app.include_router(chat.router, prefix="/v1", tags=["chat"])
     app.include_router(images.router, prefix="/v1", tags=["images"])
+    app.include_router(web_search.router, prefix="/v1", tags=["web-search"])
     app.include_router(context.router, tags=["context"])
     app.include_router(audit.router, tags=["audit"])
     app.include_router(evidence.router, tags=["audit"])
@@ -960,6 +973,7 @@ def create_app() -> FastAPI:
     # stays `routes/admin.py` because semantically these are the
     # operator-admin endpoints.
     app.include_router(admin.router, prefix="/system", tags=["system"])
+    app.include_router(web_search_policy.router, prefix="/system", tags=["system"])
     app.include_router(health.router, tags=["health"])
     # ADR-063 Phase 1 — additive MCP entry-interface. Owns its own path
     # (POST /mcp) alongside /v1/chat/completions, never inside it

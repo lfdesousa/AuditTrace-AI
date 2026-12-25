@@ -340,6 +340,18 @@ class InteractionListItem(BaseModel):
             "null on every other row and on rows written before this field existed."
         ),
     )
+    # Migration 043 (B6 WEB-SEARCH-AUDITED): the record of a web search.
+    web_search: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "The record of a web search (event_class=web_search): the provider, every "
+            "result, every page read with its fetch code and the SHA-256 of the bytes "
+            "kept, and the read policy that applied; or the record of a read-policy "
+            "change (event_class=policy_change). Never a page. It is part of the hashed "
+            "content only when it is not null. null on every other row and on rows "
+            "written before this field existed."
+        ),
+    )
     # Migration 041 (CONSOLE-AUDIT-EVIDENCE): not part of the hashed content.
     client_message_id: str | None = Field(
         default=None,
