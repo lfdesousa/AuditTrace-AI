@@ -31,8 +31,8 @@
 #
 # Deliberately MINIMAL: on the base `memory-server` service it adds ONLY
 # `build:` (+ an explicit local `image:` tag so the built image is
-# addressable), and on `traefik` it replaces only `ports`. It does NOT touch entrypoint, command, healthcheck, volumes,
-# or env — contrast `docker-compose.dev.yml`, which ALSO swaps the
+# addressable), and on `traefik` it replaces only `ports`. It does NOT
+# touch entrypoint, command, healthcheck, volumes, or env — contrast `docker-compose.dev.yml`, which ALSO swaps the
 # entrypoint to uvicorn `--reload` + bind-mounts /src (unusable for CI:
 # `--wait` needs the real prod healthcheck, not a dev reload loop).
 #

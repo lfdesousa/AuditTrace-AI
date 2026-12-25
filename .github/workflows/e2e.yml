@@ -24,6 +24,10 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # CI-only overlay: Traefik on host 8443, not 443 (the hosted runner
+      # can already hold 443). Every compose command in this job uses it.
+      COMPOSE_FILE: docker-compose.yml:docker-compose.ci-ports.yml
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -75,6 +79,11 @@ jobs:
       # which the workflow used to do). Pulling now: compose declares
       # `name: audittrace-net` without external, so up creates it
       # and down --remove-orphans tears it down.
+      - name: Show what holds host ports 443 and 8443 (diagnostic only)
+        # Never fails the job. Prints listener address, process name and pid.
+        run: |
+          sudo ss -ltnp '( sport = :443 or sport = :8443 )' || true
+
       - name: Build and start stack
         run: docker compose up -d --build
         env:
@@ -91,7 +100,7 @@ jobs:
         run: |
           echo "Waiting for memory-server..."
           for i in $(seq 1 60); do
-            if curl -sf --max-time 5 -k https://localhost/health > /dev/null 2>&1; then
+            if curl -sf --max-time 5 -k https://localhost:8443/health > /dev/null 2>&1; then
               echo "memory-server ready after $((i * 3))s"
               break
             fi
@@ -105,7 +114,7 @@ jobs:
 
       - name: Health check — memory-server
         run: |
-          response=$(curl -sf --max-time 10 -k https://localhost/health)
+          response=$(curl -sf --max-time 10 -k https://localhost:8443/health)
           echo "Response: ${response}"
           echo "${response}" | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['status']=='ok', f'Unexpected: {d}'"
 
@@ -120,7 +129,7 @@ jobs:
 
       - name: API test — POST /v1/chat/completions (auth disabled)
         run: |
-          response=$(curl -sf --max-time 30 -k https://localhost/v1/chat/completions \
+          response=$(curl -sf --max-time 30 -k https://localhost:8443/v1/chat/completions \
             -H "Content-Type: application/json" \
             -d '{"model":"test","messages":[{"role":"user","content":"hello"}]}' \
             -o /dev/null -w "%{http_code}" || true)
@@ -134,14 +143,14 @@ jobs:
 
       - name: API test — POST /context (auth disabled)
         run: |
-          response=$(curl -s --max-time 10 -k https://localhost/context \
+          response=$(curl -s --max-time 10 -k https://localhost:8443/context \
             -H "Content-Type: application/json" \
             -d '{"query":"test query"}')
           echo "Response: ${response}"
           echo "${response}" | python3 -c "import sys,json; d=json.load(sys.stdin); assert 'context_string' in d, f'Unexpected: {d}'"
 
       - name: API test — GET /metrics (auth disabled)
-        run: curl -sf --max-time 10 -k https://localhost/metrics
+        run: curl -sf --max-time 10 -k https://localhost:8443/metrics
 
       - name: Show logs on failure
         if: failure()

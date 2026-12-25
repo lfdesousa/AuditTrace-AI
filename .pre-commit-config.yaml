@@ -13,12 +13,12 @@ repos:
         # break the byte identity they exist to prove.
         exclude: ^(docs/reference/|tests/fixtures/registry/)
       - id: check-yaml
-        exclude: ^(charts/|docker-compose\.ci-build\.yml$)
-      # The CI overlay uses the Compose `!override` tag, which the strict
-      # loader above cannot construct: syntax-only check for that one file.
+        exclude: ^(charts/|docker-compose\.ci-(build|ports)\.yml$)
+      # The CI overlays use the Compose `!override` tag, which the strict
+      # loader above cannot construct: syntax-only check for those two files.
       - id: check-yaml
         name: check yaml (compose merge tags, syntax only)
-        files: ^docker-compose\.ci-build\.yml$
+        files: ^docker-compose\.ci-(build|ports)\.yml$
         args: [--unsafe]
       - id: check-added-large-files
         # OpenAI's OpenAPI spec is ~2.5MB. Vendoring it is load-bearing
