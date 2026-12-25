@@ -1,7 +1,15 @@
-# CI-only build overlay — build the first-party memory-server image
-# locally instead of pulling the (possibly unpublished) release tag.
+# CI-only overlay. Two changes, both for the `compose-e2e` job only:
+# (1) build the first-party memory-server image locally instead of pulling
+# the (possibly unpublished) release tag; (2) publish Traefik on host 8443
+# instead of 443.
 #
-# Problem this fixes (2026-09-07 operator directive — "a release should
+# Change (2), 2026-12-25: from about 15:00Z something on the GitHub-hosted
+# runner held host 443 and the job failed with "failed to bind host port
+# 0.0.0.0:443/tcp: address already in use". Compose APPENDS `ports` lists
+# from an overlay, so the list is tagged `!override` (Compose 2.24+) to
+# replace the base list; 8080 is repeated to keep it.
+#
+# Problem change (1) fixes (2026-09-07 operator directive — "a release should
 # be deterministic; I won't merge a red PR"): `make release` bumps
 # `.env.ci` / the compose default AUDITTRACE_IMAGE_TAG to the NEW
 # version BEFORE `publish.yml` has run (that only fires on the tag
@@ -21,9 +29,9 @@
 #   * `docker compose up -d --build --wait` builds it locally from the
 #     prod Dockerfile instead
 #
-# Deliberately MINIMAL: adds ONLY `build:` (+ an explicit local `image:`
-# tag so the built image is addressable) to the base `memory-server`
-# service. It does NOT touch entrypoint, command, healthcheck, volumes,
+# Deliberately MINIMAL: on the base `memory-server` service it adds ONLY
+# `build:` (+ an explicit local `image:` tag so the built image is
+# addressable), and on `traefik` it replaces only `ports`. It does NOT touch entrypoint, command, healthcheck, volumes,
 # or env — contrast `docker-compose.dev.yml`, which ALSO swaps the
 # entrypoint to uvicorn `--reload` + bind-mounts /src (unusable for CI:
 # `--wait` needs the real prod healthcheck, not a dev reload loop).
@@ -44,3 +52,8 @@ services:
       context: .
       dockerfile: Dockerfile
     image: audittrace-memory-server:ci-build
+
+  traefik:
+    ports: !override
+      - "8443:443"
+      - "8080:8080"

@@ -32,6 +32,7 @@ from typing import Any
 
 import yaml
 
+from tests._compose_yaml import load_compose
 from tests.test_console_k3s_guards import _LINT_SECRETS, CHART_DIR, NAMESPACE, RELEASE
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -92,9 +93,7 @@ def _chart_keycloak_images() -> set[str]:
 def _compose_keycloak_images() -> set[str]:
     images: set[str] = set()
     for path in sorted(REPO_ROOT.glob("docker-compose*.yml")):
-        services = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get(
-            "services", {}
-        )
+        services = load_compose(path).get("services", {})
         for service in services.values():
             image = service.get("image", "")
             if "keycloak" in image:
