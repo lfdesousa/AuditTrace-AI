@@ -57,6 +57,15 @@ data:
     path "{{ .Values.vault.audittrace.kvMount }}/data/{{ .Values.vault.audittrace.pathPrefix }}/langfuse/*" {
       capabilities = ["read"]
     }
+    {{- if and .Values.webSearch.enabled (eq .Values.webSearch.provider "api") }}
+    # B6 WEB-SEARCH-AUDITED -- the paid search API's endpoint and key (keys `url` and
+    # `key`). Rendered only for provider=api, so scripts/setup-vault.sh (which writes the
+    # policy BETWEEN the deploy passes) must see provider=api in the pass before the
+    # template reads the path.
+    path "{{ .Values.vault.audittrace.kvMount }}/data/{{ .Values.vault.audittrace.pathPrefix }}/web_search/api" {
+      capabilities = ["read"]
+    }
+    {{- end }}
 
   keycloak.hcl: |
     # Keycloak reads its admin password + the postgres app-user creds

@@ -26,6 +26,13 @@
       }
     },
     {
+      "name": "audittrace:web_search",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
       "name": "audittrace:index",
       "protocol": "openid-connect",
       "attributes": {
@@ -643,6 +650,7 @@
         "memory:semantic:read"
       ],
       "optionalClientScopes": [
+        "audittrace:web_search",
         "audittrace:admin",
         "audittrace:assessment:ingest",
         "memory:episodic:write",
@@ -851,6 +859,7 @@
         "audittrace:query",
         "audittrace:context",
         "audittrace:audit",
+        "audittrace:web_search",
         "memory:episodic:read",
         "memory:procedural:read",
         "memory:conversational:read-own",
@@ -991,6 +1000,37 @@
       },
       "defaultClientScopes": [
         "audittrace:audit"
+      ],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "aud-audittrace-server",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "audittrace-server",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "description": "Token-exchange audience for the audited web search (B6 WEB-SEARCH-AUDITED). No flow of its own: its only DEFAULT scope is audittrace:web_search (bff/web_search_scopes.py), so an exchange to this audience grants exactly that and nothing else.",
+      "clientId": "audittrace-librechat-search",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "protocol": "openid-connect",
+      "attributes": {
+        "token-exchange.authorized-source-client": "audittrace-librechat-bff"
+      },
+      "defaultClientScopes": [
+        "audittrace:web_search"
       ],
       "optionalClientScopes": [],
       "protocolMappers": [

@@ -1,0 +1,111 @@
+{{- if and .Values.webSearch.enabled (eq .Values.webSearch.provider "searxng") .Values.webSearch.searxng.enabled }}
+# B6 WEB-SEARCH-AUDITED (spec section 12) -- the in-cluster SearXNG. Private to the memory
+# server (AuthorizationPolicy + NetworkPolicy); its egress is the three rules of the page
+# fetcher, and its Sidecar is REGISTRY_ONLY so only the engineHosts ServiceEntries resolve.
+# Image pinned by digest. Read-only root file system: the settings come from the ConfigMap,
+# and the paths the process writes (/tmp, /var/cache/searxng) are emptyDirs.
+# The runtime behaviour of this image under these restrictions is a live fact, measured at
+# acceptance, not here.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-searxng
+  labels:
+    {{- include "audittrace.labels" . | nindent 4 }}
+    app.kubernetes.io/component: searxng
+spec:
+  replicas: {{ .Values.webSearch.searxng.replicaCount }}
+  {{- with .Values.webSearch.searxng.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "audittrace.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: searxng
+  template:
+    metadata:
+      labels:
+        {{- include "audittrace.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: searxng
+      annotations:
+        checksum/settings: {{ include (print $.Template.BasePath "/web-search/configmap-searxng.yaml") . | sha256sum }}
+        checksum/engine-hosts: {{ .Values.webSearch.searxng.engineHosts | toJson | sha256sum }}
+        {{- if .Values.istio.enabled }}
+        sidecar.istio.io/inject: "true"
+        proxy.istio.io/config: '{"holdApplicationUntilProxyStarts": true}'
+        {{- else }}
+        sidecar.istio.io/inject: "false"
+        {{- end }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}-searxng
+      automountServiceAccountToken: false
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: searxng
+          image: "{{ .Values.webSearch.searxng.image.repository }}:{{ .Values.webSearch.searxng.image.tag }}@{{ .Values.webSearch.searxng.image.digest }}"
+          imagePullPolicy: {{ .Values.webSearch.searxng.image.pullPolicy }}
+          env:
+            - name: SEARXNG_SETTINGS_PATH
+              value: /etc/searxng/settings.yml
+            - name: SEARXNG_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-searxng
+                  key: secret-key
+          ports:
+            - name: http
+              containerPort: {{ .Values.webSearch.searxng.port }}
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            runAsNonRoot: true
+            runAsUser: {{ .Values.webSearch.searxng.runAsUser }}
+            seccompProfile:
+              type: RuntimeDefault
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.webSearch.searxng.resources | nindent 12 }}
+          volumeMounts:
+            - name: settings
+              mountPath: /etc/searxng
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: cache
+              mountPath: /var/cache/searxng
+      volumes:
+        - name: settings
+          configMap:
+            name: {{ .Release.Name }}-searxng
+        - name: tmp
+          emptyDir: {}
+        - name: cache
+          emptyDir: {}
+{{- end }}

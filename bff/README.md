@@ -185,3 +185,17 @@ sentence changes (`bff/images_refusals.py`: "This sign-in cannot generate images
 generation is temporarily unavailable"), and a refused call is recorded at the memory server
 as `route: "images"`. Roll the memory server out BEFORE the BFF: an older server answers 422
 to that record (the refusal row is lost, one WARNING, the answer is unchanged).
+
+## Web search route (B6 WEB-SEARCH-AUDITED)
+
+`POST /v1/web/search` is the image route's twin with its own scope: the same inbound
+validation, then a caller pre-check for `audittrace:web_search` ALONE (a sign-in without it
+is refused 403 before any exchange, naming web search and never chat), then an exchange for
+exactly that scope from its own audience (`AUDITTRACE_BFF_WEB_SEARCH_EXCHANGE_AUDIENCE`,
+default `audittrace-librechat-search`, a realm client whose only default scope is
+`audittrace:web_search`), then the body is proxied byte-identical to the memory server's
+`/v1/web/search` with the console ids (`X-Session-Id`, `X-AuditTrace-Message-Id`).
+
+The refusals are the chat catalogue's (`bff/web_search_refusals.py` words them), and a
+refused call is recorded at the memory server as `route: "web_search"`. Roll the memory
+server out BEFORE the BFF, as for the image route.

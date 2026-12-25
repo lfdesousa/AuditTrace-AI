@@ -263,6 +263,30 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- if .Values.webSearch.enabled }}
+            # B6 WEB-SEARCH-AUDITED: the audited POST /v1/web/search route. Rendered only
+            # when webSearch.enabled; absent, the server answers 501 web_search_not_configured.
+            # NOTHING here names a page host, allows plain http or points at a read policy:
+            # what a page fetch may read is the read-policy file in object storage, and the
+            # pages are read by the fetcher workload, never by this pod. The paid API's
+            # endpoint and key arrive from Vault (the env file), never as a value.
+            - name: AUDITTRACE_WEB_SEARCH_PROVIDER
+              value: {{ .Values.webSearch.provider | quote }}
+            {{- if and (eq .Values.webSearch.provider "searxng") (or .Values.webSearch.searxng.url .Values.webSearch.searxng.enabled) }}
+            - name: AUDITTRACE_WEB_SEARCH_SEARXNG_URL
+              {{- if .Values.webSearch.searxng.url }}
+              value: {{ .Values.webSearch.searxng.url | quote }}
+              {{- else }}
+              value: "http://{{ .Release.Name }}-searxng:{{ .Values.webSearch.searxng.port }}"
+              {{- end }}
+            {{- end }}
+            {{- if eq .Values.webSearch.provider "searxng" }}
+            - name: AUDITTRACE_WEB_SEARCH_ENGINES
+              value: {{ include "audittrace.webSearch.engineNames" . | quote }}
+            {{- end }}
+            - name: AUDITTRACE_WEB_SEARCH_FETCHER_URL
+              value: "http://{{ .Release.Name }}-web-fetcher:{{ .Values.webSearch.fetcher.port }}"
+            {{- end }}
             - name: AUDITTRACE_OTLP_ENDPOINT
               value: "http://{{ .Release.Name }}-otel-collector:4318"
             # AUDITTRACE_LANGFUSE_HOST is rendered only when

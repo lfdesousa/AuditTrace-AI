@@ -34,7 +34,8 @@ SEED = "console-evidence migration 041 client_message_id + recall_matches"
 REVISION = "12128bc04e08"
 DOWN = "ae606b421cf9"
 # IMAGES-AUDITED: migration 042 (``output_media``) sits on 041 and is the head.
-HEAD = "540bf1e591bf"
+HEAD = "540bf1e591bf"  # 042, the parent of the head since B6
+NEW_HEAD = "40953f3f6624"  # 043_add_interactions_web_search.py (B6 WEB-SEARCH-AUDITED)
 
 
 def _cfg() -> Config:
@@ -49,7 +50,9 @@ def test_the_revision_id_is_the_a1_b4_method_over_the_seed() -> None:
 
 def test_single_head_and_041_identity() -> None:
     script = ScriptDirectory.from_config(_cfg())
-    assert script.get_heads() == [HEAD]
+    assert script.get_heads() == [NEW_HEAD]
+    newest = script.get_revision(NEW_HEAD)
+    assert newest is not None and newest.down_revision == HEAD
     head = script.get_revision(HEAD)
     assert head is not None and head.down_revision == REVISION
     module = importlib.import_module(MODULE)
@@ -76,7 +79,7 @@ def test_a_second_child_of_the_040_head_is_a_second_head(tmp_path: Path) -> None
     cfg.set_main_option("script_location", str(versions.parent))
     cfg.set_main_option("version_locations", str(script_dir))
     assert sorted(ScriptDirectory.from_config(cfg).get_heads()) == sorted(
-        [HEAD, "aaaaaaaaaaaa"]
+        [NEW_HEAD, "aaaaaaaaaaaa"]
     )
 
 

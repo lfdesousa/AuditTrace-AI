@@ -5346,6 +5346,11 @@ class TestLibrechatConsoleClient:
             # memory:tool_favorites:read-own above. No write
             # counterpart exists yet (WU-2).
             "memory:acl:read-own",
+            # B6 WEB-SEARCH-AUDITED — the audited web search's own scope
+            # (POST /v1/web/search). DEFAULT: the console's pre-check refuses a
+            # caller without it before any exchange. Held by this client and by
+            # the search exchange audience only, never by SC-09.
+            "audittrace:web_search",
             # M3-WU-3b (D3) — standard OIDC scopes the LibreChat console
             # needs for its own identity claims (LibreChat's
             # OPENID_SCOPE="openid profile email offline_access").

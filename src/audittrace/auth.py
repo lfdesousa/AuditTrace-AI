@@ -82,6 +82,11 @@ ALL_SCOPES: dict[str, str] = {
         "user-facing clients; never granted by default."
     ),
     "audittrace:index": "Trigger semantic-store reindex (legacy dev client)",
+    "audittrace:web_search": (
+        "Run a web search through the audit trail (POST /v1/web/search, B6). Held by "
+        "the console client and the search exchange audience only; never by the "
+        "restricted verification client (SC-09)."
+    ),
     "memory:episodic:read": "Read episodic-layer (ADR-style) documents",
     "memory:episodic:write": "Create/update/delete episodic-layer documents",
     "memory:procedural:read": "Read procedural-layer (SKILL-style) documents",

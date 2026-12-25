@@ -1,0 +1,19 @@
+{{- if .Values.webSearch.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-web-fetcher
+  labels:
+    {{- include "audittrace.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web-fetcher
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.webSearch.fetcher.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "audittrace.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: web-fetcher
+{{- end }}

@@ -1,0 +1,41 @@
+meta {
+  name: PUT /system/web-search/read-policy (invalid document)
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/system/web-search/read-policy
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "schema": 1,
+    "read_pages": true,
+    "hosts": ["Not A Host", "*"]
+  }
+}
+
+tests {
+  test("exactly 400 with web_search_policy_invalid, nothing stored", function() {
+    expect(res.getStatus()).to.equal(400);
+    const body = res.getBody();
+    expect(body.error.code).to.equal("web_search_policy_invalid");
+    expect(body.error.type).to.equal("invalid_request_error");
+    expect(body.error.param).to.equal("body");
+    expect(body.error.status).to.equal(400);
+  });
+}
+
+docs {
+  B6 WU-L. Needs `audittrace:admin`, which needs BOTH `AUDITTRACE_EXTRA_SCOPES="audittrace:admin" scripts/audittrace-login` AND the realm role `audittrace-admin` on the user: without the role Keycloak issues a token without the scope and the PUT answers 403. A document the schema refuses (an upper case name with spaces mixed with `*`) is
+  exactly 400 `web_search_policy_invalid`, leaves one failed `policy_change` row and stores
+  nothing: the policy in force is unchanged. Run it after 03 and read the policy again
+  (a later search row's `policy.sha256` still equals 03's `sha256`).
+}

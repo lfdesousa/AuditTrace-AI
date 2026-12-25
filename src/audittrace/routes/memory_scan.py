@@ -82,6 +82,12 @@ EVENT_CLASS_ACL_AUTHZ = "acl_authz"
 # (success and every refusal), written by ``routes/images.py``. Same four sites as
 # ``acl_authz`` above.
 EVENT_CLASS_IMAGE_GEN = "image_gen"
+# "web_search" and "policy_change" — B6 WEB-SEARCH-AUDITED: every call of
+# ``POST /v1/web/search`` (success and every refusal) and every write of the web-search
+# read policy, written by ``routes/web_search.py`` and ``routes/web_search_policy.py``.
+# Named constants, imported by both routes; the literals are written here only.
+EVENT_CLASS_WEB_SEARCH = "web_search"
+EVENT_CLASS_POLICY_CHANGE = "policy_change"
 
 _EVENT_CLASS_VALUES: frozenset[str] = frozenset(
     {
@@ -91,6 +97,8 @@ _EVENT_CLASS_VALUES: frozenset[str] = frozenset(
         "memory_access",
         EVENT_CLASS_ACL_AUTHZ,
         EVENT_CLASS_IMAGE_GEN,
+        EVENT_CLASS_WEB_SEARCH,
+        EVENT_CLASS_POLICY_CHANGE,
     }
 )
 
@@ -99,4 +107,6 @@ __all__ = [
     "_SCAN_STATUS_CODES",
     "EVENT_CLASS_ACL_AUTHZ",
     "EVENT_CLASS_IMAGE_GEN",
+    "EVENT_CLASS_POLICY_CHANGE",
+    "EVENT_CLASS_WEB_SEARCH",
 ]

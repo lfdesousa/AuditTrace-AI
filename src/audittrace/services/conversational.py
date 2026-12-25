@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from audittrace.db.models import InteractionRecord, SessionRecord
 from audittrace.identity import UserContext
 from audittrace.logging_config import log_call
+from audittrace.services.web_search import session_view
 
 logger = logging.getLogger(__name__)
 
@@ -172,12 +173,18 @@ class PostgresConversationalService(ConversationalService):
                         continue
                     by_session.setdefault(row.session_id, []).append(row)
                 for sid, last_ts in ((e.session_id, e.last_ts) for e in eligible):
-                    turns = by_session.get(sid) or []
-                    if not turns:
+                    every = by_session.get(sid) or []
+                    if not every:
                         continue
-                    first_q = (turns[0].question or "")[:200]
-                    last_a = (turns[-1].answer or "")[:400]
-                    summary = f"Q: {first_q}\n\nA: {last_a}"
+                    # A web search turn is NOT a conversation turn: its answer is page
+                    # text (untrusted data), so the draft is built from the others.
+                    turns = [t for t in every if not session_view.is_search(t)]
+                    if turns:
+                        first_q = (turns[0].question or "")[:200]
+                        last_a = (turns[-1].answer or "")[:400]
+                        summary = f"Q: {first_q}\n\nA: {last_a}"
+                    else:
+                        summary = "Web search only; see the listed searches."
                     synthetic.append(
                         {
                             "id": sid,
@@ -192,7 +199,36 @@ class PostgresConversationalService(ConversationalService):
             # chronologically, so ``date desc`` is correct for both shapes.
             combined = real + synthetic
             combined.sort(key=lambda d: d.get("date") or "", reverse=True)
-            return combined[:n]
+            kept = combined[:n]
+            return await self._with_searches(session, user_context, project, kept)
+
+    async def _with_searches(
+        self,
+        session: AsyncSession,
+        user_context: UserContext,
+        project: str,
+        sessions: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Every listed session (draft or summarised) gains its stored web searches."""
+        if not sessions:
+            return sessions
+        found = (
+            (
+                await session.execute(
+                    select(InteractionRecord)
+                    .filter(InteractionRecord.project == project)
+                    .filter(InteractionRecord.user_id == user_context.user_id)
+                    .filter(
+                        InteractionRecord.session_id.in_([s["id"] for s in sessions])
+                    )
+                    .filter(InteractionRecord.web_search.isnot(None))
+                    .filter(InteractionRecord.event_class == "web_search")
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return session_view.attach_searches(sessions, found)
 
     @log_call(logger=logger)
     async def save_session(

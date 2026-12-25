@@ -23,6 +23,7 @@ FIXTURE_V2 = FIXTURES / "console_evidence_v2.json"
 FIXTURE_V3 = FIXTURES / "console_evidence_v3.json"
 FIXTURE_V3_IMAGE = FIXTURES / "console_evidence_v3_image.json"
 FIXTURE_V4 = FIXTURES / "console_evidence_v4_image_output.json"
+FIXTURE_V5 = FIXTURES / "console_evidence_v5_web_search.json"
 AUDIT_SCOPE = "audittrace:audit"
 
 

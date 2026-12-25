@@ -1,0 +1,35 @@
+{{- /*
+  B6 WEB-SEARCH-AUDITED -- one ServiceEntry per PROVIDER host (the SearXNG engines, or the
+  paid API's host), published to this namespace only, port 443 TLS. Never a wildcard
+  (webSearch.* validation, audittrace.webSearch.validate) and never a page host: what a
+  page fetch may read is the read-policy file, reached through the fetcher's own egress.
+*/ -}}
+{{- if and .Values.webSearch.enabled .Values.istio.enabled }}
+{{- $hosts := list }}
+{{- if and (eq .Values.webSearch.provider "searxng") .Values.webSearch.searxng.enabled }}
+{{- $hosts = .Values.webSearch.searxng.engineHosts }}
+{{- else if eq .Values.webSearch.provider "api" }}
+{{- $hosts = list .Values.webSearch.api.host }}
+{{- end }}
+{{- range $hosts }}
+---
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: {{ $.Release.Name }}-web-search-{{ . | replace "." "-" }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "audittrace.labels" $ | nindent 4 }}
+spec:
+  hosts:
+    - {{ . | quote }}
+  exportTo:
+    - "."
+  location: MESH_EXTERNAL
+  resolution: DNS
+  ports:
+    - number: 443
+      name: https
+      protocol: TLS
+{{- end }}
+{{- end }}
