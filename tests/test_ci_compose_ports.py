@@ -17,6 +17,7 @@ import pytest
 import yaml
 
 from tests._compose_yaml import Tagged, load_compose, merged_ports
+from tests._hermetic_env import hermetic_env
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BASE_COMPOSE = REPO_ROOT / "docker-compose.yml"
@@ -97,11 +98,15 @@ def test_port_diagnostic_never_fails_the_job(tmp_path: Path, fake_sudo: str) -> 
     script = _job()["steps"][_step_index("ss -ltnp")]["run"]
     result = subprocess.run(
         ["bash", "-e", "-c", script],
-        env={"PATH": f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin"},
+        # hermetic_env keeps the suite's shim dir first; the fake sudo is next.
+        env=hermetic_env(
+            base={"PATH": os.pathsep.join([str(tmp_path), "/usr/bin", "/bin"])}
+        ),
         capture_output=True,
         text=True,
         check=False,
     )
     assert result.returncode == 0, result.stderr
     if "echo" in fake_sudo:
+        # Also proves the fake sudo is the one that ran.
         assert "sport = :443" in result.stdout and "sport = :8443" in result.stdout
