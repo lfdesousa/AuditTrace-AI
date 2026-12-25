@@ -7,7 +7,11 @@ from typing import Any
 
 from audittrace.config import get_settings
 from audittrace.services.evidence.integrity_view import integrity_block
-from audittrace.services.evidence.visibility import answer_visibility, sources_block
+from audittrace.services.evidence.visibility import (
+    answer_visibility,
+    is_cache_hit_summary,
+    sources_block,
+)
 
 CONTRACT = "audittrace.evidence.v1"
 
@@ -103,6 +107,9 @@ def evidence_document(
     stays the newest row (compatibility). ``None`` serves the one row alone.
     """
     tool_calls = [tool_call_view(tc) for tc in tool_call_rows]
+    cache_hit_ids = frozenset(
+        tc.id for tc in tool_call_rows if is_cache_hit_summary(tc.result_summary)
+    )
     served = [row] if rows is None else rows
     return {
         "contract": CONTRACT,
@@ -110,7 +117,7 @@ def evidence_document(
         "interaction": interaction_view(row),
         "integrity": integrity_block(row),
         "tool_calls": tool_calls,
-        "sources": sources_block(tool_calls),
+        "sources": sources_block(tool_calls, cache_hit_ids),
         "visibility": {
             "answer": answer_visibility(
                 owner_is_caller=row.user_id == caller_id,

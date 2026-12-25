@@ -86,7 +86,10 @@ from __future__ import annotations
 
 import logging
 import re
+from contextvars import ContextVar
 from typing import Any
+
+from langchain_core.documents import Document
 
 from audittrace.dependencies import (
     get_conversational_service,
@@ -97,6 +100,7 @@ from audittrace.dependencies import (
     get_session_memory_service,
 )
 from audittrace.identity import UserContext
+from audittrace.services.memory_keys import unprefixed_id
 from audittrace.services.memory_tombstone import any_hidden
 from audittrace.services.recall_telemetry import emit_recall_telemetry
 from audittrace.services.semantic import MAX_RECALL_WINDOW, SearchPage
@@ -357,6 +361,57 @@ def _recall_identity_fields(metadata: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ── WU-B: what the recall consulted, beside the result (never inside it) ────
+# The audit row needs each match's tier and whether the caller owns it; the
+# model-visible result (also the cache value and the span) must not change. So the
+# three vector recall handlers publish them on a request-scoped sidecar which the
+# tool loop consumes right after ``invoke_tool``. Every write REBINDS the variable
+# (never mutates a shared object), so concurrent turns cannot see each other.
+
+#: Sidecar value when a handler could not read the match metadata.
+SIDECAR_FAILED = "failed"
+
+recall_match_sidecar: ContextVar[list[dict[str, Any]] | str | None] = ContextVar(
+    "recall_match_sidecar", default=None
+)
+
+
+def publish_match_sidecar(entries: list[dict[str, Any]]) -> None:
+    recall_match_sidecar.set(list(entries))
+
+
+def consume_match_sidecar() -> list[dict[str, Any]] | str | None:
+    """Return the published value and clear it."""
+    value = recall_match_sidecar.get()
+    recall_match_sidecar.set(None)
+    return value
+
+
+def _sidecar_entry(document: Document, user_context: UserContext) -> dict[str, Any]:
+    """Position-aligned with the result's match. The owner's id is used here
+    and never leaves this function. ``id`` is the result's own (the join key);
+    ``logical_id`` is what the audit row stores."""
+    match_id = _recall_identity_fields(document.metadata)["id"]
+    owner = document.metadata.get("user_id")
+    return {
+        "id": match_id,
+        "logical_id": unprefixed_id(match_id, owner),
+        "tier": document.metadata.get("tier"),
+        "owner_is_caller": owner == user_context.user_id,
+    }
+
+
+def _publish_page_matches(page: SearchPage, user_context: UserContext) -> None:
+    """Capture is audit-side: a fault here is logged and never fails the recall."""
+    try:
+        entries = [_sidecar_entry(d, user_context) for d in page.matches]
+    except Exception:
+        logger.exception("recall source capture failed while reading match metadata")
+        recall_match_sidecar.set(SIDECAR_FAILED)
+        return
+    publish_match_sidecar(entries)
+
+
 # ───────────────────────────── recall_decisions ─────────────────────────────
 
 
@@ -476,6 +531,7 @@ async def recall_decisions(
         ],
         **_page_fields(page),
     }
+    _publish_page_matches(page, user_context)
     # SPEC #374 (reshaped 2026-08-18): always evaluate — the enrichment
     # fires on a query-matched UN-INDEXED doc, independent of the recall
     # result (ChromaDB ANN never returns empty, so the old
@@ -602,6 +658,7 @@ async def recall_skills(
         ],
         **_page_fields(page),
     }
+    _publish_page_matches(page, user_context)
     # SPEC #374 (reshaped 2026-08-18): always evaluate — the enrichment
     # fires on a query-matched UN-INDEXED doc, independent of the recall
     # result (ChromaDB ANN never returns empty, so the old
@@ -970,6 +1027,7 @@ async def recall_semantic(
         ],
         **_page_fields(page),
     }
+    _publish_page_matches(page, user_context)
     # SPEC #374 (reshaped 2026-08-18): always evaluate — the enrichment
     # fires on a query-matched UN-INDEXED doc, independent of the recall
     # result (ChromaDB ANN never returns empty, so the old

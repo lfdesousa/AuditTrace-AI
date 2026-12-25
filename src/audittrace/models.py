@@ -393,6 +393,8 @@ class ToolCallListItem(BaseModel):
     started_at: str | None = None
     duration_ms: int | None = None
     granted_scope: str
+    recall_matches: list[dict[str, Any]] | None = None
+    recall_matches_truncated: bool | None = None
 
 
 class ToolCallListResponse(BaseModel):

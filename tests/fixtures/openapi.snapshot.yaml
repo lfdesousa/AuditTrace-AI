@@ -2516,6 +2516,19 @@ components:
         interaction_id:
           title: Interaction Id
           type: integer
+        recall_matches:
+          anyOf:
+          - items:
+              additionalProperties: true
+              type: object
+            type: array
+          - type: 'null'
+          title: Recall Matches
+        recall_matches_truncated:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Recall Matches Truncated
         result_summary:
           anyOf:
           - type: string

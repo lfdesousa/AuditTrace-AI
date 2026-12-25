@@ -50,7 +50,12 @@ from audittrace.media.redaction import redact_media_payloads
 from audittrace.routes import _upstream_errors as upstream_errors
 from audittrace.routes._llama_client import LLAMA_HTTPX_LIMITS, llama_auth_headers
 from audittrace.routes._model_route import upstream_host
+from audittrace.routes._recall_capture import (
+    capture_recall_matches,
+    with_short_source_refs,
+)
 from audittrace.tools import get_tool_by_name, invoke_tool
+from audittrace.tools.memory_handlers import consume_match_sidecar
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +124,10 @@ class PendingToolCall:
     args_digest: str | None = None
     result_digest: str | None = None
     source_refs: list[str] = field(default_factory=list)
+    # CONSOLE-AUDIT-EVIDENCE WU-B (migration 041), persisted. ``None`` = not
+    # captured; see ``routes/_recall_capture.py``.
+    recall_matches: list[dict[str, Any]] | None = None
+    recall_matches_truncated: bool | None = None
 
 
 # ─────────────────────── Tool-call extraction helpers ──────────────────────
@@ -778,6 +787,8 @@ async def _execute_memory_tool(
             cache_error: str | None = None
             cache_summary: str | None = None
             cache_source_refs: list[str] = []
+            cache_matches: list[dict[str, Any]] | None = None
+            cache_truncated: bool | None = None
             if "error" in result:
                 cache_error = str(result.get("error"))
                 span.set_status(trace.StatusCode.ERROR, cache_error)
@@ -786,7 +797,15 @@ async def _execute_memory_tool(
                 # 1000-char audit truncation below (M3-SOURCES-TRAILER-
                 # TRUNCATION-FIX) — the trailer reads this structural
                 # field, never the truncated JSON string.
-                cache_source_refs = _source_refs_from_result(result)
+                cache_source_refs = _source_refs_from_result(
+                    with_short_source_refs(
+                        tool_name, result, None, user_context.user_id
+                    )
+                )
+                # No handler ran, so there is no sidecar: tier unknown.
+                cache_matches, cache_truncated = capture_recall_matches(
+                    tool_name, result, None, user_context.user_id
+                )
                 cache_summary = json.dumps({"cache_hit": True, **result})[:1000]
             pending.append(
                 PendingToolCall(
@@ -800,13 +819,18 @@ async def _execute_memory_tool(
                     duration_ms=duration_ms,
                     granted_scope=tool.required_scope,
                     source_refs=cache_source_refs,
+                    recall_matches=cache_matches,
+                    recall_matches_truncated=cache_truncated,
                 )
             )
             return
 
+        sidecar = consume_match_sidecar()
         error_text: str | None = None
         summary: str | None = None
         source_refs: list[str] = []
+        recall_matches: list[dict[str, Any]] | None = None
+        recall_truncated: bool | None = None
         if "error" in result:
             error_text = str(result.get("error"))
             span.set_status(trace.StatusCode.ERROR, error_text)
@@ -815,7 +839,12 @@ async def _execute_memory_tool(
             # audit truncation (M3-SOURCES-TRAILER-TRUNCATION-FIX) — the
             # trailer reads this structural field, never the truncated
             # JSON string.
-            source_refs = _source_refs_from_result(result)
+            source_refs = _source_refs_from_result(
+                with_short_source_refs(tool_name, result, sidecar, user_context.user_id)
+            )
+            recall_matches, recall_truncated = capture_recall_matches(
+                tool_name, result, sidecar, user_context.user_id
+            )
             # Truncated JSON summary for the audit row so the column stays
             # bounded even on huge result sets.
             summary = json.dumps(result)[:1000]
@@ -840,6 +869,8 @@ async def _execute_memory_tool(
                 duration_ms=duration_ms,
                 granted_scope=tool.required_scope,
                 source_refs=source_refs,
+                recall_matches=recall_matches,
+                recall_matches_truncated=recall_truncated,
             )
         )
 

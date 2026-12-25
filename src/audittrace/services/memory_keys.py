@@ -214,6 +214,14 @@ def logical_id(physical: str, owner: str | None) -> str:
     return physical
 
 
+def unprefixed_id(physical: str, owner: str | None) -> str:
+    """``physical`` without ANY leading ``{owner}__``: a promoted document carries
+    the prefix twice. For audit display only, never a storage address."""
+    while (shorter := logical_id(physical, owner)) != physical:
+        physical = shorter
+    return physical
+
+
 def deleted_key_candidates(
     collection: str, chunk_id: str, owner: str | None
 ) -> set[str]:

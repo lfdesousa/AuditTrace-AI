@@ -251,8 +251,10 @@ class ToolCall(Base):
     # Migration 041 (CONSOLE-AUDIT-EVIDENCE). NULL = not captured (rows before the
     # sources work unit, no recall, an errored call); ``[]`` = captured, zero matches.
     # The flag is NULL exactly when the list is NULL, a boolean otherwise (ADDENDUM-A4).
+    # ``none_as_null``: "not captured" is SQL NULL, never the JSON literal
+    # ``null``, so it stays paired with the flag below.
     recall_matches: Mapped[list[dict[str, Any]] | None] = mapped_column(
-        JSON, nullable=True
+        JSON(none_as_null=True), nullable=True
     )
     recall_matches_truncated: Mapped[bool | None] = mapped_column(
         Boolean, nullable=True

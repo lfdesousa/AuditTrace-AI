@@ -14,6 +14,14 @@ from typing import Any
 OPERATOR_MANAGED = "operator-managed"
 SERVICE_PURPOSE = "session summarisation"
 _GRANT_BASIS = "BYPASSRLS + GRANT SELECT ON public.interactions"
+_TIER_BASIS = "recall-metadata:tier"
+_CACHE_HIT_BASIS = "unavailable:cache-hit"
+#: How the tool loop opens the ``result_summary`` of a cache-served call (ADR-060).
+_CACHE_HIT_SUMMARY_PREFIX = '{"cache_hit": true'
+
+
+def is_cache_hit_summary(result_summary: str | None) -> bool:
+    return (result_summary or "").startswith(_CACHE_HIT_SUMMARY_PREFIX)
 
 
 def service_readers(raw: str) -> list[dict[str, str]]:
@@ -43,11 +51,13 @@ def answer_visibility(*, owner_is_caller: bool, readers_raw: str) -> dict[str, A
     }
 
 
-def sources_block(tool_calls: list[dict[str, Any]]) -> dict[str, Any]:
+def sources_block(
+    tool_calls: list[dict[str, Any]], cache_hit_ids: frozenset[str]
+) -> dict[str, Any]:
     """``recorded`` iff at least one tool call has a non-null ``recall_matches``
     (``null`` = not captured, ``[]`` = captured with zero matches), else
     ``not_recorded`` with no items: never an empty list that reads as "checked, found
-    nothing"."""
+    nothing". A match of a cache-served call has no tier: its basis says why."""
     captured = [tc for tc in tool_calls if tc["recall_matches"] is not None]
     if not captured:
         return {"status": "not_recorded", "items": []}
@@ -61,7 +71,7 @@ def sources_block(tool_calls: list[dict[str, Any]]) -> dict[str, Any]:
             "visibility": {
                 "tier": match.get("tier"),
                 "owner_is_caller": match.get("owner_is_caller"),
-                "basis": "recall-metadata:tier",
+                "basis": _CACHE_HIT_BASIS if tc["id"] in cache_hit_ids else _TIER_BASIS,
             },
         }
         for tc in captured
