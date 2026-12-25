@@ -104,7 +104,9 @@ in try/except blocks that call `_persist_interaction` with `status="failed"`,
 the appropriate `failure_class`, and `error_detail` before returning the
 error response. The `interactions` table (migration 007) carries `status`
 (default `"success"`), `failure_class`, `error_detail`, and `duration_ms`
-columns with an index on `status` for failure queries.
+columns with an index on `status` for failure queries. A third value,
+`pending`, is written only by the write-ahead intent row of a memory removal
+(ADR-029); it is not a failure and not a success.
 
 ### SSE error frames
 

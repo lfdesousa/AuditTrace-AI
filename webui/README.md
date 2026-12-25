@@ -60,6 +60,33 @@ deliberately *minimal* — it is not LibreChat in disguise.
   state; New / Edit / Delete (soft) actions on each row. Buttons
   disable when the JWT lacks `memory:<layer>:write` so the operator
   sees the scope gate before clicking.
+- **Semantic tab counter and defaults.** The Collection field starts empty, so the list
+  shows every collection you may read; type a name to filter, and the New form opens on that
+  name (or on `decisions` when the field is blank). The counter reads `<page length> of
+  <total> item(s)` from the same list response; it reads `<page length> item(s)` when the
+  response carries no total. The list is one request with no paging.
+- On the Semantic tab the total in the counter ("100 of 340 item(s)") is a floor, not an exact count, when ChromaDB holds more rows without a manifest entry than the server's discovery read returns.
+- **Tier switch and tier chips** (Memory tab). A tier chip (`corpus`, `private`) marks each
+  list row that reports a tier. On the Semantic layer a New document can be saved straight to
+  the shared corpus with the switch in the form; it is disabled, with the reason written
+  beside it, on the file layers, on an edit (an edit keeps the stored tier) and when the
+  token carries no `memory:corpus:<collection>:write` scope.
+- **Upload, index, publish** (Memory tab). A PDF is quarantined and scanned (HTTP 202); a
+  markdown note is stored at once in your private tier. Each stored document has
+  **Index (private)** and **Publish to shared corpus** buttons, which call
+  `POST /memory/index?file=<key>` with and without `&promote=corpus`. The result chip shows
+  the server's `status`, the `tier` it wrote and the chunk count, or the server's refusal
+  text (a 403 names the missing scope). A PDF is publishable only at `scanned_clean`; until
+  then the buttons are disabled and read "scan pending". A publish whose answer does not
+  say `tier corpus` is shown as a failure.
+- **Hosted mode.** Served from any host other than `localhost`, `127.0.0.1` or `[::1]` (the
+  page behind the front door at `/curator/`), the page fills the issuer
+  (`<origin>/realms/audittrace`), the API base (`<origin>`) and the redirect URI
+  (`<origin>/curator/`) from its own origin, uses the client `audittrace-curator`, asks only
+  for the scopes that client holds (no chat scope), never renders the raw token and hides
+  the Chat tab when the token has no `audittrace:query`. Every server- or user-supplied
+  string is escaped before it reaches the page; a caught error shows the server's `detail`
+  and goes to the browser console, and nothing diagnostic is written to storage.
 - **Signature audit chips** (Memory tab → episodic / procedural /
   semantic) — each row carries a coloured `signature_status` chip
   per the 10-class taxonomy (ADR-052 §1 + ADR-054 §1 + #460). At a glance:
@@ -71,16 +98,45 @@ deliberately *minimal* — it is not LibreChat in disguise.
   readiness — the audit signal needs to be visible in the UI, not
   just in `psql` queries.
 
+## Removing a wrongly published document
+
+There is no remove button and no new route. A curator who published the wrong document asks
+an operator, who uses existing public routes with a properly scoped token:
+
+1. **Find the publish.** Read the audit rows of the publish (a token with `audittrace:audit`;
+   the Bruno `audit/` requests). The row carries the curator's `sub`, `tier=corpus`, the key
+   and the collection; a refused publish is there too, with `outcome=failed`.
+2. **Remove it.** `DELETE /memory/semantic/{collection}/{document_id}` (Bruno
+   `memory/semantic/05-delete.bru`) with `memory:semantic:write` and the corpus write scope
+   of that collection. A soft delete tombstones the whole document; `?hard=true` needs
+   `audittrace:admin`.
+3. **Confirm by recall.** Ask the chat, or the recall request of the Bruno collection, for a
+   sentence unique to the document: it must no longer be cited.
+4. **Nothing else moves.** The curator's private source object is untouched and still reads.
+
+This route removing a published document is read from the code, not yet exercised live; the
+live leg that proves it is L13 of the spec.
+
 ## Trust model + scope
 
-- **Localhost-only.** `serve.py` binds 127.0.0.1, never `0.0.0.0`.
-  The page is for the operator running the live-evidence test, not
-  for LAN users.
-- **No service worker. No persistence beyond sessionStorage.** Closing
-  the tab clears the token.
+- **Two ways to run it.** Locally, `serve.py` binds 127.0.0.1, never
+  `0.0.0.0`; the page is for the operator running the live-evidence
+  test, not for LAN users. Hosted (any other origin: the page served
+  behind the front door at `/curator/`), the page is same-origin with
+  Keycloak and the API, uses the `audittrace-curator` client, and never
+  renders the raw access token (the Access token textarea is hidden and
+  not filled; the decoded claims stay visible). Nothing else about the
+  trust model differs between the two.
+- **Storage: `localStorage`, not `sessionStorage`.** The page keeps four
+  keys under the `audittrace-webui:` prefix: `access_token`, `cfg`,
+  `oidc_state` and `pkce_verifier`. They survive a tab close and a reload
+  (the OIDC redirect needs that), so the access token stays in the
+  browser until it expires (the page drops an expired token at start-up)
+  or you press "Clear session". There is no refresh token, no cookie and
+  no service worker, and nothing diagnostic is written to storage.
 - **No build step. No external CDN.** Everything inline. Audit-friendly.
 - **Default `state` + PKCE.** The page rejects code returns whose
-  `state` doesn't match what was put in `sessionStorage`.
+  `state` doesn't match what was put in `localStorage` before the redirect.
 
 The redirect URI `http://localhost:8765/*` MUST be registered on the
 `audittrace-webui` client. The Keycloak realm JSON

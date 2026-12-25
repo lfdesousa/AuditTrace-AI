@@ -2661,6 +2661,10 @@ components:
             memory:conversations:write: Create/update/delete your own conversations + messages in the console-conversations
               store (WU-1, MongoDB-elimination EPIC). Grants no access to another user's conversations or messages (RLS-enforced)
               and no access to any other memory layer.
+            memory:corpus:ai_research_papers:read: Read the shared-corpus ``ai_research_papers`` collection (Layer 5, ADR-062
+              §4) — indexed PDFs; distinct from the per-user memory:semantic:read.
+            memory:corpus:ai_research_papers:write: Create/update/delete documents in the shared-corpus ``ai_research_papers``
+              collection (Layer 5, ADR-062 §4). Operator/curator-tier; never granted by default.
             memory:corpus:decisions:read: Read the shared-corpus ``decisions`` collection (Layer 5, ADR-062 §4) — distinct
               from the per-user memory:semantic:read.
             memory:corpus:decisions:write: Create/update/delete documents in the shared-corpus ``decisions`` collection (Layer
@@ -4877,8 +4881,10 @@ paths:
           - type: 'null'
           description: ISO-8601 timestamp. Only rows with timestamp >= since are returned.
           title: Since
-      - description: 'Filter by status: ''success'' or ''failed'' (migration 007 / ADR-033). Use ''failed'' to enumerate rows
-          where the chat path errored out.'
+      - description: 'Filter by status: ''success'', ''failed'' or ''pending'' (migration 007 / ADR-033 / ADR-029). Use ''failed''
+          to enumerate rows where the chat path or a memory operation errored. ''pending'' is the write-ahead intent row of
+          a memory removal (event_class=memory_access): it says only that a removal was started; the outcome is a separate
+          ''success'' or ''failed'' row.'
         in: query
         name: status
         required: false
@@ -4886,8 +4892,10 @@ paths:
           anyOf:
           - type: string
           - type: 'null'
-          description: 'Filter by status: ''success'' or ''failed'' (migration 007 / ADR-033). Use ''failed'' to enumerate
-            rows where the chat path errored out.'
+          description: 'Filter by status: ''success'', ''failed'' or ''pending'' (migration 007 / ADR-033 / ADR-029). Use
+            ''failed'' to enumerate rows where the chat path or a memory operation errored. ''pending'' is the write-ahead
+            intent row of a memory removal (event_class=memory_access): it says only that a removal was started; the outcome
+            is a separate ''success'' or ''failed'' row.'
           title: Status
       - description: 'Filter by event_class: ''interaction'' | ''security'' | ''assessment'' | ''memory_access'' | ''acl_authz''
           | ''image_gen'' | ''web_search'' | ''policy_change'' (ADR-048 / ADR-058 / ADR-062 §5 / the Sovereign Authorization
@@ -5651,6 +5659,20 @@ paths:
             have produced. Default ``false`` performs the full write.'
           title: Dry Run
           type: boolean
+      - description: 'Curator publish (WEBUI-CURATOR-TOOL R2). ``corpus`` is the only accepted value: the caller''s OWN private
+          object named by ``file`` is read from the private bucket and written to the shared corpus. Needs ``memory:corpus:<collection>:write``
+          for the target collection (403 otherwise). The response names the tier written.'
+        in: query
+        name: promote
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: 'Curator publish (WEBUI-CURATOR-TOOL R2). ``corpus`` is the only accepted value: the caller''s OWN
+            private object named by ``file`` is read from the private bucket and written to the shared corpus. Needs ``memory:corpus:<collection>:write``
+            for the target collection (403 otherwise). The response names the tier written.'
+          title: Promote
       responses:
         '200':
           content:

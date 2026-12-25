@@ -609,6 +609,34 @@ install / upgrade.
 {{- end -}}
 
 {{/*
+audittrace.webuiOrigin -> webui.publicOrigin, validated. The hosted curator page's
+origin is registered as an exact redirect URI of the `audittrace-curator` client
+and as its web origin, so it must be an https origin and nothing else: no path,
+no trailing slash, no wildcard, no userinfo. Fails the render otherwise (a wrong
+origin would silently register a wrong URI). It must also equal the origin
+(scheme://host[:port], path ignored, host case-insensitive) of keycloak.hostnameUrl:
+the page signs in on its own origin while Keycloak posts its login form to
+hostnameUrl, so two origins give LOGIN_ERROR cookie_not_found. Default ports are not
+normalised (https://h and https://h:443 differ). Callers include it
+only when webui.enabled.
+*/}}
+{{- define "audittrace.webuiOrigin" -}}
+{{- $origin := .Values.webui.publicOrigin | default "" -}}
+{{- if not (regexMatch "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$" $origin) -}}
+  {{- fail (printf "webui.publicOrigin must be an https origin like https://host[:port] (no path, no trailing slash), got %q" $origin) -}}
+{{- end -}}
+{{- $kc := .Values.keycloak.hostnameUrl | default "" -}}
+{{- if not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/.*)?$" $kc) -}}
+  {{- fail (printf "keycloak.hostnameUrl must be an http(s) URL like https://host[:port][/path], got %q" $kc) -}}
+{{- end -}}
+{{- $kcOrigin := regexFind "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?" $kc | lower -}}
+{{- if ne $kcOrigin ($origin | lower) -}}
+  {{- fail (printf "webui.publicOrigin (%s) must be the same origin as keycloak.hostnameUrl (%s): the hosted curator page signs in on its own origin, so Keycloak's login cookie would not match (default ports are not normalised: https://h and https://h:443 are different origins; write the same literal in both values)" $origin $kc) -}}
+{{- end -}}
+{{- $origin -}}
+{{- end -}}
+
+{{/*
 console.librechat.models -> the JSON list rendered as the custom endpoint's
 `models.default`. The proxy forwards the model name unchanged (ADR-024), so a
 deployment fronting a hosted API names that API's model here. Fail closed on

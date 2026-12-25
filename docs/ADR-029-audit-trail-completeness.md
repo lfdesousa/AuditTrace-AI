@@ -193,6 +193,19 @@ validated via three FastAPI TestClient integration tests asserting that
 `interactions.project` carries the header value, the metadata fallback value,
 and the default `"default"` as the contract dictates.
 
+### §6. `status=pending`: the write-ahead intent of a removal (2026-12-24, #508)
+
+`interactions.status` carries `success` (default) or `failed` (ADR-033). A
+third value, `pending`, is written by one kind of row only: the intent record
+that a re-index writes before it removes stale chunks of a memory document
+(`source=memory-audit`, `event_class=memory_access`, `error_detail.state =
+"removing"`). It claims no outcome. The outcome is a second row, `success`
+(`state=removed`) or `failed` (`state=failed`). A `pending` row with no outcome
+row means the outcome record could not be written or the run was interrupted:
+check the store before concluding either way. The column has no CHECK
+constraint, so the value needs no migration. Rows written before this change
+keep `success` on their intent record; read `error_detail.state` for those.
+
 ## Consequences
 
 ### Positive

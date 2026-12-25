@@ -1,0 +1,24 @@
+{{- if and .Values.istio.enabled .Values.webui.enabled }}
+# SPEC webui corpus curator R5 -- the hosted page's pod accepts traffic from the ingress
+# gateway's identity only (the same allow rule the console's LibreChat pod has). The mesh-wide
+# deny-all policy covers everything else.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ .Release.Name }}-allow-webui
+  labels:
+    {{- include "audittrace.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: webui
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
+      to:
+        - operation:
+            ports: ["{{ .Values.webui.port }}"]
+{{- end }}

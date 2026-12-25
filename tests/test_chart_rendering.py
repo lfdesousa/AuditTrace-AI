@@ -464,11 +464,9 @@ class TestRealmWebuiClientFromValues:
         """Out-of-the-box defaults cover localhost-dev + .local k3s gateway,
         both as EXACT-match entries (no ``/*`` wildcard anywhere)."""
         client = _rendered_realm(["--set", "vault.enabled=true"])
-        expected_redirect_uris = {
-            "http://localhost:8765/",
-            "https://audittrace.local/oauth2/callback",
-            "https://audittrace.local:30952/oauth2/callback",
-        }
+        # SPEC webui corpus curator R6: the dead https callbacks are gone (the console
+        # serves no /oauth2/callback); only the dev loopback entry remains.
+        expected_redirect_uris = {"http://localhost:8765/"}
         expected_web_origins = {
             "http://localhost:8765",
             "https://audittrace.local",
@@ -525,7 +523,8 @@ class TestRealmWebuiClientFromValues:
             ]
         )
         assert "http://localhost:8765/" not in client["redirectUris"]
-        assert "https://audittrace.local/oauth2/callback" in client["redirectUris"]
+        # R6: the https callbacks are gone, so dropping the dev entry leaves none.
+        assert client["redirectUris"] == []
 
     def test_web_origins_extend_via_values_override(self) -> None:
         custom = ["https://audittrace.example.com"]

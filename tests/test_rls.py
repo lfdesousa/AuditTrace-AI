@@ -30,6 +30,7 @@ import pytest
 
 from audittrace.db.rls import (
     _apply_rls_guc,
+    bound_user_id,
     current_user_id,
     install_rls_listener,
     set_current_user_id,
@@ -68,6 +69,26 @@ class TestContextVar:
             assert current_user_id() == "user-bob"
         finally:
             set_current_user_id(None)
+
+
+class TestBoundUserId:
+    """#508 r8: the binding a background worker uses ends with its block."""
+
+    @pytest.mark.parametrize("previous", [None, "user-alice"])
+    def test_binds_and_restores_the_previous_binding(self, previous):
+        set_current_user_id(previous)
+        try:
+            with bound_user_id("user-bob"):
+                assert current_user_id() == "user-bob"
+            assert current_user_id() == previous
+        finally:
+            set_current_user_id(None)
+
+    def test_restores_when_the_block_raises(self):
+        set_current_user_id(None)
+        with pytest.raises(RuntimeError), bound_user_id("user-bob"):
+            raise RuntimeError("boom")
+        assert current_user_id() is None
 
 
 # ─────────────────────────── Listener dialect gate ──────────────────────────
