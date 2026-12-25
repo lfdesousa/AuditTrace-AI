@@ -1108,10 +1108,158 @@
         }
       ]
     }
+{{- end }}{{- if .Values.webui.enabled }}
+{{- $curatorOrigin := include "audittrace.webuiOrigin" . }},
+    {
+      "description": "Curator client for the hosted memory page served at <webui.publicOrigin>/curator/ (SPEC webui corpus curator R1). Auth Code + PKCE S256, ONE exact https redirect URI. Layer reads are default scopes; layer writes are optional. The corpus scopes (read default, write optional) are role-gated: the realm role corpus-curator is mapped onto each of them, so only a role holder is granted any. No audittrace:admin, no chat scope, no token-lifetime override (the realm default applies).",
+      "clientId": "audittrace-curator",
+      "name": "AuditTrace Curator (hosted memory page, browser auth-code flow + PKCE)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "protocol": "openid-connect",
+      "redirectUris": [
+        "{{ $curatorOrigin }}/curator/"
+      ],
+      "webOrigins": [
+        "{{ $curatorOrigin }}"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "{{ $curatorOrigin }}/curator/"
+      },
+      "defaultClientScopes": [
+        "memory:episodic:read",
+        "memory:procedural:read",
+        "memory:semantic:read",
+        "memory:corpus:decisions:read",
+        "memory:corpus:skills:read",
+        "memory:corpus:semantic:read",
+        "memory:corpus:ai_research_papers:read"
+      ],
+      "optionalClientScopes": [
+        "memory:episodic:write",
+        "memory:procedural:write",
+        "memory:semantic:write",
+        "memory:corpus:decisions:write",
+        "memory:corpus:skills:write",
+        "memory:corpus:semantic:write",
+        "memory:corpus:ai_research_papers:write"
+      ],
+      "protocolMappers": [
+        {
+          "name": "aud-audittrace-server",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "audittrace-server",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "preferred-username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "email",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "config": {
+            "user.attribute": "email",
+            "claim.name": "email",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
 {{- end }}
   ],
   "identityProviders": [],
   "identityProviderMappers": [],
+  "roles": {
+    "realm": [
+      {
+        "name": "audittrace-admin",
+        "description": "Holders may obtain the audittrace:admin scope (SPEC webui corpus curator ADDENDUM-1 A1-R3). Given by runbook to named operators; never by the chart to a person."
+      },
+      {
+        "name": "corpus-curator",
+        "description": "Holders may obtain the memory:corpus:<collection>:read|write scopes (SPEC webui corpus curator R1). Given by runbook to ONE named curator; never by the chart to a person."
+      }
+    ]
+  },
+  "scopeMappings": [
+    {
+      "clientScope": "audittrace:admin",
+      "roles": [
+        "audittrace-admin"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:decisions:read",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:decisions:write",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:skills:read",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:skills:write",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:semantic:read",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:semantic:write",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:ai_research_papers:read",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:ai_research_papers:write",
+      "roles": [
+        "corpus-curator"
+      ]
+    }
+  ],
   "users": [
     {
       "username": "demo-user",
@@ -1122,6 +1270,16 @@
       "email": "demo-user@example.invalid",
       "realmRoles": [
         "default-roles-audittrace"
+      ]
+    },
+    {
+      "username": "service-account-admin-client",
+      "enabled": true,
+      "serviceAccountClientId": "admin-client",
+      "realmRoles": [
+        "default-roles-audittrace",
+        "audittrace-admin",
+        "corpus-curator"
       ]
     }
   ],

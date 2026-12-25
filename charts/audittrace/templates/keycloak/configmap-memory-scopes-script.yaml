@@ -2250,6 +2250,242 @@ data:
 
     echo "✅ console realm-scope reconcile complete."
 
+    # Curator-step inputs, rendered from webui.* and keycloak.webui.* values. (webui.publicOrigin is
+    # validated by the audittrace.webuiOrigin helper wherever the realm file and the Deployment render.)
+    CURATOR_ENABLED="{{ .Values.webui.enabled }}"
+    CURATOR_ORIGIN="{{ .Values.webui.publicOrigin }}"
+    CURATOR_REDIRECT_URI="{{ .Values.webui.publicOrigin }}/curator/"
+    WEBUI_REDIRECT_URIS_JSON='{{ concat .Values.keycloak.webui.redirectUris .Values.keycloak.webui.devRedirectUris | toJson }}'
+    # curator-gate-begin
+    # ── Step 5b: realm-role gates + the curator client (SPEC webui corpus curator R1, R6, ADDENDUM-1 A1-R3) ──
+    #
+    # `kc.sh start --import-realm` only imports a FRESH realm, so the role gates and the
+    # curator client that realm-audittrace.json declares never reach a running realm unless
+    # this Job applies them. Keycloak decides who is granted a scope that a realm role is
+    # mapped onto (measured, Keycloak 24.0.5): a user without the role is issued a token
+    # WITHOUT the scope; a role holder is granted it only when he asks for it (optional
+    # scope) or by default (default scope). Two roles, nine mappings:
+    #   audittrace-admin -> audittrace:admin         (closes the optional-scope hole on
+    #                                                 audittrace-opencode / audittrace-webui)
+    #   corpus-curator   -> the 8 memory:corpus:<collection>:read|write scopes
+    # ORDER MATTERS (measured, A4): a role mapping TAKES the scope away from a service
+    # account that lacks the role, so the role is given to the service-account-user of
+    # admin-client BEFORE it is mapped onto the scopes. Every call repeats with rc 0 (A2) except the role
+    # creation, which is therefore gated on a lookup. A token issued BEFORE the first run
+    # keeps its scope until it expires (runbook: docs/guides/deployment-runbook.md).
+    #
+    # The curator client is flag-aware: enabled -> create when absent, then SET its exact
+    # redirect fields and bind its scopes; disabled -> verify-then-delete (exactly one match,
+    # clientId equal) and read back an empty result. It never holds audittrace:admin, a chat
+    # scope or a token-lifetime override. The audittrace-webui client's redirect URIs are SET
+    # on every run from the chart (R6: no dead https callback stays registered).
+    # Failures use the script's named failure line; no kcadm response body is ever printed.
+    CURATOR_CLIENT_ID="audittrace-curator"
+    CURATOR_ROLE="corpus-curator"
+    ADMIN_ROLE="audittrace-admin"
+    ADMIN_ROLE_SCOPE="audittrace:admin"
+    GATED_SERVICE_ACCOUNT_CLIENT="admin-client"
+    CURATOR_DEFAULT_SCOPES=(
+      "memory:episodic:read"
+      "memory:procedural:read"
+      "memory:semantic:read"
+      "memory:corpus:decisions:read"
+      "memory:corpus:skills:read"
+      "memory:corpus:semantic:read"
+      "memory:corpus:ai_research_papers:read"
+    )
+    CURATOR_OPTIONAL_SCOPES=(
+      "memory:episodic:write"
+      "memory:procedural:write"
+      "memory:semantic:write"
+      "memory:corpus:decisions:write"
+      "memory:corpus:skills:write"
+      "memory:corpus:semantic:write"
+      "memory:corpus:ai_research_papers:write"
+    )
+
+    # The id of a client scope by name (the ensure loop above already resolved most of them).
+    gate_scope_id() {
+      local name="$1" id="${SCOPE_ID[$1]:-}" sid sname
+      if [[ -z "${id}" ]]; then
+        # Pure bash (the hook image has no awk): the first row whose 2nd CSV field is exactly the name.
+        while IFS=, read -r sid sname _; do
+          if [[ "${sname}" == "${name}" ]]; then
+            id="${sid}"
+            break
+          fi
+        done < <(acl_e2e_kc get client-scopes -r "${REALM}" --fields id,name --format csv --noquotes 2>/dev/null)
+      fi
+      [[ -n "${id}" ]] || return 1
+      SCOPE_ID["${name}"]="${id}"
+      echo "${id}"
+    }
+
+    gate_ensure_role() {
+      local role="$1" names
+      ACL_E2E_STAGE="gate-role-ensure"
+      names=$(acl_e2e_kc get roles -r "${REALM}" --fields name --format csv --noquotes) \
+        || acl_e2e_fail lookup-failed "cannot list the realm roles"
+      if grep -Fxq -- "${role}" <<<"${names//\"/}"; then
+        echo "  ⊝ realm role ${role}: exists"
+      else
+        acl_e2e_kc create roles -r "${REALM}" -s "name=${role}" >/dev/null \
+          || acl_e2e_fail create-failed "cannot create a realm role"
+        echo "  ✓ realm role ${role}: created"
+      fi
+    }
+
+    gate_grant_service_account() {
+      local client="$1" role="$2"
+      ACL_E2E_STAGE="gate-role-grant"
+      acl_e2e_kc add-roles -r "${REALM}" --uusername "service-account-${client}" --rolename "${role}" >/dev/null \
+        || acl_e2e_fail reconcile-failed "cannot give a realm role to a service account"
+      echo "  ✓ service-account-${client} carries ${role}"
+    }
+
+    gate_map_role_on_scope() {
+      local role="$1" scope="$2" role_id scope_id
+      ACL_E2E_STAGE="gate-role-map"
+      role_id=$(acl_e2e_kc get "roles/${role}" -r "${REALM}" --fields id --format csv --noquotes) \
+        || acl_e2e_fail read-failed "cannot read a realm role"
+      role_id="${role_id//\"/}"
+      [[ -n "${role_id}" ]] || acl_e2e_fail id-unresolvable "a realm role has no id"
+      scope_id=$(gate_scope_id "${scope}") \
+        || acl_e2e_fail id-unresolvable "a gated client scope is not in the realm"
+      printf '[{"id":"%s","name":"%s"}]' "${role_id}" "${role}" \
+        | acl_e2e_kc create "client-scopes/${scope_id}/scope-mappings/realm" -r "${REALM}" -f - >/dev/null \
+        || acl_e2e_fail create-failed "cannot map a realm role onto a client scope"
+      echo "  ✓ ${scope} <- role ${role}"
+    }
+
+    echo "▶ gating audittrace:admin and the corpus scopes by realm role..."
+    gate_ensure_role "${ADMIN_ROLE}"
+    gate_ensure_role "${CURATOR_ROLE}"
+    gate_grant_service_account "${GATED_SERVICE_ACCOUNT_CLIENT}" "${ADMIN_ROLE}"
+    gate_grant_service_account "${GATED_SERVICE_ACCOUNT_CLIENT}" "${CURATOR_ROLE}"
+    gate_map_role_on_scope "${ADMIN_ROLE}" "${ADMIN_ROLE_SCOPE}"
+    for SCOPE in "${CORPUS_SCOPES[@]}"; do
+      gate_map_role_on_scope "${CURATOR_ROLE}" "${SCOPE}"
+    done
+    echo "✅ realm-role gates applied."
+
+    # The client as JSON (built from the origin; the realm file's curator client carries the same).
+    curator_client_json() {
+      printf '{"clientId":"%s","name":"AuditTrace Curator (hosted memory page, browser auth-code flow + PKCE)","enabled":true,"protocol":"openid-connect","publicClient":true,"standardFlowEnabled":true,"directAccessGrantsEnabled":false,"implicitFlowEnabled":false,"serviceAccountsEnabled":false,"redirectUris":["%s"],"webOrigins":["%s"],"attributes":{"pkce.code.challenge.method":"S256","post.logout.redirect.uris":"%s"},"protocolMappers":[{"name":"aud-audittrace-server","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.custom.audience":"audittrace-server","id.token.claim":"false","access.token.claim":"true"}},{"name":"preferred-username","protocol":"openid-connect","protocolMapper":"oidc-usermodel-property-mapper","config":{"user.attribute":"username","claim.name":"preferred_username","jsonType.label":"String","id.token.claim":"true","access.token.claim":"true","userinfo.token.claim":"true"}},{"name":"email","protocol":"openid-connect","protocolMapper":"oidc-usermodel-property-mapper","config":{"user.attribute":"email","claim.name":"email","jsonType.label":"String","id.token.claim":"true","access.token.claim":"true","userinfo.token.claim":"true"}}]}' \
+        "${CURATOR_CLIENT_ID}" "${CURATOR_REDIRECT_URI}" "${CURATOR_ORIGIN}" "${CURATOR_REDIRECT_URI}"
+    }
+
+    # Matching clients as csv `id,clientId` lines; a failed query is fatal, never "absent".
+    curator_lookup() {
+      local out
+      out=$(acl_e2e_kc get clients -r "${REALM}" -q "clientId=${CURATOR_CLIENT_ID}" \
+              --fields id,clientId --format csv --noquotes) \
+        || acl_e2e_fail lookup-failed "client lookup failed"
+      echo "${out//\"/}"
+    }
+
+    # Keycloak may add realm-default scopes on create: drop every default/optional scope
+    # of the new client that the pinned sets do not name.
+    curator_strip_unpinned() {
+      local uuid="$1" kind out sid sname name keep
+      ACL_E2E_STAGE="curator-strip"
+      for kind in "default" "optional"; do
+        out=$(acl_e2e_kc get "clients/${uuid}/${kind}-client-scopes" -r "${REALM}" \
+                --fields id,name --format csv --noquotes) \
+          || acl_e2e_fail strip-list-failed "cannot list the client scopes"
+        while IFS=, read -r sid sname; do
+          sid="${sid//\"/}"; sname="${sname//\"/}"
+          [[ -z "${sid}" ]] && continue
+          keep=0
+          if [[ "${kind}" == "default" ]]; then
+            for name in "${CURATOR_DEFAULT_SCOPES[@]}"; do [[ "${name}" == "${sname}" ]] && keep=1; done
+          else
+            for name in "${CURATOR_OPTIONAL_SCOPES[@]}"; do [[ "${name}" == "${sname}" ]] && keep=1; done
+          fi
+          if [[ "${keep}" -eq 0 ]]; then
+            acl_e2e_kc delete "clients/${uuid}/${kind}-client-scopes/${sid}" -r "${REALM}" >/dev/null \
+              || acl_e2e_fail strip-delete-failed "cannot strip an unpinned client scope"
+            echo "  ✓ ${CURATOR_CLIENT_ID}: stripped unpinned ${kind} scope ${sname}"
+          fi
+        done <<< "${out}"
+      done
+    }
+
+    if [[ "${CURATOR_ENABLED}" == "true" ]]; then
+      echo "▶ ensuring the curator client ${CURATOR_CLIENT_ID} (enabled)..."
+      ACL_E2E_STAGE="curator-origin"
+      [[ "${CURATOR_ORIGIN}" == https://* && "${CURATOR_ORIGIN}" != */ ]] \
+        || acl_e2e_fail reconcile-failed "the curator origin is not a bare https origin"
+      ACL_E2E_STAGE="curator-lookup"
+      CURATOR_FOUND=$(curator_lookup) || acl_e2e_fail lookup-failed "client lookup failed"
+      if [[ -z "${CURATOR_FOUND//[[:space:]]/}" ]]; then
+        ACL_E2E_STAGE="curator-create"
+        curator_client_json | acl_e2e_kc create clients -r "${REALM}" -f - >/dev/null \
+          || acl_e2e_fail create-failed "create failed"
+        echo "  ✓ ${CURATOR_CLIENT_ID}: created"
+        CURATOR_FOUND=$(curator_lookup) || acl_e2e_fail lookup-failed "client lookup failed"
+        CURATOR_UUID="${CURATOR_FOUND%%,*}"
+        [[ -n "${CURATOR_UUID}" ]] || acl_e2e_fail id-unresolvable "created but id not resolvable"
+        curator_strip_unpinned "${CURATOR_UUID}"
+      else
+        [[ "$(echo "${CURATOR_FOUND}" | grep -c .)" -eq 1 ]] \
+          || acl_e2e_fail ambiguous-match "more than one client matches (refusing)"
+        CURATOR_UUID="${CURATOR_FOUND%%,*}"
+      fi
+      # SET (never append) the redirect fields to the one exact https URI, as Step 6 does for
+      # audittrace-librechat: a stale entry must be replaced, not kept beside the right one.
+      ACL_E2E_STAGE="curator-redirect-reconcile"
+      acl_e2e_kc update "clients/${CURATOR_UUID}" -r "${REALM}" \
+        -s "redirectUris=[\"${CURATOR_REDIRECT_URI}\"]" \
+        -s "webOrigins=[\"${CURATOR_ORIGIN}\"]" \
+        -s "attributes.\"post.logout.redirect.uris\"=${CURATOR_REDIRECT_URI}" >/dev/null \
+        || acl_e2e_fail reconcile-failed "cannot set the redirect fields"
+      echo "  ✓ ${CURATOR_CLIENT_ID} redirectUris=[\"${CURATOR_REDIRECT_URI}\"] webOrigins=[\"${CURATOR_ORIGIN}\"]"
+      ACL_E2E_STAGE="curator-bind"
+      for SCOPE in "${CURATOR_DEFAULT_SCOPES[@]}" "${CURATOR_OPTIONAL_SCOPES[@]}"; do
+        gate_scope_id "${SCOPE}" >/dev/null \
+          || acl_e2e_fail id-unresolvable "a curator client scope is not in the realm"
+      done
+      for SCOPE in "${CURATOR_DEFAULT_SCOPES[@]}"; do
+        bind_scope "${CURATOR_CLIENT_ID}" "${SCOPE}" "default"
+      done
+      for SCOPE in "${CURATOR_OPTIONAL_SCOPES[@]}"; do
+        bind_scope "${CURATOR_CLIENT_ID}" "${SCOPE}" "optional"
+      done
+    else
+      echo "▶ removing the curator client ${CURATOR_CLIENT_ID} (disabled)..."
+      ACL_E2E_STAGE="curator-sunset-lookup"
+      CURATOR_FOUND=$(curator_lookup) || acl_e2e_fail lookup-failed "client lookup failed"
+      if [[ -z "${CURATOR_FOUND//[[:space:]]/}" ]]; then
+        echo "  ⊝ ${CURATOR_CLIENT_ID}: absent (empty query result)"
+      else
+        [[ "$(echo "${CURATOR_FOUND}" | grep -c .)" -eq 1 ]] \
+          || acl_e2e_fail ambiguous-match "refusing to delete: query did not return exactly one client"
+        [[ "${CURATOR_FOUND#*,}" == "${CURATOR_CLIENT_ID}" ]] \
+          || acl_e2e_fail sunset-wrong-client-id "refusing to delete: returned clientId is not the curator client"
+        ACL_E2E_STAGE="curator-sunset-delete"
+        acl_e2e_kc delete "clients/${CURATOR_FOUND%%,*}" -r "${REALM}" >/dev/null \
+          || acl_e2e_fail sunset-delete-failed "delete failed"
+        ACL_E2E_STAGE="curator-sunset-readback"
+        CURATOR_FOUND=$(curator_lookup) || acl_e2e_fail lookup-failed "read-back lookup failed"
+        [[ -z "${CURATOR_FOUND//[[:space:]]/}" ]] \
+          || acl_e2e_fail sunset-readback-nonempty "read-back after delete is not empty"
+        echo "  ✓ ${CURATOR_CLIENT_ID}: removed (read-back empty)"
+      fi
+    fi
+
+    # R6: the local-dev page's client keeps exactly the chart's redirect URIs (no dead https callback).
+    ACL_E2E_STAGE="webui-redirect-reconcile"
+    echo "▶ reconciling audittrace-webui redirectUris..."
+    if ! WEBUI_CLIENT_UUID=$(find_client_id "audittrace-webui"); then
+      acl_e2e_fail id-unresolvable "client audittrace-webui not found"
+    fi
+    acl_e2e_kc update "clients/${WEBUI_CLIENT_UUID}" -r "${REALM}" \
+      -s "redirectUris=${WEBUI_REDIRECT_URIS_JSON}" >/dev/null \
+      || acl_e2e_fail reconcile-failed "cannot set the redirect URIs"
+    echo "  ✓ audittrace-webui redirectUris=${WEBUI_REDIRECT_URIS_JSON}"
+    # curator-gate-end
+
     # ── Step 6: reconcile audittrace-librechat redirectUris/webOrigins ──
     # (M3-WU-D2-5D, 2026-09-01)
     #
