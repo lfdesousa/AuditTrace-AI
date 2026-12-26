@@ -128,6 +128,11 @@ untouched (no fork change in v1.31.0).
 The fork pin is untouched (one-sided release). Assertions below reflect the
 ``1.33.0`` / ``6143572`` pins.
 
+**Superseded at the v1.37.0 Phase-E re-pin (2026-12-26):** BFF moved to
+``1.37.0`` / ``sha256:7b6e28b8...``, the tests image to ``1.37.0`` /
+``sha256:5480d64f...``, and the fork console to ``6cca135`` /
+``sha256:833bfd75...`` (registry HEAD reads, 2026-12-26).
+
 **Superseded at the v1.36.0 Phase-E re-pin (2026-12-11):** BFF moved to
 ``1.36.0`` / ``sha256:b3962414...``, the tests image to ``1.36.0`` /
 ``sha256:40a42685...``, and the fork console to ``9afd7c0`` /
@@ -279,13 +284,13 @@ class TestBothImagesRenderWithDigest:
         repo_tag, _, digest = image.partition("@")
         assert digest, f"BFF image {image!r} carries no @digest suffix"
         assert _SHA256_RE.match(digest), f"malformed digest {digest!r}"
-        assert repo_tag.endswith(":1.36.0"), f"unexpected BFF tag: {repo_tag!r}"
+        assert repo_tag.endswith(":1.37.0"), f"unexpected BFF tag: {repo_tag!r}"
 
     def test_bff_digest_matches_pinned_values_digest(self) -> None:
         values = yaml.safe_load(VALUES_DEFAULT.read_text(encoding="utf-8"))
         pinned = values["console"]["bff"]["image"]["digest"]
         assert pinned == (
-            "sha256:b39624145a411070d9bf82ed9f814fe6b268ec576b438d06e0316fdd87b1d383"
+            "sha256:7b6e28b8bd07232c24138f478ca1bdb17292ec7b13575410d76eb60fb5c8fa79"
         ), f"BFF digest in values.yaml drifted from the verified pin: {pinned!r}"
         resources = _render(_CONSOLE_ENABLED)
         assert _bff_image(resources).endswith(f"@{pinned}")
@@ -300,13 +305,13 @@ class TestBothImagesRenderWithDigest:
         repo_tag, _, digest = image.partition("@")
         assert digest, f"LibreChat image {image!r} carries no @digest suffix"
         assert _SHA256_RE.match(digest), f"malformed digest {digest!r}"
-        assert repo_tag.endswith(":9afd7c0"), f"unexpected LibreChat tag: {repo_tag!r}"
+        assert repo_tag.endswith(":6cca135"), f"unexpected LibreChat tag: {repo_tag!r}"
 
     def test_librechat_digest_matches_pinned_values_digest(self) -> None:
         values = yaml.safe_load(VALUES_DEFAULT.read_text(encoding="utf-8"))
         pinned = values["console"]["librechat"]["image"]["digest"]
         assert pinned == (
-            "sha256:3ee2ec1316818b5efd0f5af2c9a8c292fa94b0e292d5d1def5634925dc8526d6"
+            "sha256:833bfd7559b6e4a5db8345537a2294884dbeb62c709ceb91f453865581a784db"
         ), f"LibreChat digest in values.yaml drifted from the Phase-E pin: {pinned!r}"
         resources = _render(_CONSOLE_ENABLED)
         assert _librechat_image(resources).endswith(f"@{pinned}")
@@ -352,7 +357,7 @@ class TestBffDigestPlumbing:
             f"suffix entirely, got {image!r} — the conditional either "
             "isn't guarding the digest, or a stale value leaked through"
         )
-        assert image == "docker.io/lfds/audittrace-librechat-bff:1.36.0"
+        assert image == "docker.io/lfds/audittrace-librechat-bff:1.37.0"
 
     def test_restore_setting_digest_brings_the_suffix_back(self) -> None:
         custom_digest = "sha256:" + "ab" * 32
@@ -456,9 +461,9 @@ class TestNoLocalRegistryOrStaleTagSurvives:
         test_rendered_tests_image_equals_v1_28_0_pin_exactly."""
         values = yaml.safe_load(VALUES_DEFAULT.read_text(encoding="utf-8"))
         image = values["tests"]["image"]
-        assert image["tag"] == "1.36.0"
+        assert image["tag"] == "1.37.0"
         assert image["digest"] == (
-            "sha256:40a42685e4476fb7f91b5d7d179451fb203297f1ca8b334f3be3c66bd68ad0cd"
+            "sha256:5480d64fae71e7746ba8bc5e5cfda5fae97268a7439922fa09b4abaf580d9c5a"
         )
 
 
@@ -542,8 +547,8 @@ class TestD2FourAndEAndHCoexist:
             gate["image"]
             == main["image"]
             == (
-                "docker.io/lfds/audittrace-librechat:9afd7c0"
-                "@sha256:3ee2ec1316818b5efd0f5af2c9a8c292fa94b0e292d5d1def5634925dc8526d6"
+                "docker.io/lfds/audittrace-librechat:6cca135"
+                "@sha256:833bfd7559b6e4a5db8345537a2294884dbeb62c709ceb91f453865581a784db"
             )
         )
 
