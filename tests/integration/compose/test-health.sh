@@ -11,7 +11,8 @@
 #
 # Environment:
 #   AUDITTRACE_BASE_URL  — base URL of the stack (default:
-#                          https://localhost). CI passes the same.
+#                          https://localhost). CI passes
+#                          https://localhost:8443.
 #   CURL_OPTS            — extra flags for curl (default: -k for
 #                          self-signed TLS in dev/CI).
 

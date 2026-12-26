@@ -48,6 +48,10 @@ jobs:
       # docker-compose.ci-build.yml for what the overlay does (and does
       # NOT do).
       COMPOSE_FILE: docker-compose.yml:docker-compose.ci-build.yml
+      # The same overlay publishes Traefik on host 8443, not 443 (held by
+      # something on the hosted runner, 2026-12-25). The smoke scripts read
+      # this; their own default stays https://localhost for local runs.
+      AUDITTRACE_BASE_URL: https://localhost:8443
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -68,7 +72,8 @@ jobs:
         run: cp .env.ci .env
 
       - name: Generate self-signed TLS cert for Traefik
-        # memory-server is only reachable through Traefik on :443.
+        # memory-server is only reachable through Traefik's TLS entrypoint
+        # (host 8443 in this job).
         # Traefik needs a cert; for CI we generate a one-day
         # self-signed cert + use `curl -k` to bypass verification.
         # Mirrors e2e.yml's posture.
@@ -126,6 +131,11 @@ jobs:
         # vendors). The image builds are cached for the `up --build` below.
         run: bash scripts/ci/check-images-match-locks.sh
 
+      - name: Show what holds host ports 443 and 8443 (diagnostic only)
+        # Never fails the job. Prints listener address, process name and pid.
+        run: |
+          sudo ss -ltnp '( sport = :443 or sport = :8443 )' || true
+
       - name: Bring up compose stack with `mock-llm` profile
         # .env.ci sets COMPOSE_PROFILES=mock-llm so the mock-llm
         # service joins the up command. --build builds both the
@@ -161,7 +171,7 @@ jobs:
         # healthy, then uvicorn serves /health.
         run: |
           for i in $(seq 1 60); do
-            if curl -sf --max-time 5 -k https://localhost/health > /dev/null; then
+            if curl -sf --max-time 5 -k https://localhost:8443/health > /dev/null; then
               echo "memory-server /health 200 after $((i * 3))s"
               exit 0
             fi
