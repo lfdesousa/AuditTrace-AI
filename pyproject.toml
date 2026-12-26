@@ -2,7 +2,7 @@
 # Exact pins (DEP-LOCK-AT C1): installs run --no-build-isolation against the
 # hashed copies in the locks, so these are documentation + the isolated-build
 # fallback; tests/test_dep_lock_sync.py asserts they equal requirements-build.in.
-requires = ["setuptools==84.0.0", "wheel==0.48.0"]
+requires = ["setuptools==84.2.1", "wheel==0.48.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -92,8 +92,8 @@ dependencies = [
     # its sync/async wrapper surface change between minors (0.36 added the
     # `validation_time` argument that silently broke the Swiss TSL builder).
     # Bump deliberately, with the AC6/AC9 guard tests, never by drift.
-    "pyhanko[etsi,async-http]==0.37.0",
-    "pyhanko-certvalidator==0.32.1",
+    "pyhanko[etsi,async-http]==0.38.2",
+    "pyhanko-certvalidator==0.33.1",
     # pytesseract: tier-B item #1 — OCR for scanned pages. Python
     # binding only; the actual `tesseract` binary + language packs
     # (eng+deu+fra+ita) are installed via apt in the Dockerfile.
@@ -154,7 +154,7 @@ dev = [
     # charts/audittrace/Chart.yaml. Already a transitive dep via
     # pyhanko/etsi but declared explicitly so the dev environment
     # is self-contained (locked by `make lock`).
-    "pyyaml==6.0.3",
+    "pyyaml==6.0.5",
     # DEP-LOCK-AT Q1/Q5 + C1: the lock compiler and the installer are pinned
     # IN the dev lock (hashed) so every checkout and CI job compiles and
     # installs with the same uv/pip. Never `pip install --upgrade pip`.
