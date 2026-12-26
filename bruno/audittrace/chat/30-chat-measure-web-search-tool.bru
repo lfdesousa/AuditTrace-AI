@@ -123,6 +123,15 @@ tests {
     const bad = items.filter(function(i) { return !Number.isInteger(i.call.index) || i.role !== "assistant"; });
     expect(bad.length, "malformed items").to.equal(0);
   });
+  test("the stream finishes with tool_calls", function() {
+    const reasons = [];
+    for (const chunk of frames(String(res.getBody()))) {
+      for (const choice of (chunk.choices || [])) {
+        if (choice.finish_reason !== null && choice.finish_reason !== undefined) reasons.push(choice.finish_reason);
+      }
+    }
+    expect(Array.from(new Set(reasons)).join(","), "finish_reason").to.equal("tool_calls");
+  });
   test("one audittrace_web_search call with a non-empty query", function() {
     const calls = mergeByIndex(toolCallItems(String(res.getBody())));
     bru.setVar("webSearchToolNames", calls.map(function(c) { return c.name; }).join(","));

@@ -63,10 +63,10 @@ def test_tool_equals_fork_definition() -> None:
     assert json.loads(template)["tools"] == [FORK_TOOL]
 
 
-def _frames(*deltas: dict[str, Any]) -> str:
-    out = [
-        f"data: {json.dumps({'choices': [{'index': 0, 'delta': d}]})}" for d in deltas
-    ]
+def _frames(*deltas: dict[str, Any], finish: str | None = "tool_calls") -> str:
+    choices: list[dict[str, Any]] = [{"index": 0, "delta": d} for d in deltas]
+    choices.append({"index": 0, "delta": {}, "finish_reason": finish})
+    out = [f"data: {json.dumps({'choices': [c]})}" for c in choices]
     return "\n\n".join([*out, "data: [DONE]", ""])
 
 
@@ -96,9 +96,15 @@ def _run(body: str, status: int = 200) -> tuple[dict[str, str], dict[str, Any]]:
     return dict(out["results"]), out["vars"]
 
 
-def _good(arguments: str = '{"query": "lausanne"}') -> str:
+def _good(
+    arguments: str = '{"query": "lausanne"}', finish: str | None = "tool_calls"
+) -> str:
     return _frames(
-        {"role": "assistant", "tool_calls": [_call("audittrace_web_search", arguments)]}
+        {
+            "role": "assistant",
+            "tool_calls": [_call("audittrace_web_search", arguments)],
+        },
+        finish=finish,
     )
 
 
@@ -136,6 +142,14 @@ def test_a_whole_search_call_is_green_and_names_the_tools() -> None:
 def test_a_missing_or_malformed_search_call_is_red(body: str) -> None:
     results, _ = _run(body)
     assert "fail" in " ".join(results.values())
+
+
+@pytest.mark.parametrize("finish", [None, "stop", "length"])
+def test_a_stream_that_does_not_end_in_tool_calls_is_red(finish: str | None) -> None:
+    results, _ = _run(_good(finish=finish))
+    assert [n for n, v in results.items() if v != "pass"] == [
+        "the stream finishes with tool_calls"
+    ]
 
 
 def test_a_non_200_is_red() -> None:

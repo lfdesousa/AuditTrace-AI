@@ -32,7 +32,7 @@ script:pre-request {
     "Résume ce brief créatif en exactement 5 puces, sans rien inventer. Brief créatif (fictif). Client : la coopérative « Les Vergers du Lac », qui presse des jus de pommes dans le canton de Vaud. Contexte : après trois saisons de vente au marché, la coopérative ouvre un point de vente permanent à Morges en avril. Elle veut se faire connaître des familles de la région sans se présenter comme une marque de luxe. Public : parents de 30 à 45 ans qui font leurs courses le samedi. Ton souhaité : chaleureux, simple, honnête, sans superlatifs. Message principal : des pommes cueillies à moins de 20 kilomètres, pressées la même semaine. Preuves : douze producteurs membres, bouteilles consignées, visites du pressoir chaque premier samedi du mois. Contraintes : budget de 18 000 francs, pas de publicité télévisée, affichage local, réseaux sociaux et dégustations en magasin. Calendrier : annonce fin mars, ouverture le 12 avril, bilan fin juin. Indicateurs : 400 visiteurs le jour d'ouverture, 150 abonnements à la lettre d'information avant l'été. Points sensibles : ne pas promettre de produits biologiques certifiés, la certification est en cours et n'est pas encore obtenue. Hors champ : la vente en ligne, prévue au plus tôt l'année suivante. Contact interne fictif : la présidente de la coopérative.",
     "Propose trois variantes de slogan pour la coopérative fictive « Les Vergers du Lac » : 8 mots au maximum chacune, aucun anglicisme, vouvoiement.",
     "Rédige une réponse formelle à cette réclamation, en vouvoyant la personne, sans promettre ce que tu ne sais pas. Réclamation fictive reçue : « Madame, Monsieur, j'ai commandé le 3 mai deux cartons de votre jus de pommes. La livraison est arrivée avec neuf jours de retard, trois bouteilles étaient cassées et personne ne m'a prévenu. Je demande une explication et un geste. Cordialement, M. Rochat. »",
-    "Corrige toutes les erreurs d'orthographe, d'accord et de typographie du texte suivant sans le reformuler, puis donne le texte corrigé seul. Chers clients, nous somme heureux de vous annoncé l'ouverture de notre nouvel magasin. Les portes ouvriront le samedi 12 Avril à neuf heure. Venez nombreux découvrir nos produits, qui sont tous issu de la région. Une dégustation offerte vous attendent, et les enfants pourront visité le pressoir. Nous remercions les douzes producteurs qui ont rendu ce projet possible , ainsi que la commune pour sont soutien."
+    "Corrige toutes les erreurs d'orthographe, d'accord et de typographie du texte suivant sans le reformuler, puis donne le texte corrigé seul. Chers clients, nous somme heureux de vous annoncé l'ouverture de notre nouvel magasin. Les portes ouvriront le samedi 12 Avril à neuf heure. Venez nombreux découvrir nos produits, qui sont tous issu de la région. Une dégustation offerte vous attendent, et les enfants pourront visité le pressoir. Nous remercions les douzes producteurs qui ont rendu ce projet possible, ainsi que la commune pour sont soutien."
   ];
   const raw = String(bru.getEnvVar("frenchTask") || "");
   if (!/^[1-5]$/.test(raw)) throw new Error("frenchTask must be 1, 2, 3, 4 or 5");
@@ -75,8 +75,9 @@ docs {
   3 slogans, 4 reply to a complaint, 5 proofreading), env `frenchTask`; same text for both
   models (`chatModel`). Scored by hand, blind, on: French correctness, register, instruction
   adherence, faithfulness, typography (0 to 2 each).
-  Task 5 planted errors (10): somme (sommes); annonce (annonce infinitive: annoncer); nouvel
-  magasin (nouveau); Avril (avril); neuf heure (heures); tous issu (issus); vous attendent
-  (attend); pourront visité (visiter); douzes (douze); possible , (space before the comma);
-  sont soutien (son). The bar is at least 8 of the planted errors fixed with no new error.
+  Task 5 planted errors (10): nous somme -> nous sommes; de vous annoncé -> de vous annoncer;
+  nouvel magasin -> nouveau magasin; 12 Avril -> 12 avril; neuf heure -> neuf heures;
+  tous issu de -> tous issus de; vous attendent -> vous attend; pourront visité -> pourront visiter;
+  les douzes -> les douze; pour sont soutien -> pour son soutien. The bar is at least 8 of the
+  planted errors fixed with no new error.
 }
