@@ -1,0 +1,15 @@
+# CI-only ports overlay for the `e2e` job (.github/workflows/e2e.yml):
+# publish Traefik on host 8443 instead of 443, and change nothing else.
+# That job pulls a fixed published image, so it cannot use
+# docker-compose.ci-build.yml (which builds memory-server).
+#
+# Why, 2026-12-25: a GitHub-hosted runner can already hold host 443, and the
+# bring-up then fails with "failed to bind host port 0.0.0.0:443/tcp:
+# address already in use". Compose APPENDS `ports` lists from an overlay, so
+# the list is tagged `!override` (Compose 2.24+); 8080 is repeated to keep it.
+
+services:
+  traefik:
+    ports: !override
+      - "8443:443"
+      - "8080:8080"
