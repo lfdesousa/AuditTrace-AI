@@ -128,7 +128,7 @@ services:
 
   # ── D3 — MongoDB (pinned, named volume, NO external port) ────────────
   librechat-mongodb:
-    image: mongo:7.0@sha256:b6421fd6d1c5ded6377b397d8983e2f82e2100dc5123332dcfda2065a472be5b
+    image: mongo:7.0@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
     container_name: audittrace-librechat-mongodb
     profiles: ["console"]
     command: ["mongod", "--noauth"]
