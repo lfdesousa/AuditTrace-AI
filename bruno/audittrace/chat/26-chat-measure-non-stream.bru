@@ -21,7 +21,7 @@ body:json {
       { "role": "user", "content": "{{chatPrompt}}" }
     ],
     "stream": false,
-    "max_tokens": 2048
+    "max_tokens": 8192
   }
 }
 
@@ -31,7 +31,7 @@ script:pre-request {
     model: bru.getEnvVar("chatModel"),
     messages: [{ role: "user", content: bru.getEnvVar("chatPrompt") }],
     stream: false,
-    max_tokens: 2048
+    max_tokens: 8192
   };
   req.setBody(body);
   // X-Session-Id: the caller's `chatSessionId`, else a generated one.

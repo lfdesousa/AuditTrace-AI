@@ -308,3 +308,14 @@ def test_an_unknown_french_task_is_refused(bad: str) -> None:
 def test_the_french_answer_must_be_visible() -> None:
     assert _failed(_verdicts(FRENCH, 200, _completion("Bonjour"))) == []
     assert _failed(_verdicts(FRENCH, 200, _completion("<think>a")))
+
+
+@pytest.mark.parametrize(
+    "path", [PLAIN, STREAM, FRENCH, SEARCH, LONG], ids=lambda p: p.name
+)
+def test_generating_requests_leave_room_for_a_reasoning_model(path: Path) -> None:
+    # Measured on the laptop 2026-12-26 (audit row 55528): at 2048 the thinking model spent
+    # the whole budget inside <think> and answered nothing visible (finish_reason=length).
+    body = pre_request(path, _env())["body"]
+    assert body["max_tokens"] == 8192
+    assert '"max_tokens": 8192' in _block(path.read_text(), "body:json")

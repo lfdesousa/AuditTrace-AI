@@ -43,7 +43,7 @@ body:json {
     ],
     "tool_choice": "auto",
     "stream": true,
-    "max_tokens": 2048
+    "max_tokens": 8192
   }
 }
 
@@ -76,7 +76,7 @@ script:pre-request {
     ],
     tool_choice: "auto",
     stream: true,
-    max_tokens: 2048
+    max_tokens: 8192
   });
   // X-Session-Id: the caller's `chatSessionId`, else a generated one.
   const given = bru.getEnvVar("chatSessionId");

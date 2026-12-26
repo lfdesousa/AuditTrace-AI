@@ -21,7 +21,7 @@ body:json {
       { "role": "user", "content": "{{chatPrompt}}" }
     ],
     "stream": true,
-    "max_tokens": 2048
+    "max_tokens": 8192
   }
 }
 
@@ -31,7 +31,7 @@ script:pre-request {
     model: bru.getEnvVar("chatModel"),
     messages: [{ role: "user", content: bru.getEnvVar("chatPrompt") }],
     stream: true,
-    max_tokens: 2048
+    max_tokens: 8192
   };
   // M2: `chatStreamUsage=true` asks the provider for usage in the stream.
   if (bru.getEnvVar("chatStreamUsage") === "true") body.stream_options = { include_usage: true };

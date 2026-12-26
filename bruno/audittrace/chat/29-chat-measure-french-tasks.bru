@@ -21,7 +21,7 @@ body:json {
       { "role": "user", "content": "{{frenchTask}}" }
     ],
     "stream": false,
-    "max_tokens": 2048
+    "max_tokens": 8192
   }
 }
 
@@ -40,7 +40,7 @@ script:pre-request {
     model: bru.getEnvVar("chatModel"),
     messages: [{ role: "user", content: tasks[Number(raw) - 1] }],
     stream: false,
-    max_tokens: 2048
+    max_tokens: 8192
   });
   // X-Session-Id: the caller's `chatSessionId`, else a generated one.
   const given = bru.getEnvVar("chatSessionId");
