@@ -70,11 +70,11 @@ LAPTOP_VALUES_FILE = CHART_DIR / "values-laptop.yaml"
 # so a regression that silently stops reading them is caught, not just
 # "some string present".
 _REAL_LIBRECHAT_DIGEST = (
-    "sha256:3ee2ec1316818b5efd0f5af2c9a8c292fa94b0e292d5d1def5634925dc8526d6"
+    "sha256:833bfd7559b6e4a5db8345537a2294884dbeb62c709ceb91f453865581a784db"
 )
-# Phase-E re-pin (2026-12-11, release v1.36.0; fork console 279e571 -> 9afd7c0).
+# Phase-E re-pin (2026-12-26, release v1.37.0; fork console 9afd7c0 -> 6cca135).
 _REAL_BFF_DIGEST = (
-    "sha256:b39624145a411070d9bf82ed9f814fe6b268ec576b438d06e0316fdd87b1d383"
+    "sha256:7b6e28b8bd07232c24138f478ca1bdb17292ec7b13575410d76eb60fb5c8fa79"
 )
 
 # Mirrors the Makefile helm-lint / tests/test_deploy_runner_console_image_pins.py
