@@ -9,8 +9,8 @@ No live Bruno run here (the live run is ADR-049 evidence, run by the orchestrato
 
 * the request files are PARSED (route, auth, seq, env variables, README row);
 * the tool the request offers is compared with the fork's ``audittrace_image`` definition
-  (LibreChat fork @ 4a8b093: ``packages/api/src/tools/registry/definitions.ts:69`` schema and
-  ``:362`` name + description; the same schema is ``AuditTraceImage.js`` ``auditTraceImageJsonSchema``);
+  (LibreChat fork at tag ``audittrace-v1.37.0``: ``packages/api/src/tools/registry/definitions.ts:358``
+  and ``auditTraceImage.ts``, prompt limit 400, no ``maxLength``);
 * the JS of each ``tests {}`` / ``script:pre-request`` block is EXECUTED under node with Bruno's
   globals stubbed, on fixture SSE bodies and fixture responses, so the assertions are shown to go
   RED on a stream WITHOUT ``index`` and on the wrong error shape. node is a hard requirement
@@ -44,17 +44,18 @@ FORK_TOOL = {
         "name": "audittrace_image",
         "description": (
             "Generate an image from a text description. Create one image per call, "
-            'and do not repeat the description outside the "prompt" field.'
+            'and do not repeat the description outside the "prompt" field. The prompt '
+            "must be at most 400 characters (about 57 words, two or three short sentences)."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "prompt": {
                     "type": "string",
-                    "maxLength": 4000,
                     "description": (
                         "A detailed text description of the image to generate, "
-                        "in English, up to 4000 characters."
+                        "in English, at most 400 characters (about 57 words, two or "
+                        "three short sentences)."
                     ),
                 }
             },

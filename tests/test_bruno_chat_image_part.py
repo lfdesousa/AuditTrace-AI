@@ -37,6 +37,7 @@ DATA_URL_PREFIX = "data:image/png;base64,"
 #: set by the request itself (pre-request script / tests block), never an env default
 RUNTIME_VARS = {"imagePartTraceId"}
 EXPECTED_ENV_READS = {
+    "chatModel",
     "imagePartData",
     "imagePartPrompt",
     "imagePartExpect",

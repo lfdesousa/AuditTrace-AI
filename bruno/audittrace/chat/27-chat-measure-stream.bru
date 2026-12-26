@@ -1,0 +1,94 @@
+meta {
+  name: POST /v1/chat/completions (measurement, stream)
+  type: http
+  seq: 27
+}
+
+post {
+  url: {{baseUrl}}/v1/chat/completions
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "model": "{{chatModel}}",
+    "messages": [
+      { "role": "user", "content": "{{chatPrompt}}" }
+    ],
+    "stream": true,
+    "max_tokens": 2048
+  }
+}
+
+script:pre-request {
+  // Body rebuilt here so a prompt containing quotes cannot break the JSON.
+  const body = {
+    model: bru.getEnvVar("chatModel"),
+    messages: [{ role: "user", content: bru.getEnvVar("chatPrompt") }],
+    stream: true,
+    max_tokens: 2048
+  };
+  // M2: `chatStreamUsage=true` asks the provider for usage in the stream.
+  if (bru.getEnvVar("chatStreamUsage") === "true") body.stream_options = { include_usage: true };
+  req.setBody(body);
+  // X-Session-Id: the caller's `chatSessionId`, else a generated one.
+  const given = bru.getEnvVar("chatSessionId");
+  req.setHeader("X-Session-Id", given ? given : "bru-measure-stream-" + Date.now());
+  // X-Thinking is sent only when `chatThinking` is set (M10).
+  const thinking = bru.getEnvVar("chatThinking");
+  if (thinking) req.setHeader("X-Thinking", thinking);
+}
+
+tests {
+  function frames(raw) {
+    const out = [];
+    for (const line of raw.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (payload === "" || payload === "[DONE]") continue;
+      try { out.push(JSON.parse(payload)); } catch (e) { continue; }
+    }
+    return out;
+  }
+  // Text outside thinking: closed blocks removed, an unfinished block hides the
+  // rest, and everything before a lone closing tag is thinking.
+  function visible(text) {
+    return String(text || "")
+      .replace(/<think>[\s\S]*?<\/think>/g, "")
+      .replace(/<think>[\s\S]*$/, "")
+      .replace(/^[\s\S]*<\/think>/, "")
+      .trim();
+  }
+  test("HTTP 200 on the streaming call", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("the stream carries a visible answer", function() {
+    let text = "";
+    for (const chunk of frames(String(res.getBody()))) {
+      for (const choice of (chunk.choices || [])) text += (choice.delta && choice.delta.content) || "";
+    }
+    expect(visible(text) !== "", "visible answer").to.equal(true);
+  });
+  test("with chatStreamUsage=true a frame carries usage above 0", function() {
+    if (bru.getEnvVar("chatStreamUsage") !== "true") return;
+    const used = frames(String(res.getBody())).filter(function(c) { return c.usage && c.usage.prompt_tokens > 0; });
+    expect(used.length > 0, "a usage frame").to.equal(true);
+  });
+  test("x-trace-id is 32 lowercase hex (stashed as chatTraceId)", function() {
+    const traceId = res.getHeader("x-trace-id");
+    expect(traceId).to.match(/^[0-9a-f]{32}$/);
+    bru.setVar("chatTraceId", traceId);
+  });
+}
+
+docs {
+  APERTUS WU-A2 (M2, M3 stream half, M4): one plain stream turn. Env: `chatModel`,
+  `chatPrompt` (one line), `chatStreamUsage` (`true` adds stream_options.include_usage),
+  `chatThinking`, `chatSessionId`. M2 is judged on the token fields of the audit ROW
+  (audit/07), in both variants. Needs scope audittrace:query.
+}

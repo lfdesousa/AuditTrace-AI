@@ -1,0 +1,64 @@
+meta {
+  name: POST /v1/chat/completions (measurement, oversized max_tokens)
+  type: http
+  seq: 28
+}
+
+post {
+  url: {{baseUrl}}/v1/chat/completions
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "model": "{{chatModel}}",
+    "messages": [
+      { "role": "user", "content": "Reply with the single word: ok" }
+    ],
+    "stream": false,
+    "max_tokens": {{oversizedMaxTokens}}
+  }
+}
+
+script:pre-request {
+  const raw = String(bru.getEnvVar("oversizedMaxTokens") || "");
+  if (!/^[1-9][0-9]*$/.test(raw)) throw new Error("oversizedMaxTokens must be a positive integer");
+  req.setBody({
+    model: bru.getEnvVar("chatModel"),
+    messages: [{ role: "user", content: "Reply with the single word: ok" }],
+    stream: false,
+    max_tokens: Number(raw)
+  });
+  // X-Session-Id: the caller's `chatSessionId`, else a generated one.
+  const given = bru.getEnvVar("chatSessionId");
+  req.setHeader("X-Session-Id", given ? given : "bru-measure-oversized-" + Date.now());
+}
+
+tests {
+  test("a relayed 4xx, not a completion", function() {
+    const status = res.getStatus();
+    expect(status >= 400 && status < 500, "status " + status).to.equal(true);
+  });
+  test("the upstream message states the limit", function() {
+    const error = res.getBody().error || {};
+    expect(String(error.message || "")).to.match(/[0-9]{4,}/);
+  });
+  test("x-trace-id is 32 lowercase hex (stashed as chatTraceId)", function() {
+    const traceId = res.getHeader("x-trace-id");
+    expect(traceId).to.match(/^[0-9a-f]{32}$/);
+    bru.setVar("chatTraceId", traceId);
+  });
+}
+
+docs {
+  APERTUS WU-A2 (M6): the context window. A non-stream turn whose `max_tokens`
+  (env `oversizedMaxTokens`) is far above any window, so the provider refuses it and
+  names its limit; nothing is generated. A provider that silently caps the value instead
+  answers 200 and this request is red: record it, the limit is then not known from here.
+  Read the failed row with audit/07. Env: `chatModel`, `oversizedMaxTokens`.
+}
