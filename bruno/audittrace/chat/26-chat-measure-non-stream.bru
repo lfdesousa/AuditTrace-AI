@@ -1,0 +1,79 @@
+meta {
+  name: POST /v1/chat/completions (measurement, non-stream)
+  type: http
+  seq: 26
+}
+
+post {
+  url: {{baseUrl}}/v1/chat/completions
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "model": "{{chatModel}}",
+    "messages": [
+      { "role": "user", "content": "{{chatPrompt}}" }
+    ],
+    "stream": false,
+    "max_tokens": 8192
+  }
+}
+
+script:pre-request {
+  // Body rebuilt here so a prompt containing quotes cannot break the JSON.
+  const body = {
+    model: bru.getEnvVar("chatModel"),
+    messages: [{ role: "user", content: bru.getEnvVar("chatPrompt") }],
+    stream: false,
+    max_tokens: 8192
+  };
+  req.setBody(body);
+  // X-Session-Id: the caller's `chatSessionId`, else a generated one.
+  const given = bru.getEnvVar("chatSessionId");
+  req.setHeader("X-Session-Id", given ? given : "bru-measure-non-stream-" + Date.now());
+  // X-Thinking is sent only when `chatThinking` is set (M10).
+  const thinking = bru.getEnvVar("chatThinking");
+  if (thinking) req.setHeader("X-Thinking", thinking);
+}
+
+tests {
+  // Text outside thinking: closed blocks removed, an unfinished block hides the
+  // rest, and everything before a lone closing tag is thinking.
+  function visible(text) {
+    return String(text || "")
+      .replace(/<think>[\s\S]*?<\/think>/g, "")
+      .replace(/<think>[\s\S]*$/, "")
+      .replace(/^[\s\S]*<\/think>/, "")
+      .trim();
+  }
+  test("HTTP 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("OpenAI chat completion with a visible answer", function() {
+    const b = res.getBody();
+    expect(b.object).to.equal("chat.completion");
+    expect(visible(b.choices[0].message.content) !== "", "visible answer").to.equal(true);
+  });
+  test("usage carries prompt and completion tokens", function() {
+    const usage = res.getBody().usage || {};
+    expect(usage.prompt_tokens > 0 && usage.completion_tokens > 0, "tokens above 0").to.equal(true);
+  });
+  test("x-trace-id is 32 lowercase hex (stashed as chatTraceId)", function() {
+    const traceId = res.getHeader("x-trace-id");
+    expect(traceId).to.match(/^[0-9a-f]{32}$/);
+    bru.setVar("chatTraceId", traceId);
+  });
+}
+
+docs {
+  APERTUS WU-A2 (M1, M10): one plain non-stream turn. Env: `chatModel`, `chatPrompt`
+  (one line), `chatThinking` (empty = no X-Thinking header), `chatSessionId`.
+  The audit row is read back with audit/02 (`--env-var traceId=<chatTraceId>`) and
+  audit/07. Needs scope audittrace:query.
+}

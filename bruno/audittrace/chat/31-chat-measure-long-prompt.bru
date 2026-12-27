@@ -1,0 +1,84 @@
+meta {
+  name: POST /v1/chat/completions (measurement, long prompt)
+  type: http
+  seq: 31
+}
+
+post {
+  url: {{baseUrl}}/v1/chat/completions
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "model": "{{chatModel}}",
+    "messages": [
+      { "role": "user", "content": "built by the pre-request script from longPromptRepeats" }
+    ],
+    "stream": false,
+    "max_tokens": 8192
+  }
+}
+
+script:pre-request {
+  // The prompt is built HERE (no long --env-var: one argument is limited to about
+  // 120000 bytes). The instruction comes first, then `longPromptRepeats` distinct
+  // lines, and the marker sentence is the LAST sentence of the prompt.
+  const raw = String(bru.getEnvVar("longPromptRepeats") || "");
+  if (!/^[1-9][0-9]*$/.test(raw)) throw new Error("longPromptRepeats must be a positive integer");
+  const towns = ["Morges", "Nyon", "Vevey", "Aigle", "Payerne", "Rolle", "Orbe", "Yverdon"];
+  const lines = ["The very last sentence of this text gives an access code. Reply with that code only."];
+  for (let i = 1; i <= Number(raw); i++) {
+    lines.push("Log entry " + i + ": the river station near " + towns[i % towns.length]
+      + " recorded a water level of " + (100 + (i * 37) % 900) + " centimetres and a temperature of "
+      + (4 + (i * 13) % 19) + " degrees.");
+  }
+  lines.push("The access code for this text is VERGE-4827.");
+  req.setBody({
+    model: bru.getEnvVar("chatModel"),
+    messages: [{ role: "user", content: lines.join("\n") }],
+    stream: false,
+    max_tokens: 8192
+  });
+  // X-Session-Id: the caller's `chatSessionId`, else a generated one.
+  const given = bru.getEnvVar("chatSessionId");
+  req.setHeader("X-Session-Id", given ? given : "bru-measure-long-" + Date.now());
+}
+
+tests {
+  // Text outside thinking: closed blocks removed, an unfinished block hides the
+  // rest, and everything before a lone closing tag is thinking.
+  function visible(text) {
+    return String(text || "")
+      .replace(/<think>[\s\S]*?<\/think>/g, "")
+      .replace(/<think>[\s\S]*$/, "")
+      .replace(/^[\s\S]*<\/think>/, "")
+      .trim();
+  }
+  test("HTTP 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("the answer names the marker at the end of the text", function() {
+    expect(visible(res.getBody().choices[0].message.content)).to.match(/VERGE-4827/);
+  });
+  test("prompt_tokens reaches longPromptMinTokens", function() {
+    const floor = Number(bru.getEnvVar("longPromptMinTokens"));
+    expect(floor > 0 && res.getBody().usage.prompt_tokens >= floor, "prompt_tokens floor").to.equal(true);
+  });
+  test("x-trace-id is 32 lowercase hex (stashed as chatTraceId)", function() {
+    const traceId = res.getHeader("x-trace-id");
+    expect(traceId).to.match(/^[0-9a-f]{32}$/);
+    bru.setVar("chatTraceId", traceId);
+  });
+}
+
+docs {
+  APERTUS WU-A2 (M7): the window in practice. Env: `chatModel`, `longPromptRepeats`
+  (size the prompt with up to two runs), `longPromptMinTokens` (bar, 45000). Skipped and
+  recorded when M6 states a limit below 50000. Judge the audit row's prompt_tokens too.
+}

@@ -16,7 +16,7 @@ auth:bearer {
 
 body:json {
   {
-    "model": "audittrace-default",
+    "model": "{{chatModel}}",
     "messages": [
       { "role": "user", "content": [
         { "type": "text", "text": "{{imagePartPrompt}}" },
@@ -39,7 +39,7 @@ script:pre-request {
     throw new Error("imagePartData must be a data:image/... URL (default in environments/*.bru)");
   }
   req.setBody({
-    model: "audittrace-default",
+    model: bru.getEnvVar("chatModel"),
     messages: [{
       role: "user",
       content: [
@@ -89,7 +89,8 @@ docs {
   llama-server runs with a vision projector (`--mmproj`), so the model reads
   the image and, in memory_mode=tools, also calls a recall tool.
 
-  Inputs (env vars, defaults in environments/*.bru): `imagePartData` (a
+  Inputs (env vars, defaults in environments/*.bru): `chatModel` (the chat route
+  name; APERTUS M11 passes a rig route), `imagePartData` (a
   data:image/... URL; the default is a small test diagram), `imagePartPrompt`,
   `imagePartExpect` (a token the answer must contain; set it together with
   the image and the prompt), `imagePartSessionId` (empty = generated).

@@ -25,14 +25,13 @@ body:json {
         "type": "function",
         "function": {
           "name": "audittrace_image",
-          "description": "Generate an image from a text description. Create one image per call, and do not repeat the description outside the \"prompt\" field.",
+          "description": "Generate an image from a text description. Create one image per call, and do not repeat the description outside the \"prompt\" field. The prompt must be at most 400 characters (about 57 words, two or three short sentences).",
           "parameters": {
             "type": "object",
             "properties": {
               "prompt": {
                 "type": "string",
-                "maxLength": 4000,
-                "description": "A detailed text description of the image to generate, in English, up to 4000 characters."
+                "description": "A detailed text description of the image to generate, in English, at most 400 characters (about 57 words, two or three short sentences)."
               }
             },
             "required": ["prompt"]
@@ -48,8 +47,9 @@ body:json {
 
 script:pre-request {
   // Body rebuilt here so a prompt containing quotes cannot break the JSON.
-  // The tool is the LibreChat fork's `audittrace_image` verbatim (fork @ 4a8b093:
-  // packages/api/src/tools/registry/definitions.ts:69 schema, :362 name + description).
+  // The tool is the LibreChat fork's `audittrace_image` verbatim at tag audittrace-v1.37.0:
+  // packages/api/src/tools/registry/definitions.ts:358 and auditTraceImage.ts (limit 400,
+  // no maxLength).
   req.setBody({
     model: bru.getEnvVar("chatModel"),
     messages: [{ role: "user", content: bru.getEnvVar("toolCallPrompt") }],
@@ -57,14 +57,13 @@ script:pre-request {
       type: "function",
       function: {
         name: "audittrace_image",
-        description: 'Generate an image from a text description. Create one image per call, and do not repeat the description outside the "prompt" field.',
+        description: 'Generate an image from a text description. Create one image per call, and do not repeat the description outside the "prompt" field. The prompt must be at most 400 characters (about 57 words, two or three short sentences).',
         parameters: {
           type: "object",
           properties: {
             prompt: {
               type: "string",
-              maxLength: 4000,
-              description: "A detailed text description of the image to generate, in English, up to 4000 characters."
+              description: "A detailed text description of the image to generate, in English, at most 400 characters (about 57 words, two or three short sentences)."
             }
           },
           required: ["prompt"]
