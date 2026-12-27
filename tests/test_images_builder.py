@@ -15,11 +15,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from audittrace import config, dependencies
 from audittrace.db.models import ImageItem, ImageScanTracking
 from audittrace.memory_body_limit_middleware import MemoryBodyLimitMiddleware
+from audittrace.routes.image_ingest_policy import _require_admin
 from audittrace.services.image_ingest import (
     audit_row,
     gates,
@@ -46,6 +48,9 @@ from audittrace.services.image_store.memory.memory_image_store_factory import (
 )
 from audittrace.services.image_store.registry import ImageStoreRegistry
 from audittrace.services.image_store.s3.lazy_provider import LazyProvider
+from audittrace.services.image_store.s3.s3_image_store_factory import (
+    S3ImageStoreFactory,
+)
 from audittrace.services.image_store.s3.staged_objects import StagedObjects
 from audittrace.services.image_store.sources.schema import ImageSourcesSchema
 from audittrace.services.image_store.sources.source import ImageSource
@@ -849,3 +854,22 @@ def test_the_migration_revokes_delete_on_image_items_from_the_app_role() -> None
     assert "REVOKE DELETE ON image_items FROM audittrace_app" in (
         revision._APP_ROLE_GRANTS
     )
+
+
+class TestCallerAndProviderBranches:
+    def test_the_route_checks_the_admin_scope_itself(self) -> None:
+        """Defence in depth behind ``validate_jwt``: it breaks if the check goes."""
+        request = SimpleNamespace(headers={"authorization": "Bearer x"})
+        caller = SimpleNamespace(is_admin=False, scopes=[UPLOAD_SCOPE])
+        with pytest.raises(HTTPException) as refused:
+            _require_admin(request, caller)  # type: ignore[arg-type]
+        assert refused.value.status_code == 403
+
+    def test_a_registered_provider_is_the_one_used(
+        self, app: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        provider = DictProvider()
+        monkeypatch.setitem(
+            dependencies.container._instances, "object_storage", provider
+        )
+        assert S3ImageStoreFactory.from_settings().provider is provider

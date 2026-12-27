@@ -3110,6 +3110,10 @@ def _find_tracer_escape_sites_in_tests() -> list[tuple[str, str, str]]:
 # ``_find_tracer_escape_sites_in_tests()`` and update BY HAND whenever a
 # legitimate new site is added — never programmatically.
 _FROZEN_TRACER_ESCAPE_SITES_IN_TESTS: tuple[tuple[str, str, str], ...] = (
+    # IR-1 (widened BY HAND): the two image-ingest no-leak rigs install a recording
+    # tracer on the module and restore it (monkeypatch).
+    ("tests/_image_ingest_rig.py", "leak_rig", "setattr(telemetry,_tracer)"),
+    ("tests/_image_ingest_rig_a1.py", "leak_rig_a1", "setattr(telemetry,_tracer)"),
     (
         "tests/console_store/test_base_stamping.py",
         "test_trace_id_is_none_when_no_span_is_active_during_the_write",

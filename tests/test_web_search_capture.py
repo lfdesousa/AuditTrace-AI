@@ -83,7 +83,8 @@ class TestAC10EventClass:
     def test_the_closed_set_gains_exactly_web_search_and_policy_change(self) -> None:
         from audittrace.routes.memory import _EVENT_CLASS_VALUES
 
-        assert _EVENT_CLASS_VALUES == EIGHT
+        # IR-1 adds ``image_ingest``.
+        assert _EVENT_CLASS_VALUES == EIGHT | {"image_ingest"}
         assert max(map(len, EIGHT)) <= 16  # interactions.event_class is String(16)
 
     def test_the_constant_is_named_and_imported_by_the_route(self) -> None:

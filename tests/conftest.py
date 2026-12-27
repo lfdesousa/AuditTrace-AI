@@ -1430,9 +1430,7 @@ def _is_image_module(request: pytest.FixtureRequest) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def _image_ingest_pilot_seams(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _image_ingest_pilot_seams(request: pytest.FixtureRequest) -> None:
     """IR-1 gate C-S5: the image tests run with the pilot policy installed and one
     consumer on the image queue. Two seams only; a test that patches them again wins."""
     if not _is_image_module(request):
@@ -1461,14 +1459,15 @@ def _image_ingest_pilot_seams(
     async def consumers() -> int:
         return 1
 
+    # taken only here: in the signature it would be set up first for EVERY test
+    # and so change the teardown order of the whole suite
+    monkeypatch = request.getfixturevalue("monkeypatch")
     monkeypatch.setattr(policy, "current", current)
     monkeypatch.setattr(readiness, "image_queue_consumers", consumers)
 
 
 @pytest.fixture(autouse=True)
-def _image_ingest_object_storage(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _image_ingest_object_storage(request: pytest.FixtureRequest) -> None:
     """The kept image tests that expect 202 need somewhere to put the original: an
     in-memory object-storage provider (the unit run has no MinIO). Named in the
     build record as the one further stub."""
@@ -1478,6 +1477,6 @@ def _image_ingest_object_storage(
     from tests._image_store_families import DictProvider
 
     provider = DictProvider()
-    monkeypatch.setattr(
+    request.getfixturevalue("monkeypatch").setattr(
         dependencies, "_create_object_storage_provider", lambda settings: provider
     )

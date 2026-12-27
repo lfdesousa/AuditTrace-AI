@@ -361,6 +361,14 @@ components:
           default: "application/octet-stream"
           description: "Claimed MIME from the /memory/upload caller (server-side magic-byte sniff is NOT echoed here)"
         user_id: { type: string, minLength: 1 }
+        pipeline:
+          type: string
+          enum: ["document", "image"]
+          default: "document"
+          description: "Which scan pipeline takes the request; image requests use their own queue"
+        keep_original:
+          type: boolean
+          description: "Image requests only: keep the uploaded original after the scan"
         trace_id:
           type: string
           description: "OTel trace_id (32-char hex)"
