@@ -138,6 +138,7 @@ LABELS: dict[str, str] = {
     "/memory": "memory",
     "/console/files/{filename}/promote": "console_files_promote",
     "/console/files": "console_files",
+    "/console/images": "console_images",
     "/console/conversations": "console_conversations",
     "/console/presets": "console_presets",
     "/console/prompts": "console_prompts",
@@ -191,7 +192,7 @@ ROUTES = _proxy_routes()
 def test_the_app_has_the_twentyone_proxy_routes() -> None:
     """The cells below would be vacuous over a wrong route list. (19 + the two
     GET-only evidence routes of CONSOLE-AUDIT-EVIDENCE WU-C.)"""
-    assert len(ROUTES) == 21
+    assert len(ROUTES) == 22
     assert {label for _m, _p, label in ROUTES.values()} == set(LABELS.values())
 
 

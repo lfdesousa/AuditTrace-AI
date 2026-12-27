@@ -34,8 +34,9 @@ ON = [
 ]
 OFF = ["--set", "console.enabled=true"]
 COLLECTIONS = ("decisions", "skills", "semantic", "ai_research_papers")
-CORPUS_WRITE = {f"memory:corpus:{c}:write" for c in COLLECTIONS}
-CORPUS_READ = {f"memory:corpus:{c}:read" for c in COLLECTIONS}
+# IR-1: the image library is not a document collection but holds the same scope pair.
+CORPUS_WRITE = {f"memory:corpus:{c}:write" for c in (*COLLECTIONS, "images")}
+CORPUS_READ = {f"memory:corpus:{c}:read" for c in (*COLLECTIONS, "images")}
 ADMIN_SCOPE, ADMIN_ROLE, CURATOR_ROLE = (
     "audittrace:admin",
     "audittrace-admin",

@@ -140,6 +140,7 @@ from audittrace.routes.memory_write_support import (
 )
 from audittrace.services.embedder import embed_via_nomic
 from audittrace.services.episodic import EpisodicService
+from audittrace.services.image_ingest.formats import sniff
 from audittrace.services.index_routing import collection_for_key
 from audittrace.services.layer_listing import list_layer_objects
 from audittrace.services.memory_audit import (
@@ -308,6 +309,10 @@ def _chroma_ids(user: UserContext, tier: str, ids: list[str]) -> list[str]:
     if tier == "corpus":
         return list(ids)
     return [private_physical_id(user, i) for i in ids]
+
+
+#: Raster kinds that belong to the image intake, never to the text upload.
+_IMAGE_UPLOAD_KINDS = frozenset({"jpeg", "png", "webp", "gif", "tiff", "heic", "avif"})
 
 
 def _get_minio_client() -> Any:
@@ -730,6 +735,12 @@ async def upload_memory_file(
         )
         response.status_code = 202
         return body
+
+    if sniff(content[:4096]) in _IMAGE_UPLOAD_KINDS:
+        raise HTTPException(
+            status_code=400,
+            detail="images are not text documents: upload them to POST /memory/images",
+        )
 
     # ── Legacy synchronous path (markdown, etc.) ────────────────
     # ADR-062 Phase B (WU-B5): defaults to the caller's PRIVATE tier.

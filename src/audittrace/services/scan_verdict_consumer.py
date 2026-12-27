@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from audittrace.config import Settings
+    from audittrace.services.image_ingest.verdict_apply import ImageVerdictApplier
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +128,7 @@ class ScanVerdictConsumer:
         episodic_bucket: str = "memory-shared",
         episodic_prefix: str = "episodic/papers/",
         index_queue: asyncio.Queue[IndexRequestEnvelope] | None = None,
+        images: ImageVerdictApplier | None = None,
     ) -> None:
         self._settings = settings
         self._session_factory = session_factory
@@ -139,6 +141,8 @@ class ScanVerdictConsumer:
         # tests, and any caller that doesn't wire the index pipeline) —
         # the clean-verdict branch below simply skips enqueueing.
         self._index_queue = index_queue
+        # IR-1 — ``None`` leaves image verdicts to the "unknown row" branch.
+        self._images = images
         self._connection: Any = None
         self._channel: Any = None
         self._queue: Any = None
@@ -288,6 +292,9 @@ class ScanVerdictConsumer:
         scan_status = _VERDICT_TO_SCAN_STATUS.get(kind)
         if scan_status is None:
             raise ValueError(f"unknown verdict kind: {kind!r}")
+        # An image verdict is not a manifest row of this table.
+        if self._images is not None and await self._images.apply(payload):
+            return
 
         async with self._session_factory() as session:
             row = await session.get(MemoryItem, scan_id)

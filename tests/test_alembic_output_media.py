@@ -73,9 +73,9 @@ def test_the_revision_id_is_the_documented_sha256_prefix() -> None:
 
 def test_042_is_on_041_and_043_is_the_single_head_on_it() -> None:
     script = ScriptDirectory.from_config(_cfg())
-    assert script.get_heads() == [
-        "40953f3f6624"
-    ]  # 043 (B6), see test_alembic_web_search.py
+    assert script.get_heads() == ["2c76397a4a7d"]  # 044 (IR-1), on 043
+    images = script.get_revision("2c76397a4a7d")
+    assert images is not None and images.down_revision == "40953f3f6624"
     child = script.get_revision("40953f3f6624")
     assert child is not None and child.down_revision == REVISION
     module = importlib.import_module(MODULE)

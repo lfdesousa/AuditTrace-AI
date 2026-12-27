@@ -129,6 +129,14 @@ ALL_SCOPES: dict[str, str] = {
     # curator-tier — optional-only on operator clients, never granted
     # (default or optional) to end-user clients or to the reserved SC-09
     # audittrace-restricted client (WU-A3, project_restricted_client_sc09_reserved).
+    "memory:corpus:images:write": (
+        "Upload images into the shared corpus (POST /memory/images?tier=corpus). "
+        "Curator-tier: never granted to end-user clients or audittrace-restricted."
+    ),
+    "memory:corpus:images:read": (
+        "Read the shared-corpus images. Declared now; first enforced by a later "
+        "work unit."
+    ),
     "memory:corpus:decisions:read": (
         "Read the shared-corpus ``decisions`` collection (Layer 5, "
         "ADR-062 §4) — distinct from the per-user memory:semantic:read."

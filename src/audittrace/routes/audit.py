@@ -160,14 +160,15 @@ async def list_interactions(
         None,
         description=(
             "Filter by event_class: 'interaction' | 'security' | 'assessment' "
-            "| 'memory_access' | 'acl_authz' | 'image_gen' | 'web_search' | 'policy_change' (ADR-048 / ADR-058 / ADR-062 §5 / "
+            "| 'memory_access' | 'acl_authz' | 'image_gen' | 'web_search' | 'policy_change' | 'image_ingest' (ADR-048 / ADR-058 / ADR-062 §5 / "
             "the Sovereign Authorization Layer EPIC). Pull a whole recorded "
             "self-assessment with event_class=assessment & "
             "session_id=<assessment_id>; pull every /memory/* access with "
             "event_class=memory_access; pull every sovereign ACL write "
             "attempt (granted or denied) with event_class=acl_authz; pull "
             "every image-generation call with event_class=image_gen; pull every web "
-            "search with event_class=web_search."
+            "search with event_class=web_search; pull every image intake and verdict "
+            "with event_class=image_ingest."
         ),
     ),
     trace_id: str | None = Query(

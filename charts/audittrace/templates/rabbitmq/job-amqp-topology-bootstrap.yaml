@@ -157,6 +157,11 @@ spec:
                   >/dev/null
               echo "  ✓ queue audittrace.scan.requests (quorum, DLX→audittrace.scan.dlx)"
 
+              put "/api/queues/${VHOST}/audittrace.scan.image.requests" \
+                  '{"auto_delete":false,"durable":true,"arguments":{"x-queue-type":"quorum","x-dead-letter-exchange":"audittrace.scan.dlx","x-delivery-limit":5}}' \
+                  >/dev/null
+              echo "  ✓ queue audittrace.scan.image.requests (quorum, DLX→audittrace.scan.dlx)"
+
               put "/api/queues/${VHOST}/audittrace.scan.requests.dlq" \
                   '{"auto_delete":false,"durable":true,"arguments":{"x-queue-type":"quorum"}}' \
                   >/dev/null
@@ -184,6 +189,7 @@ spec:
                 echo "  ✓ ${ex} → ${queue} (key=${key})"
               }
               bind audittrace.scan          audittrace.scan.requests    "scan.request.*"
+              bind audittrace.scan          audittrace.scan.image.requests "scan.image.requested"
               bind audittrace.scan.dlx      audittrace.scan.requests.dlq "#"
               bind audittrace.scan.verdicts audittrace.scan.verdicts    "scan.verdict.*"
               bind audittrace.scan.audit    audittrace.scan.audit       "scan.audit.*"
@@ -196,7 +202,7 @@ spec:
                 # creation), write to scan.verdicts + scan.audit,
                 # read from scan.requests.
                 put "/api/permissions/${VHOST}/${CC_USER}" \
-                    '{"configure":"","write":"^audittrace\\.scan\\.(verdicts|audit)$","read":"^audittrace\\.scan\\.requests$"}' \
+                    '{"configure":"","write":"^audittrace\\.scan\\.(verdicts|audit)$","read":"^audittrace\\.scan(\\.image)?\\.requests$"}' \
                     >/dev/null
                 echo "  ✓ content-control user provisioned with scoped vhost permissions"
               else

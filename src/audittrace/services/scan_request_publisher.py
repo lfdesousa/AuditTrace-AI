@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import update
 
-from audittrace.db.models import MemoryItem
+from audittrace.db.models import ImageScanTracking, MemoryItem
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -66,6 +66,10 @@ class ScanRequestEnvelope:
     size_bytes: int
     claimed_content_type: str
     traceparent: str
+    #: ``document`` (default) or ``image``; an image request also says whether the
+    #: scanner keeps the original.
+    pipeline: str = "document"
+    keep_original: bool = False
 
     def as_amqp_payload(self) -> dict[str, Any]:
         """Translate to the cross-repo ScanRequest contract (v1.yaml).
@@ -84,7 +88,12 @@ class ScanRequestEnvelope:
         bit, hence the ``-flat`` suffix on the in-prod image tag.
         Anchor: ``feedback_no_more_drifts``, B4b PR.
         """
+        image_only: dict[str, Any] = (
+            {"keep_original": self.keep_original} if self.pipeline == "image" else {}
+        )
         return {
+            "pipeline": self.pipeline,
+            **image_only,
             "scan_id": self.scan_id,
             "user_id": self.user_id,
             "trace_id": self.trace_id,
@@ -127,12 +136,18 @@ class ScanRequestPublisher:
             return
         # ``UPDATE … WHERE id=:scan_id AND published_at_ms IS NULL``
         # makes the marker idempotent under crash-restart races.
+        # an image is tracked in its own table, a document in the manifest
+        table, key = (
+            (ImageScanTracking, ImageScanTracking.scan_id)
+            if envelope.pipeline == "image"
+            else (MemoryItem, MemoryItem.id)
+        )
         try:
             async with self._session_factory() as session:
                 await session.execute(
-                    update(MemoryItem)
-                    .where(MemoryItem.id == envelope.scan_id)
-                    .where(MemoryItem.published_at_ms.is_(None))
+                    update(table)
+                    .where(key == envelope.scan_id)
+                    .where(table.published_at_ms.is_(None))
                     .values(published_at_ms=_now_ms())
                 )
                 await session.commit()

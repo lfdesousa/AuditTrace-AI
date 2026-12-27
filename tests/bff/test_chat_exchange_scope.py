@@ -265,9 +265,11 @@ class TestTheFixtureIsTheMeasuredDefect:
     """Positive controls: the login token really carries write scopes, so a
     green result below cannot come from a subject token that had none."""
 
-    def test_the_login_token_carries_the_twelve_write_scopes(self) -> None:
+    def test_the_login_token_carries_the_thirteen_write_scopes(self) -> None:
         writes = sorted(s for s in login_token_scopes() if s.endswith(":write"))
-        assert len(writes) == 12, writes
+        # IR-1 added ``memory:upload:write`` for POST /console/images.
+        assert len(writes) == 13, writes
+        assert "memory:upload:write" in writes
         assert "memory:episodic:write" in writes
         assert "memory:session:write" in writes
 

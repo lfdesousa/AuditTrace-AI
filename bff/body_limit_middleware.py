@@ -31,11 +31,12 @@ class BodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
         settings = get_settings()
-        files = scope.get("path", "").rstrip("/") == "/console/files"
-        ceiling = (
-            settings.console_files_max_body_bytes
-            if files
-            else settings.max_request_body_bytes
+        ceilings = {
+            "/console/files": settings.console_files_max_body_bytes,
+            "/console/images": settings.console_images_max_body_bytes,
+        }
+        ceiling = ceilings.get(
+            scope.get("path", "").rstrip("/"), settings.max_request_body_bytes
         )
         declared = dict(scope.get("headers") or []).get(b"content-length")
         if declared is not None and declared.isdigit() and int(declared) > ceiling:

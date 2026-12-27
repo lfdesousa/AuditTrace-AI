@@ -308,6 +308,26 @@ spec:
                       "arn:aws:s3:::${PRIVATE_BUCKET}",
                       "arn:aws:s3:::${PRIVATE_BUCKET}/*"
                     ]
+                  },
+                  {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject", "s3:DeleteObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/images-staging/*"]
+                  },
+                  {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/images/*"]
+                  },
+                  {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject", "s3:PutObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/policy/image-ingest/*"]
+                  },
+                  {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/policy/image-sources/*"]
                   }{{ if .Values.webSearch.enabled }},
                   {
                     "Effect": "Allow",
@@ -341,6 +361,11 @@ spec:
                     "Effect": "Allow",
                     "Action": ["s3:PutObject"],
                     "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/episodic/papers/*"]
+                  },
+                  {
+                    "Effect": "Allow",
+                    "Action": ["s3:PutObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/images-staging/*"]
                   },
                   {
                     "Effect": "Deny",

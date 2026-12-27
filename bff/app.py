@@ -188,6 +188,7 @@ from bff.console_file_records_proxy import (
 )
 from bff.console_file_records_scopes import CONSOLE_FILE_RECORDS_SCOPE_STRING
 from bff.console_files_scopes import INGEST_SCOPE_STRING
+from bff.console_images_scopes import IMAGE_INGEST_SCOPE_STRING
 from bff.console_presets_proxy import (
     ConsolePresetsProxyError,
     proxy_console_presets_request,
@@ -706,6 +707,70 @@ def create_app() -> FastAPI:
         except MemoryProxyError as exc:
             return refuse_route(
                 "console_files",
+                UPSTREAM_UNAVAILABLE,
+                request.headers,
+                sub=inbound_sub,
+                cause=exc,
+            )
+
+    @app.post("/console/images", response_model=None)
+    @route_last_resort("console_images")
+    async def console_images(
+        request: Request,
+        settings: Settings = Depends(get_settings),
+        http_client: httpx.AsyncClient = Depends(get_http_client),
+    ) -> StreamingResponse | JSONResponse:
+        """The console's image upload (IR-1). Exchanges for ONLY
+        ``memory:upload:write`` and proxies the multipart upload byte-faithful to
+        ``/memory/images`` with NO query string: the private tier, whatever the
+        caller's own query says. Same fail-closed shape as ``console_files``.
+        """
+        token = _extract_bearer_token(request.headers.get("authorization"))
+        try:
+            claims = await validate_inbound_token(token, settings, http_client)
+        except InboundTokenError as exc:
+            return refuse_route(
+                "console_images",
+                for_inbound_failure(exc.failure),
+                request.headers,
+                sub=None,
+                cause=exc,
+            )
+
+        assert token is not None
+        inbound_sub = claims["sub"]
+        request.state.verified_sub = inbound_sub
+        try:
+            minted_token = await exchange_token(
+                token,
+                inbound_sub,
+                settings,
+                http_client,
+                requested_scope=IMAGE_INGEST_SCOPE_STRING,
+            )
+        except TokenExchangeError as exc:
+            return refuse_route(
+                "console_images",
+                for_exchange_failure(exc.failure),
+                request.headers,
+                sub=inbound_sub,
+                cause=exc,
+            )
+
+        try:
+            return await proxy_memory_request(
+                "POST",
+                "images",
+                "",
+                await request.body(),
+                request.headers.get("content-type"),
+                minted_token,
+                settings,
+                http_client,
+            )
+        except MemoryProxyError as exc:
+            return refuse_route(
+                "console_images",
                 UPSTREAM_UNAVAILABLE,
                 request.headers,
                 sub=inbound_sub,

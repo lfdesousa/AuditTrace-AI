@@ -176,6 +176,9 @@ class Settings(BaseSettings):
     # (arithmetic, not a measurement).
     console_files_max_body_bytes: int = Field(default=5_242_880, gt=0)
     max_request_body_bytes: int = Field(default=68_157_440, gt=0)
+    # IR-1 — the image upload ceiling; the server's
+    # ``image_ingest_max_request_bytes`` default, never above the general ceiling.
+    console_images_max_body_bytes: int = Field(default=51_048_576, gt=0)
 
     # M3 Sovereign-Attach WU-4 — the "keep this" promote route
     # (``POST /console/files/{filename}/promote``) forwards this value

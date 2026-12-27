@@ -329,6 +329,41 @@ ignore = ["E501"]  # Line length handled by black
 # convention the moment any scripts/*.py file is touched — TOKEN-GUARD hit this on
 # scripts/check-agent-def-token-guard.py + scripts/index-chromadb.py (2026-08-11).
 "scripts/*.py" = ["N999"]
+# IR-1: the ratified RED files are never edited, so never reformatted or re-sorted.
+"tests/_image_ingest_ast_rules.py" = ["N815", "I001"]
+"tests/_image_ingest_ast_rules_a1.py" = ["N815", "I001"]
+"tests/_image_ingest_closure.py" = ["N815", "I001"]
+"tests/_image_ingest_rig.py" = ["N815", "I001"]
+"tests/_image_ingest_rig_a1.py" = ["N815", "I001"]
+"tests/_image_store_families.py" = ["N815", "I001"]
+"tests/test_chart_image_ingest.py" = ["N815", "I001"]
+"tests/test_image_ingest_addendum1.py" = ["N815", "I001"]
+"tests/test_image_ingest_addendum2.py" = ["N815", "I001"]
+"tests/test_image_ingest_contract.py" = ["N815", "I001"]
+"tests/test_image_ingest_engineering.py" = ["N815", "I001"]
+"tests/test_image_ingest_telemetry_no_leak.py" = ["N815", "I001"]
+"tests/test_image_ingest_units.py" = ["N815", "I001"]
+"tests/test_image_sources_schema.py" = ["N815", "I001"]
+"tests/test_image_store_contract.py" = ["N815", "I001"]
+
+[tool.ruff.format]
+exclude = [
+    "tests/_image_ingest_ast_rules.py",
+    "tests/_image_ingest_ast_rules_a1.py",
+    "tests/_image_ingest_closure.py",
+    "tests/_image_ingest_rig.py",
+    "tests/_image_ingest_rig_a1.py",
+    "tests/_image_store_families.py",
+    "tests/test_chart_image_ingest.py",
+    "tests/test_image_ingest_addendum1.py",
+    "tests/test_image_ingest_addendum2.py",
+    "tests/test_image_ingest_contract.py",
+    "tests/test_image_ingest_engineering.py",
+    "tests/test_image_ingest_telemetry_no_leak.py",
+    "tests/test_image_ingest_units.py",
+    "tests/test_image_sources_schema.py",
+    "tests/test_image_store_contract.py",
+]
 
 [tool.ruff.lint.isort]
 known-first-party = ["audittrace"]

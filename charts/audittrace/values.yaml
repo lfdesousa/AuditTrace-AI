@@ -1343,6 +1343,7 @@ console:
       memory:prompts:write
       memory:semantic:read
       memory:semantic:write
+      memory:upload:write
       memory:session:write
       memory:tool_favorites:read-own
       memory:tool_favorites:write

@@ -28,9 +28,11 @@ from audittrace.routes import (
     context,
     evidence,
     health,
+    image_ingest_policy,
     images,
     mcp,
     memory,
+    memory_images,
     refusals,
     session,
     web_search,
@@ -229,6 +231,9 @@ async def _bootstrap_scan_pipeline(app: FastAPI, settings: Any) -> Any:
     """
     import contextlib  # noqa: PLC0415 — local to keep import surface tight
 
+    from audittrace.services.image_wiring import (  # noqa: PLC0415
+        build_image_services,
+    )
     from audittrace.services.index_janitor import IndexJanitor  # noqa: PLC0415
     from audittrace.services.index_worker import (  # noqa: PLC0415
         IndexRequestEnvelope,
@@ -302,10 +307,15 @@ async def _bootstrap_scan_pipeline(app: FastAPI, settings: Any) -> Any:
         name="index-janitor",
     )
 
+    image_applier, image_janitor = build_image_services(settings, scan_session_factory)
+    image_janitor_task = asyncio.create_task(
+        image_janitor.run(), name="image-staging-janitor"
+    )
     verdict_consumer = ScanVerdictConsumer(
         settings=settings,
         session_factory=scan_session_factory,
         index_queue=index_queue,
+        images=image_applier,
     )
     stack.push_async_callback(verdict_consumer.aclose)
     audit_consumer = ScanAuditConsumer(
@@ -327,6 +337,7 @@ async def _bootstrap_scan_pipeline(app: FastAPI, settings: Any) -> Any:
             scan_audit_task,
             index_worker_task,
             index_janitor_task,
+            image_janitor_task,
         )
         for t in tasks:
             t.cancel()
@@ -871,6 +882,9 @@ def create_app() -> FastAPI:
         app.include_router(refusals.router, tags=["audit"])
     app.include_router(session.router, prefix="/session", tags=["session"])
     app.include_router(memory.router, prefix="/memory", tags=["memory"])
+    # IR-1 — image intake, the owner's row read, and the operator's policy route.
+    app.include_router(memory_images.router, prefix="/memory", tags=["memory"])
+    app.include_router(image_ingest_policy.router, prefix="/system", tags=["system"])
     # ADR-048 PR-B3 — GET /memory/upload/status?scan_id=...
     # Owns its own prefix `/memory/upload` (sibling to memory.router's
     # `/memory`), so it adds the status endpoint without forcing the

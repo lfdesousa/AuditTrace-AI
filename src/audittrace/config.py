@@ -613,6 +613,23 @@ class Settings(BaseSettings):
     scan_janitor_interval_seconds: int = 30
     scan_janitor_grace_seconds: int = 60
 
+    # ─── IR-1 image intake ────────────────────────────────────────────────
+    # Infrastructure bounds only: changing one needs a new pod. The switches
+    # (enabled, accepted formats, keep original, the two caps) live in the
+    # runtime policy file and have no setting.
+    image_ingest_max_bytes: int = Field(default=25_000_000, gt=0)
+    image_ingest_max_pixels: int = Field(default=50_000_000, gt=0)
+    image_ingest_max_files: int = Field(default=20, gt=0)
+    image_ingest_intake_concurrency: int = Field(default=4, ge=1)
+    image_ingest_request_concurrency: int = Field(default=4, ge=1)
+    image_ingest_max_request_bytes: int = Field(default=51_048_576, gt=0)
+    # One deadline for receiving the whole body of an image request; it frees
+    # the request's place. It never bounds the handler.
+    image_ingest_body_timeout_seconds: int = Field(default=300, ge=0)
+    image_ingest_staging_grace_seconds: int = Field(default=3600, ge=0)
+    scan_image_routing_key: str = "scan.image.requested"
+    scan_image_queue: str = "audittrace.scan.image.requests"
+
     # ─── SPEC #387 Phase 1 — auto-index outbox (WU-2/WU-3) ────────────────
     # One hop after the scan outbox above: ``IndexWorker`` drains the
     # in-process index queue that ``ScanVerdictConsumer`` feeds on every

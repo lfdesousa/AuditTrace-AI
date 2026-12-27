@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from audittrace.image_request_gate import IMAGE_PATH, ImageRequestGate
 from audittrace.memory_request_too_large_error import MemoryRequestTooLargeError
 from audittrace.services.memory_write_limit import request_body_ceiling
 
@@ -24,6 +25,7 @@ class MemoryBodyLimitMiddleware:
 
     def __init__(self, app: Any) -> None:
         self.app = app
+        self._images = ImageRequestGate()
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         path = scope.get("path", "")
@@ -34,11 +36,18 @@ class MemoryBodyLimitMiddleware:
         ):
             await self.app(scope, receive, send)
             return
+        if path.rstrip("/") == IMAGE_PATH:
+            await self._images.serve(self._limit, scope, receive, send)
+            return
+        await self._limit(scope, receive, send)
+
+    async def _limit(self, scope: Any, receive: Any, send: Any) -> None:
+        path = scope.get("path", "")
         ceiling = request_body_ceiling(path)
         headers = dict(scope.get("headers") or [])
         declared = headers.get(b"content-length")
         if declared is not None and declared.isdigit() and int(declared) > ceiling:
-            await self._refuse(send, ceiling)
+            await self._refuse(send, ceiling, path)
             return
 
         received = 0
@@ -62,7 +71,7 @@ class MemoryBodyLimitMiddleware:
             if overflowed:
                 if not answered:
                     answered = True
-                    await self._refuse(send, ceiling)
+                    await self._refuse(send, ceiling, path)
                 return
             answered = answered or message["type"] == "http.response.start"
             await send(message)
@@ -72,13 +81,22 @@ class MemoryBodyLimitMiddleware:
         except MemoryRequestTooLargeError:
             if answered:
                 raise
-            await self._refuse(send, ceiling)
+            await self._refuse(send, ceiling, path)
 
     @staticmethod
-    async def _refuse(send: Any, ceiling: int) -> None:
-        body = json.dumps(
-            {"detail": f"memory request body exceeds the limit of {ceiling} bytes"}
-        ).encode()
+    async def _refuse(send: Any, ceiling: int, path: str) -> None:
+        content = {
+            "detail": f"memory request body exceeds the limit of {ceiling} bytes"
+        }
+        if path.rstrip("/") == IMAGE_PATH:
+            content = {
+                "code": "image_request_too_large",
+                "message": (
+                    f"a POST {IMAGE_PATH} request body exceeds the limit of "
+                    f"{ceiling} bytes"
+                ),
+            }
+        body = json.dumps(content).encode()
         await send(
             {
                 "type": "http.response.start",

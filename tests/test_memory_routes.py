@@ -7124,6 +7124,8 @@ class TestEventClassValues:
             # change of the page-read policy (``PUT /system/web-search/read-policy``).
             "web_search",
             "policy_change",
+            # IR-1: every image accepted, refused or settled.
+            "image_ingest",
         }
         assert _EVENT_CLASS_VALUES == expected
 

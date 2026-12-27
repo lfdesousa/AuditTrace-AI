@@ -362,9 +362,18 @@ spec:
             # OTEL_RESOURCE_ATTRIBUTES there — the earlier env-loop
             # then takes precedence. The version token always tracks
             # the chart, never a values overlay.
+            # IR-1 — the image scan route; the topology Job declares the same names.
+            - name: AUDITTRACE_SCAN_IMAGE_ROUTING_KEY
+              value: "scan.image.requested"
+            - name: AUDITTRACE_SCAN_IMAGE_QUEUE
+              value: "audittrace.scan.image.requests"
             - name: OTEL_RESOURCE_ATTRIBUTES
               value: "service.namespace=audittrace,service.version={{ .Chart.AppVersion }},deployment.environment={{ .Values.global.environment | default "local" }}"
           volumeMounts:
+            # IR-1 — the multipart spool of uploads, bounded (4 image requests at
+            # the request ceiling are under a quarter of it).
+            - name: tmp
+              mountPath: /tmp
             # ADR-053 — Swiss federal TSL signer cert mounted from
             # ConfigMap. Read-only; the SwissTslTrustStoreBuilder uses
             # this to validate the Swiss TSL XAdES signature before
@@ -428,6 +437,9 @@ spec:
           resources:
             {{- toYaml .Values.memoryServer.resources | nindent 12 }}
       volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
         # ADR-053 — Swiss federal TSL signer cert as ConfigMap.
         # Vendored at chart-build time from
         # charts/audittrace/trust-store/swiss-federal-tsl/CH-TL-cert.der

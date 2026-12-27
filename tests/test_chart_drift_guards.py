@@ -4340,6 +4340,9 @@ class TestCorpusScopeGovernance:
             # Fourth collection (operator Q1, 2026-12-10; ADR-062 section 4).
             "memory:corpus:ai_research_papers:read",
             "memory:corpus:ai_research_papers:write",
+            # IR-1: the image library (gate C-B2).
+            "memory:corpus:images:read",
+            "memory:corpus:images:write",
         }
     )
 
@@ -5374,6 +5377,8 @@ class TestLibrechatConsoleClient:
     _EXPECTED_OPTIONAL_SCOPES: frozenset[str] = frozenset(
         {
             "offline_access",
+            # IR-1: POST /console/images exchanges for the private upload scope.
+            "memory:upload:write",
             "memory:episodic:write",
             "memory:procedural:write",
             "memory:semantic:write",
