@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import secrets
 from dataclasses import dataclass
 from typing import Any
@@ -29,6 +30,7 @@ PREFIX = "<|tools_prefix|>"
 INVOKE_OPEN = "<invoke>"
 _INVOKE_CLOSE = "</invoke>"
 MARKERS = (PREFIX, INVOKE_OPEN)
+_MARKER_RE = re.compile("|".join(re.escape(marker) for marker in MARKERS))
 _JSON_WS = " \t\n\r"
 
 
@@ -60,14 +62,12 @@ def _invoke_state(text: str, at: int) -> str:
 
 
 def find_marker(text: str, *, final: bool) -> tuple[int, str, bool] | None:
-    """The first marker that starts a payload: ``(offset, marker, decided)``."""
-    start = 0
-    while True:
-        hits = [(text.find(m, start), m) for m in MARKERS]
-        found = [hit for hit in hits if hit[0] >= 0]
-        if not found:
-            return None
-        at, marker = min(found)
+    """The first marker that starts a payload: ``(offset, marker, decided)``.
+
+    One pass over *text*: the markers cannot overlap each other.
+    """
+    for match in _MARKER_RE.finditer(text):
+        at, marker = match.start(), match.group()
         if marker == PREFIX:
             return at, marker, True
         state = _invoke_state(text, at)
@@ -75,7 +75,7 @@ def find_marker(text: str, *, final: bool) -> tuple[int, str, bool] | None:
             return at, marker, True
         if state == "open" and not final:
             return at, marker, False
-        start = at + 1
+    return None
 
 
 def _unique_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

@@ -19,6 +19,8 @@ edits of a reply are in ``_native_tool_turn``.
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Iterator
 from typing import Any
 
 from opentelemetry import metrics
@@ -45,9 +47,10 @@ NOTICE = (
     f"[{NOTICE_CODE}] A tool request from the model could not be read and was not run."
 )
 
-# Searched in the request: a superset of both markers. The bare word also
-# matches a prefix marker whose brackets were escaped.
-_TAINT_NEEDLES = ("tools_prefix", INVOKE_OPEN)
+# Searched in the request: a superset of both markers. The bare word, without
+# brackets, also matches when they were escaped; so does an escaped underscore
+# (``tools\\_prefix``, ``tools\\u005fprefix``).
+_TAINT_RE = re.compile(rf"tools(?:\\*_|\\+u005[fF])prefix|{re.escape(INVOKE_OPEN)}")
 
 _OUTCOMES = frozenset(
     {
@@ -104,20 +107,37 @@ def offered_tool_names(request: dict[str, Any]) -> frozenset[str]:
     return frozenset()  # ``none`` and every unknown value offer nothing
 
 
-def request_carries_marker(messages: Any) -> bool:
-    """Does any non-assistant message of the upstream request hold the markup?
+def _part_text(part: Any) -> str:
+    if isinstance(part, str):
+        return part
+    text = part.get("text") if isinstance(part, dict) else None
+    return text if isinstance(text, str) else ""
 
-    A quoted marker must never become a call, so the whole message is searched:
-    text parts, tool results and every other field. ``assistant`` messages are
-    not searched (a stated limit).
-    """
+
+def _searched_texts(messages: Any, tools: Any) -> Iterator[str]:
+    """Every text of the request that is searched for the markup."""
     for message in messages if isinstance(messages, list) else []:
         if isinstance(message, dict) and message.get("role") == "assistant":
             continue
-        text = json.dumps(message, ensure_ascii=False, default=str)
-        if any(needle in text for needle in _TAINT_NEEDLES):
-            return True
-    return False
+        yield json.dumps(message, ensure_ascii=False, default=str)
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, list):
+            # An engine may join text parts, so a marker cut in two is whole
+            # to the model: search them joined as well.
+            yield "".join(_part_text(part) for part in content)
+    for tool in tools if isinstance(tools, list) else []:
+        # Names, descriptions and parameter schemas reach the model too.
+        yield json.dumps(tool, ensure_ascii=False, default=str)
+
+
+def request_carries_marker(messages: Any, tools: Any = None) -> bool:
+    """Does a non-assistant message or an offered tool hold the markup?
+
+    A quoted marker must never become a call, so whole messages are searched:
+    tool results and every other field, plus text parts joined with no
+    separator. ``assistant`` messages are not searched (a stated limit).
+    """
+    return any(_TAINT_RE.search(text) for text in _searched_texts(messages, tools))
 
 
 def normalise_reply(
@@ -136,7 +156,7 @@ def normalise_reply(
     variant = "tools_prefix" if marker == PREFIX else "invoke"
     if structured:
         return NativeParse("conflict", text[:at], (), variant, text[at:])
-    if request_carries_marker(request.get("messages")):
+    if request_carries_marker(request.get("messages"), request.get("tools")):
         return NativeParse("untrusted_marker", text[:at], (), variant, text[at:])
     return parse_native_tool_calls(
         text,
