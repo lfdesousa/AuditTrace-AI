@@ -144,6 +144,7 @@ FORM_FIELD_LINES = sorted(
         *NEW_BRANCH_FORM_FIELD_LINES,
         "$('memFormCollection').value = col;",
         "$('memFormCollection').readOnly = true;",
+        "$('memFormCollection').required = isSemantic;",
         "const collection = $('memFormCollection').value.trim();",
     ]
 )
