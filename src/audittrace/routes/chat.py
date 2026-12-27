@@ -74,6 +74,11 @@ from audittrace.routes._message_id_bind import (
     stream_with_bound_message_id,
 )
 from audittrace.routes._model_route import resolve_chat_upstream, upstream_host
+from audittrace.routes._native_tool_calls import (
+    NativeCallStreamFilter,
+    tool_call_dialect_for,
+)
+from audittrace.routes._native_tool_turn import apply_to_body, finish_stream_turn
 from audittrace.routes._session_bind import (
     header_session_id,
     stream_with_bound_session,
@@ -1278,6 +1283,8 @@ async def _resolve_turn_buffered(
     user: UserContext,
     session_id: str,
     result: _ToolsStreamResult,
+    tool_call_dialect: str | None = None,
+    span: Span | None = None,
 ) -> tuple[list[bytes], bool]:
     """Resolve ONE turn via the buffered retry/no-tools fallback.
 
@@ -1292,6 +1299,15 @@ async def _resolve_turn_buffered(
     buffered_payload["stream"] = False
     resp = await _post_with_tool_parse_retry(client, llama_url, buffered_payload)
     body = resp.json()
+    if tool_call_dialect:
+        body = apply_to_body(
+            body,
+            dialect=tool_call_dialect,
+            request=turn_payload,
+            user=user,
+            pending=result.pending,
+            span=span,
+        )
     rid = body.get("id")
     created = body.get("created")
     model = body.get("model") or ""
@@ -1399,6 +1415,7 @@ async def _stream_memory_tool_loop(
     session_id: str,
     settings: Settings,
     result: _ToolsStreamResult,
+    tool_call_dialect: str | None = None,
 ) -> AsyncIterator[bytes]:
     """Stream the memory tool loop turn-by-turn (#299).
 
@@ -1437,6 +1454,11 @@ async def _stream_memory_tool_loop(
                 turn_payload["messages"] = messages
                 turn_payload["stream"] = True
                 turn = _StreamState()
+                native = (
+                    NativeCallStreamFilter(tool_call_dialect)
+                    if tool_call_dialect
+                    else None
+                )
 
                 resp: httpx.Response | None = None
                 async for item in _stream_upstream_with_keepalive_from_t0(
@@ -1463,6 +1485,8 @@ async def _stream_memory_tool_loop(
                                 user,
                                 session_id,
                                 result,
+                                tool_call_dialect,
+                                gen_span,
                             )
                             for f in frames:
                                 yield f
@@ -1491,6 +1515,10 @@ async def _stream_memory_tool_loop(
                             chunk = json.loads(payload_str)
                         except json.JSONDecodeError:
                             continue
+                        if native is not None:
+                            # Before accumulation: the stored text and the
+                            # history hold forwarded text only.
+                            native.filter_chunk(chunk)
                         _accumulate_chunk(turn, chunk)
                         if result.resp_id is None and turn.id:
                             result.resp_id = turn.id
@@ -1512,6 +1540,30 @@ async def _stream_memory_tool_loop(
                                 )
                     check.raise_unless_complete()
                 _record_stream_generation_usage(gen_span, turn)
+                if native is not None and tool_call_dialect:
+                    end = finish_stream_turn(
+                        native,
+                        dialect=tool_call_dialect,
+                        request=turn_payload,
+                        structured=bool(turn.tool_calls_acc),
+                        upstream_finish=turn.finish_reason,
+                        user=user,
+                        pending=result.pending,
+                        span=gen_span,
+                    )
+                    if end.tool_calls:
+                        turn.tool_calls_acc = dict(enumerate(end.tool_calls))
+                    if end.finish_reason:
+                        turn.finish_reason = end.finish_reason
+                    if end.text:
+                        turn.chunks.append(end.text)
+                        result.inflight_text += end.text
+                        yield _sse_content_frame(
+                            turn.id or result.resp_id,
+                            turn.created or result.created,
+                            turn.model or model_hint,
+                            end.text,
+                        )
 
             # ── turn complete: accumulate usage + answer, decide disposition ──
             if turn.prompt_tokens:
@@ -1757,6 +1809,8 @@ async def _handle_tools_mode(
     loop_payload["stream"] = False  # loop is always non-streaming internally
 
     llama_url = resolved_upstream.rstrip("/") + "/chat/completions"
+    # One resolve per request; ``None`` keeps both loops as they were.
+    tool_call_dialect = tool_call_dialect_for(requested_model)
 
     # ───────────────────── Streaming branch (#299) ──────────────────────
     # Stream the agentic loop turn-by-turn so content (including <think>)
@@ -1779,6 +1833,7 @@ async def _handle_tools_mode(
                     session_id=session_id,
                     settings=settings,
                     result=result,
+                    tool_call_dialect=tool_call_dialect,
                 ):
                     yield frame
                 # M3 slice 1 (spec §4.4): a deterministic, orchestrator-
@@ -2016,6 +2071,7 @@ async def _handle_tools_mode(
             timeout_seconds=settings.llama_chunk_timeout,
             llama_api_key=settings.llama_api_key,
             pending=pending,
+            tool_call_dialect=tool_call_dialect,
         )
     except httpx.TimeoutException as exc:
         await _persist_interaction(
