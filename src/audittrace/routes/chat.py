@@ -983,12 +983,16 @@ def _merge_system_message(
     Crucially, every message is shallow-copied with ``dict(m)`` so fields like
     ``tool_call_id``, ``name``, ``tool_calls``, and ``function_call`` survive
     the augmentation. Pre-ADR-024 code stripped these.
+
+    String content is concatenated. A list of content parts (OpenAI schema)
+    gets the context as one leading ``text`` part; the caller's parts follow
+    unchanged, so nothing is stringified or dropped.
     """
     result = [dict(m) for m in messages]
     for m in result:
         if m.get("role") == "system":
             original = m.get("content", "") or ""
-            m["content"] = (
+            preamble = (
                 memory_context
                 + "\n\n---\n\n"
                 + "**IMPORTANT: The memory context above contains ADRs, skills, "
@@ -997,8 +1001,11 @@ def _merge_system_message(
                 + "tools like bash, curl, or file reads. Only use tools when the "
                 + "answer is not in the context above.**"
                 + "\n\n---\n\n## Agent Instructions\n"
-                + original
             )
+            if isinstance(m.get("content"), list):
+                m["content"] = [{"type": "text", "text": preamble}, *m["content"]]
+            else:
+                m["content"] = preamble + original
             return result
     # No system message — insert one at index 0
     result.insert(0, {"role": "system", "content": memory_context})
