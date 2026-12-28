@@ -57,6 +57,8 @@ This matches the architectural reality (the server never touches those files or 
 
 No changes to `interactions` or `tool_calls`. Migration 007 (ADR-033) already gives us the status/failure_class columns needed for the failure-audit story. The `tool_calls` table continues to carry exactly one row per memory-server-executed memory tool invocation.
 
+> **Note, 2026-12-27.** The sentence "exactly one row per memory-server-executed memory tool invocation" no longer covers every row of `tool_calls`. Three kinds of row depart from it, all told apart by the `provenance` column: `brokered` rows (ADR-063), `decision` rows, and `normalised` rows. A `normalised` row records that a model wrote a tool call as text in its own syntax (`tool_name` `tool_call_normaliser`, `granted_scope` `system:normaliser`). On success it holds the hash, length, call names and ids of that text. On refusal it also holds up to 4000 characters of it, which can include arguments of a client tool that was never executed. The executed memory call keeps its own row as before.
+
 ### For the `interactions.answer` column
 
 The rendered `[tool_call] name(args)` lines inside `answer` remain purely descriptive. They are the *evidence that the model asked for a tool*, not *evidence the tool ran*. Downstream analytics that want to correlate model-emitted tool calls with agent-side execution need a client-side signal we do not provide.

@@ -38,7 +38,6 @@ from __future__ import annotations
 import json
 import logging
 import time
-from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -50,6 +49,8 @@ from audittrace.media.redaction import redact_media_payloads
 from audittrace.routes import _upstream_errors as upstream_errors
 from audittrace.routes._llama_client import LLAMA_HTTPX_LIMITS, llama_auth_headers
 from audittrace.routes._model_route import upstream_host
+from audittrace.routes._native_tool_turn import apply_to_body
+from audittrace.routes._pending_tool_call import PendingToolCall as PendingToolCall
 from audittrace.routes._recall_capture import (
     capture_recall_matches,
     with_short_source_refs,
@@ -68,66 +69,6 @@ _tracer = trace.get_tracer(__name__)
 # Attribute payloads are capped to keep Tempo/Langfuse storage bounded
 # without hiding the structure of either end of the call.
 _SPAN_ATTR_CAP = 4000
-
-
-# ──────────────────────────── PendingToolCall ───────────────────────────────
-
-
-@dataclass
-class PendingToolCall:
-    """One in-flight tool-call audit record, awaiting an ``interaction_id``.
-
-    The loop can't write a ``ToolCall`` row directly because the FK to
-    ``interactions.id`` requires the parent ``InteractionRecord`` to exist
-    first, and the parent row is persisted by the chat handler *after*
-    the loop returns. The handler is responsible for flushing these
-    records to Postgres once it has the interaction id in hand.
-
-    The ``provenance``/``phase``/``downstream_*``/``*_digest`` fields
-    (migration 021, ADR-063 Phase 2 Track B) are ``None`` for every
-    Phase 1 own-tool call (the chat tool loop and ``mcp_bridge`` never
-    set them) — they exist only so ``services.mcp_broker`` can produce
-    the two provenance-tagged rows (``phase="request"`` then
-    ``phase="result"``) a brokered call writes, using the SAME
-    ``PendingToolCall`` → ``_flush_pending_tool_calls`` path rather than
-    a second recorder.
-
-    ``source_refs`` (M3-SOURCES-TRAILER-TRUNCATION-FIX, 2026-08-24) carries
-    the distinct ``source_ref`` values (ADR-060 recall identity) extracted
-    from the FULL tool result BEFORE ``result_summary`` is truncated to
-    1000 chars below. In-memory / per-request only — never persisted to
-    the ``tool_calls`` table (no schema change; the audit column stays
-    truncated as designed). ``routes/_sources_trailer.py`` reads this
-    field directly and MUST NEVER re-derive it by re-parsing
-    ``result_summary`` — a multi-match recall's serialized result
-    routinely exceeds 1000 chars, which corrupts the JSON at the cut and
-    made the trailer inert in production (the bug this field fixes).
-    Empty for tools whose result carries no ``matches`` list
-    (``read_decision``/``read_skill``) or whose matches carry no
-    ``source_ref`` (``recall_recent_sessions``), and for errored calls.
-    """
-
-    tool_name: str
-    user_id: str
-    agent_type: str
-    args: str  # JSON-serialised
-    result_summary: str | None
-    error: str | None
-    started_at: datetime
-    duration_ms: int | None
-    granted_scope: str
-    metadata: dict[str, Any] = field(default_factory=dict)
-    provenance: str | None = None
-    phase: str | None = None
-    downstream_server: str | None = None
-    downstream_tool: str | None = None
-    args_digest: str | None = None
-    result_digest: str | None = None
-    source_refs: list[str] = field(default_factory=list)
-    # CONSOLE-AUDIT-EVIDENCE WU-B (migration 041), persisted. ``None`` = not
-    # captured; see ``routes/_recall_capture.py``.
-    recall_matches: list[dict[str, Any]] | None = None
-    recall_matches_truncated: bool | None = None
 
 
 # ─────────────────────── Tool-call extraction helpers ──────────────────────
@@ -461,6 +402,7 @@ async def run_memory_tool_loop(
     timeout_seconds: int = 120,
     llama_api_key: str = "",
     pending: list[PendingToolCall] | None = None,
+    tool_call_dialect: str | None = None,
 ) -> tuple[dict[str, Any], list[PendingToolCall]]:
     """Run the proxy-internal tool-call loop and return the final body.
 
@@ -478,6 +420,9 @@ async def run_memory_tool_loop(
     ``pending`` (optional, caller-owned) is appended to in place, so the
     caller still holds the rows already recorded when the loop raises (a
     failed turn keeps its memory ``tool_calls`` rows).
+
+    ``tool_call_dialect`` (optional) names the model's native tool-call
+    markup; ``None`` (the default) leaves every reply exactly as it came.
 
     Returns ``(final_body, pending_audit_rows)``. The caller flushes
     ``pending_audit_rows`` after ``_persist_interaction`` returns the
@@ -575,6 +520,16 @@ async def run_memory_tool_loop(
                         )
             except Exception:  # pragma: no cover - defensive serialisation
                 pass
+            if tool_call_dialect:
+                # After the span attributes: the span keeps the raw completion.
+                last_body = apply_to_body(
+                    last_body,
+                    dialect=tool_call_dialect,
+                    request=proxy_payload,
+                    user=user_context,
+                    pending=pending,
+                    span=gen_span,
+                )
 
         tool_calls = _extract_tool_calls(last_body)
         if not tool_calls:
