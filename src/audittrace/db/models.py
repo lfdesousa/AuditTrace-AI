@@ -217,13 +217,16 @@ class ToolCall(Base):
     # Migration 021 (ADR-063 Phase 2 Track B): broker provenance. NULL on
     # every Phase 1 own-tool row (unchanged, untouched by this migration).
     # The column is a plain nullable String(16) with no CHECK constraint.
-    # Two values are written: ``"brokered"`` by the broker path (the spec's
+    # Three values are written: ``"brokered"`` by the broker path (the spec's
     # "provenance clearly distinguishable from Phase-1 own-tool rows"
     # requirement, enforced as a real column rather than a naming convention
     # on ``tool_name``, which is namespaced ``broker:<server>:<tool>`` for
     # readability), and ``"decision"`` by the #459 decision-model client
     # (``services.decision``; ``tool_name="system_one_route"``,
-    # ``granted_scope="system:decision"``). The public audit API does not
+    # ``granted_scope="system:decision"``), and ``"normalised"`` by the native
+    # tool-call normaliser (``routes._native_tool_turn``;
+    # ``tool_name="tool_call_normaliser"``,
+    # ``granted_scope="system:normaliser"``). The public audit API does not
     # expose this column.
     provenance: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # Which half of the broker's "record(request) → forward → record
