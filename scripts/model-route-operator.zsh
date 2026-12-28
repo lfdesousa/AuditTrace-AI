@@ -48,7 +48,7 @@ _rk_script_ok() {   # the pinned tree's setup-vault.sh names BOTH flags. Checked
 rk_pin() {
   emulate -L zsh
   export KUBECONFIG="${RK_KUBECONFIG:-$HOME/.kube/config}"
-  export AUDITTRACE_EXPECTED_NODE="${RK_NODE:-$(hostname)}"
+  export AUDITTRACE_EXPECTED_NODE="${RK_NODE:-${(L)$(hostname)}}"   # Kubernetes lowercases node names
   typeset -g RK_WRAPPER="" RK_WT=""
   [[ -n "$RK_V" ]] || { print -u2 "REFUSE: set RK_V (the values folder)"; return 1; }
   typeset -g RK_DEF="$RK_V/values-laptop-infomaniak-route.yaml"

@@ -210,6 +210,22 @@ class TestPinAndSeed:
         proc = rig.zsh("rk_pin")
         assert proc.returncode == 1 and "is missing" in proc.stderr
 
+    def test_the_default_node_name_is_the_lowercased_hostname(self, rig):
+        # Kubernetes lowercases node names; setup-vault.sh compares exactly.
+        # Neuter: drop the (L) flag in rk_pin and the mixed case survives.
+        _script(rig.stubs / "hostname", "echo NodeMixedCase\n")
+        proc = rig.zsh("rk_pin && printenv AUDITTRACE_EXPECTED_NODE", drop=("RK_NODE",))
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines()[-1] == "nodemixedcase"
+
+    def test_an_explicit_node_name_is_used_as_given(self, rig):
+        # Neuter: lowercase the whole expansion and the explicit case is lost.
+        proc = rig.zsh(
+            "RK_NODE=NodeExplicitCase; rk_pin && printenv AUDITTRACE_EXPECTED_NODE"
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines()[-1] == "NodeExplicitCase"
+
     def test_seed_runs_both_flags_under_one_token_and_unsets_it(self, rig):
         proc = rig.zsh(
             'rk_pin && rk_seed; print "rc=$? left=${+VAULT_TOKEN}"', stdin=TOKEN + "\n"
