@@ -294,11 +294,17 @@ REFUSED: list[tuple[str, dict[str, Any], str]] = [
     ("ga8c_zero", _definition(0), "enabled"),
     ("m4_reserved_route", _keyed(MISTRAL_KEY, KEYREF), "reserved"),
     (
+        # no modelRouteKeys entry: only the check on the route itself can say "reserved"
+        "m4b_reserved_route_without_a_key_entry",
+        _route(base_url=URL, api_key_env=MISTRAL_KEY),
+        "reserved",
+    ),
+    (
         "m5_reserved_key",
         _with(modelRouteKeys={KEY: KEYREF, MISTRAL_KEY: KEYREF}),
         "reserved",
     ),
-    ("s1b_state_without_definition", _state(True), "base_url"),
+    ("s1b_state_without_definition", _state(True), "base_url is missing"),
     ("s1c_empty_url", _route(base_url=""), "bad-route"),
     ("s1d_credentials", _route(base_url="https://u:p@h/v1"), "bad-route"),
     ("s1d_query", _route(base_url="https://h/v1?x=1"), "bad-route"),

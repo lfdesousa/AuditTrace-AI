@@ -24,6 +24,7 @@ from scripts.deploy.runner._exec import _now_iso
 from scripts.deploy.runner.config import (
     _COMPONENT_SELECTOR,
     FIRST_PARTY_MISMATCH_EXIT,
+    HELM_UPGRADE_FAILED_EXIT,
     IMAGE_PIN_LAG_EXIT,
     PHASES,
     PREFLIGHT_SCRIPT,
@@ -79,6 +80,9 @@ class DeployRunner(ConvergenceMixin, HelmMixin, FirstPartyImagesMixin):
         # ``FIRST_PARTY_MISMATCH_EXIT`` when this flips True.
         self.first_party_rows: list[dict[str, Any]] = []
         self.first_party_mismatch: bool = False
+        # Set by P2 when ``helm upgrade`` returned non-zero (after the one
+        # bounded adopt retry). ``main()`` then exits HELM_UPGRADE_FAILED_EXIT.
+        self.helm_upgrade_failed: bool = False
         # #456 — default KUBECONFIG to ~/.kube/config when unset and the file
         # exists. A bare k3s `kubectl` otherwise falls back to the root-only
         # /etc/rancher/k3s/k3s.yaml (permission denied) and false-aborts P0.
@@ -572,6 +576,7 @@ class DeployRunner(ConvergenceMixin, HelmMixin, FirstPartyImagesMixin):
             # top-level flag so main() can decide the exit code without
             # re-deriving it from the phase list.
             "first_party_mismatch": self.first_party_mismatch,
+            "helm_upgrade_failed": self.helm_upgrade_failed,
             "phases": [asdict(r) for r in self.records],
             # ── the non-self-certifying contract ──
             "certified": None,
@@ -669,6 +674,8 @@ def main(argv: list[str] | None = None) -> int:
     print_plan(cfg, report)
     if report["aborted"]:
         return 3
+    if report["helm_upgrade_failed"]:
+        return HELM_UPGRADE_FAILED_EXIT
     # Addendum A §3 S2 — a report whose first-party image rows are NOT all
     # equal (apply or noop path; never dry-run) gets its own exit so a
     # caller can tell "flagged, stop and report the rows" apart from both

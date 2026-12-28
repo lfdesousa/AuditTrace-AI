@@ -225,6 +225,7 @@ class HelmMixin:
                 )
                 proc = _runner_pkg._run(cmd)
         if proc.returncode != 0:
+            self.helm_upgrade_failed = True
             self._record(
                 PHASES[2],
                 "flagged",

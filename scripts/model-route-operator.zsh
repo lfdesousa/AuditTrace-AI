@@ -175,7 +175,7 @@ route_switch() {
   _rk_write_state $want || { print -u2 "REFUSE: cannot write $RK_STATE"; return 1; }
   print "state file now says: $(rk_state). Deploying with the recorded wrapper (works from a failed release too)."
   "$RK_WRAPPER" || wrc=$?
-  # The wrapper's exit code is NOT evidence of success: the deploy runner exits 0 when helm upgrade fails (A3-R32).
+  # The wrapper's exit code alone is NOT evidence of success (A3-R32): the facts read below are.
   kubectl --kubeconfig "$KUBECONFIG" -n audittrace rollout status deploy/audittrace-memory-server --timeout=180s >/dev/null 2>&1 || rollout=incomplete
   live="$(rk_live)"; se="$(_rk_se_count)"; helm="$(_rk_helm_status)"; exp="$(_rk_se_expected $1)"
   [[ "$1" == off && "$live" == absent ]] && live="off"   # no such route at all is off

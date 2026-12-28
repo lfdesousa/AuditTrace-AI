@@ -213,7 +213,7 @@ memoryServer.modelRoutes / modelRouteKeys. Validates, then returns JSON:
   {{- else if not (kindIs "string" $route) -}}
     {{- fail (printf "memoryServer.modelRoutes[%q]: must be a URL string or an object" $prefix) -}}
   {{- end -}}
-  {{- if not (kindIs "string" $url) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: base_url is missing" $prefix) -}}{{- end -}}
+  {{- if or (not (kindIs "string" $url)) (not $url) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: base_url is missing" $prefix) -}}{{- end -}}
   {{- $u := urlParse $url -}}
   {{- if or (not (has $u.scheme (list "http" "https"))) (not $u.hostname) $u.userinfo $u.query $u.fragment -}}
     {{- fail (printf "memoryServer.modelRoutes[%q]: base_url must be http(s)://host[:port]/path with no credentials, query or fragment" $prefix) -}}
