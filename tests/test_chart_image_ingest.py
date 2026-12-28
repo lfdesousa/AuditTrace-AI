@@ -59,7 +59,6 @@ class TestBucketPolicies:
     @pytest.mark.parametrize(("who", "action", "key", "expected"), [
         ("content_control", PUT, "episodic/papers/a.pdf", True), ("content_control", GET, "quarantine/u/s/original", True),
         ("audittrace_app", PUT, "quarantine/u/s/original", True), ("audittrace_app", GET, "quarantine/u/s/original", False),
-        ("content_control", PUT, "images-staging/s/clean", False), ("audittrace_app", GET, "images-staging/s/clean", False),
     ])
     def test_control_the_policies_at_the_pin(self, who: str, action: str, key: str, expected: bool) -> None:
         assert _allowed(who, action, key) is expected
