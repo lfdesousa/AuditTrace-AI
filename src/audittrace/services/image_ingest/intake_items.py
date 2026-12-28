@@ -35,10 +35,12 @@ def item(checked: CheckedFile, tier: str, params: dict[str, int]) -> dict[str, A
 
 
 def count(checked: CheckedFile, tier: str) -> None:
-    """Count the file at the intake stage."""
-    metric.count_image_ingest(
-        stage="intake",
-        outcome="accepted" if checked.status == "pending_scan" else "refused",
-        tier=tier,
-        format=metric.format_label(checked.kind),
-    )
+    """Count and time the file at the intake stage."""
+    labels = {
+        "stage": "intake",
+        "outcome": "accepted" if checked.status == "pending_scan" else "refused",
+        "tier": tier,
+        "format": metric.format_label(checked.kind),
+    }
+    metric.count_image_ingest(**labels)
+    metric.time_stage(checked.seconds, **labels)

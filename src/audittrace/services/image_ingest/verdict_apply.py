@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any
 
 from audittrace import telemetry
 from audittrace.db.models import ImageItem
 from audittrace.db.rls import bound_user_id
-from audittrace.services.image_ingest import audit_row, metric, settle
+from audittrace.services.image_ingest import (
+    audit_row,
+    failure_classes,
+    metric,
+    settle,
+)
 from audittrace.services.image_ingest.audit_not_stored import AuditNotStoredError
 from audittrace.services.image_ingest.refusal_codes import ITEM_CODES
 from audittrace.services.image_ingest.rendition_copy import (
@@ -65,7 +71,8 @@ class ImageVerdictApplier:
     async def _settle(
         self, payload: dict[str, Any], scan_id: str, owner: str, tier: str
     ) -> None:
-        verdict, sha = await self._decide(payload, scan_id, owner, tier)
+        started = time.perf_counter()
+        verdict, sha, failure = await self._decide(payload, scan_id, owner, tier)
         media = None
         if verdict.sha256_clean:
             media = {
@@ -76,7 +83,7 @@ class ImageVerdictApplier:
         stored = await audit_row.write_row(
             owner,
             question=f"image verdict {verdict.state} {scan_id}",
-            failure_code=verdict.refusal_code,
+            failure_code=failure,
             input_media={"sha256": sha} if sha else None,
             output_media=media,
         )
@@ -88,12 +95,14 @@ class ImageVerdictApplier:
         outcome = {"stored": "stored", "refused": "refused", "failed": "failed"}.get(
             verdict.state, "scan_rejected"
         )
-        metric.count_image_ingest(
-            stage="store",
-            outcome=outcome,
-            tier=tier,
-            format=metric.format_label(verdict.clean_format),
-        )
+        labels = {
+            "stage": "store",
+            "outcome": outcome,
+            "tier": tier,
+            "format": metric.format_label(verdict.clean_format),
+        }
+        metric.count_image_ingest(**labels)
+        metric.time_stage(time.perf_counter() - started, **labels)
         logger.info(
             "image_ingest.verdict",
             extra={
@@ -107,17 +116,20 @@ class ImageVerdictApplier:
 
     async def _decide(
         self, payload: dict[str, Any], scan_id: str, owner: str, tier: str
-    ) -> tuple[ImageVerdict, str | None]:
+    ) -> tuple[ImageVerdict, str | None, str | None]:
+        """The verdict, the original's hash and the audit failure class (None: kept)."""
         kind = payload["kind"]
         if kind == "rejected":
-            return ImageVerdict(scan_id, "rejected_malware"), None
+            rejected = ImageVerdict(scan_id, "rejected_malware")
+            return rejected, None, failure_classes.MALWARE
         if kind != "clean" or not isinstance(payload.get("image"), dict):
-            return ImageVerdict(scan_id, "scan_failed"), None
+            failed = ImageVerdict(scan_id, "scan_failed")
+            return failed, None, failure_classes.SCAN_FAILED
         block = payload["image"]
         sha = block.get("sha256_original") or None
         if block.get("outcome") != "sanitised":
             code = _refusal_code(block.get("code"))
-            return ImageVerdict.refused(scan_id, code), sha
+            return ImageVerdict.refused(scan_id, code), sha, code
         copied = await asyncio.to_thread(
             copy_renditions,
             self._staged,
@@ -131,7 +143,8 @@ class ImageVerdictApplier:
             limit=self._max_bytes,
         )
         if copied is None:
-            return ImageVerdict(scan_id, "scan_failed"), sha
+            failed = ImageVerdict(scan_id, "scan_failed")
+            return failed, sha, failure_classes.RENDITION_MISMATCH
         uri, size = copied
         return (
             ImageVerdict(
@@ -149,4 +162,5 @@ class ImageVerdictApplier:
                 warnings=tuple(str(w) for w in block.get("warnings") or ()),
             ),
             sha,
+            None,
         )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import (
@@ -21,8 +22,17 @@ from audittrace.config import get_settings
 from audittrace.dependencies import get_postgres_factory
 from audittrace.identity import UserContext
 from audittrace.routes.memory_images.storage import put_original
-from audittrace.services.image_ingest import intake, policy, readiness
+from audittrace.services.image_ingest import (
+    audit_row,
+    failure_classes,
+    intake,
+    policy,
+    readiness,
+)
 from audittrace.services.image_ingest.audit_not_stored import AuditNotStoredError
+from audittrace.services.image_ingest.intake_items import log_ids
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -37,6 +47,7 @@ _MESSAGES = {
     "image_pipeline_unavailable": "The image pipeline is not available. Try again later.",
     "image_too_many_files": "Too many files in one request.",
 }
+_BAD_TIER = "tier must be 'private' or 'corpus'"
 
 
 def _refusal(status: int, code: str) -> JSONResponse:
@@ -45,12 +56,47 @@ def _refusal(status: int, code: str) -> JSONResponse:
     )
 
 
-def _require_scope(user: UserContext, tier: str) -> None:
+async def _recorded(user: UserContext, failure: str) -> bool:
+    """One row for a refusal of the whole request; False when it cannot be stored."""
+    stored = await audit_row.write_row(
+        user.user_id,
+        question=f"image intake refused {failure}",
+        failure_code=failure,
+    )
+    if not stored:
+        logger.error("image_ingest.audit_not_stored", extra=log_ids(user.user_id, None))
+    return stored
+
+
+async def _refused(user: UserContext, status: int, code: str) -> JSONResponse:
+    """Refuse the request once its row is stored; otherwise 503."""
+    if not await _recorded(user, code):
+        return _refusal(503, "image_pipeline_unavailable")
+    return _refusal(status, code)
+
+
+async def _reject(
+    user: UserContext, status: int, failure: str, detail: str
+) -> JSONResponse:
+    """Raise the refusal of a bad tier or a missing scope after its row; 503 when
+    the row cannot be stored."""
+    if not await _recorded(user, failure):
+        return _refusal(503, "image_pipeline_unavailable")
+    raise HTTPException(status_code=status, detail=detail)
+
+
+async def _check_tier_and_scope(user: UserContext, tier: str) -> JSONResponse | None:
+    """None when both are fine."""
+    if tier not in TIERS:
+        return await _reject(user, 400, failure_classes.BAD_TIER, _BAD_TIER)
     required = TIER_SCOPES[tier]
     if user.is_admin or "audittrace:admin" in user.scopes or required in user.scopes:
-        return
-    raise HTTPException(
-        status_code=403, detail=f"Required scope: {required} (or audittrace:admin)"
+        return None
+    return await _reject(
+        user,
+        403,
+        failure_classes.SCOPE_MISSING,
+        f"Required scope: {required} (or audittrace:admin)",
     )
 
 
@@ -72,19 +118,17 @@ async def upload_images(
     accepted, 422 with the same body when every file is refused, 403 naming the
     scope of the tier, 413 above the file count, 503 when the intake is not enabled
     or no scanner takes image work. No file name is stored or echoed."""
-    if tier not in TIERS:
-        raise HTTPException(
-            status_code=400, detail="tier must be 'private' or 'corpus'"
-        )
-    _require_scope(user, tier)
+    refusal = await _check_tier_and_scope(user, tier)
+    if refusal is not None:
+        return refusal
     in_force = await policy.current()
     if not in_force.enabled:
-        return _refusal(503, "image_ingest_disabled")
+        return await _refused(user, 503, "image_ingest_disabled")
     settings = get_settings()
     if len(files) > settings.image_ingest_max_files:
-        return _refusal(413, "image_too_many_files")
+        return await _refused(user, 413, "image_too_many_files")
     if await readiness.image_queue_consumers() < 1:
-        return _refusal(503, "image_pipeline_unavailable")
+        return await _refused(user, 503, "image_pipeline_unavailable")
     try:
         items = await intake.admit(
             files,

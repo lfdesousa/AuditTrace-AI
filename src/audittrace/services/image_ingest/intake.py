@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -85,14 +86,15 @@ async def admit(
         files: list[CheckedFile] = []
         for index, upload in enumerate(uploads):
             async with gate.slot():
-                files.append(
-                    await check_file(
-                        upload,
-                        index,
-                        accepted=policy.accepted_formats,
-                        max_bytes=settings.image_ingest_max_bytes,
-                    )
+                started = time.perf_counter()
+                checked = await check_file(
+                    upload,
+                    index,
+                    accepted=policy.accepted_formats,
+                    max_bytes=settings.image_ingest_max_bytes,
                 )
+                checked.seconds = time.perf_counter() - started
+                files.append(checked)
         snapshot = await sources_reader.READER.current()
         await intake_rows.reserve(
             session_factory,
@@ -109,7 +111,9 @@ async def admit(
             if checked.status != "pending_scan":
                 continue
             async with gate.slot():
+                started = time.perf_counter()
                 envelope = await _quarantine(upload, checked, user_id, put_original)
+                checked.seconds += time.perf_counter() - started
             if envelope is None:
                 checked.status, checked.code = "failed", "image_pipeline_unavailable"
                 lost.append(str(checked.image_id))

@@ -16,3 +16,5 @@ class CheckedFile:
     size: int = 0
     image_id: str | None = None
     status: str = "refused"
+    #: Time spent on this file at intake.
+    seconds: float = 0.0
