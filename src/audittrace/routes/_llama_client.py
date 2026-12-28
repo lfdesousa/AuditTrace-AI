@@ -32,10 +32,25 @@ WU-459-2) and is only pinned to this helper by an equality test.
 
 from __future__ import annotations
 
+import logging
+import re
+
 import httpx
 from pydantic import SecretStr
 
+logger = logging.getLogger(__name__)
+
 LLAMA_HTTPX_LIMITS = httpx.Limits(keepalive_expiry=2.0)
+
+# The seed rule of ``scripts/setup-vault.sh`` for a bearer key. A value outside it
+# (a trailing newline is enough) makes the HTTP library raise with the key in the
+# message, and that message is stored on the audit row.
+_UPSTREAM_KEY_RE = re.compile(r"[A-Za-z0-9._~+/=-]{20,512}")
+
+
+def is_wellformed_key(value: str) -> bool:
+    """``True`` when *value* may be put on an ``Authorization`` header."""
+    return _UPSTREAM_KEY_RE.fullmatch(value) is not None
 
 
 def llama_auth_headers(api_key: str | SecretStr) -> dict[str, str]:
@@ -50,6 +65,10 @@ def llama_auth_headers(api_key: str | SecretStr) -> dict[str, str]:
 
     A route key arrives as a ``SecretStr`` and is unwrapped HERE only.
 
+    A value that breaks the seed rule is NOT sent: ``{}`` and one error line that
+    does not carry it. The chat path refuses such a key before this point; the
+    embed and summariser calls then get the locked server's own 401.
+
     Call it PER REQUEST for process-resident clients (the embedder
     singleton, the summariser's client) so a key rotation (Vault re-render
     plus a unit restart) never needs a client rebuild. Never log the result.
@@ -57,5 +76,8 @@ def llama_auth_headers(api_key: str | SecretStr) -> dict[str, str]:
     if isinstance(api_key, SecretStr):
         api_key = api_key.get_secret_value()
     if not api_key:
+        return {}
+    if not is_wellformed_key(api_key):
+        logger.error("malformed upstream API key: no Authorization header is sent")
         return {}
     return {"Authorization": f"Bearer {api_key}"}

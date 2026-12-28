@@ -51,7 +51,7 @@ _ROUTE_KEY_ENV_RE = re.compile(r"AUDITTRACE_ROUTE_KEY_[A-Z0-9_]{1,48}")
 def _check_route_base_url(value: str) -> str:
     """One ``base_url`` rule for both forms of ``model_routes`` (R2, A2-R27).
 
-    http or https, a host, a valid port, and no credentials, query or fragment. A
+    http or https, a host, a port in 1-65535, and no credentials, query or fragment. A
     malformed route fails ``Settings()``, so the pod does not start half-configured.
     """
     parts = urlsplit(value)
@@ -59,7 +59,12 @@ def _check_route_base_url(value: str) -> str:
         raise ValueError("base_url must be an http(s) URL with a host")
     if parts.username or parts.password or parts.query or parts.fragment:
         raise ValueError("base_url carries credentials, a query or a fragment")
-    _ = parts.port  # raises ValueError for a port outside 0-65535 or not a number
+    try:
+        port = parts.port  # raises for a port above 65535 or not a number
+    except ValueError:
+        port = 0  # the library's message would quote the refused text
+    if port == 0:
+        raise ValueError("base_url port must be a number in 1-65535")
     return value
 
 
@@ -186,7 +191,10 @@ class Settings(BaseSettings):
             if not prefix:
                 raise ValueError("an empty route prefix is not allowed")
             if isinstance(route, str):
-                _check_route_base_url(route)
+                try:
+                    _check_route_base_url(route)
+                except ValueError as exc:
+                    raise ValueError(f"route {prefix!r}: {exc}") from None
         return value
 
     # IMAGES-AUDITED: ``POST /v1/images/generations``. ``images_url`` empty (the default)

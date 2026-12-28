@@ -365,3 +365,45 @@ def test_g9c_route_keys_need_vault(tmp_path):
     proc = _render(tmp_path, _definition(True), sets=("vault.enabled=false",))
     assert proc.returncode != 0
     assert "modelRouteKeys needs vault.enabled=true" in proc.stderr
+
+
+#: (netloc, accepted). The app and the chart must give the same answer.
+PORTS = [
+    ("h.invalid", True),
+    ("h.invalid:1", True),
+    ("h.invalid:65535", True),
+    ("h.invalid:00443", True),
+    ("h.invalid:000809", True),
+    ("h.invalid:0", False),
+    ("h.invalid:000", False),
+    ("h.invalid:65536", False),
+    ("h.invalid:99999999999999999999", False),
+]
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+@pytest.mark.parametrize(("netloc", "accepted"), PORTS, ids=[n for n, _ in PORTS])
+def test_the_chart_and_the_app_agree_on_the_port(tmp_path, scheme, netloc, accepted):
+    """Neuter: drop the 0 rule or the digit-length rule on one side."""
+    from pydantic import ValidationError
+
+    from audittrace.config import Settings
+
+    url = f"{scheme}://{netloc}/v1"
+    proc = _render(tmp_path, {"memoryServer": {"modelRoutes": {"port-route": url}}})
+    if accepted:
+        assert proc.returncode == 0, proc.stderr
+        assert Settings(model_routes={"port-route": url})
+    else:
+        assert proc.returncode != 0 and "outside 1-65535" in proc.stderr
+        with pytest.raises(ValidationError, match="port must be a number in 1-65535"):
+            Settings(model_routes={"port-route": url})
+
+
+@pytest.mark.parametrize(
+    ("netloc", "port"), [("h.invalid:00443", 443), ("h.invalid:000809", 809)]
+)
+def test_a_port_with_leading_zeros_keeps_its_value(tmp_path, netloc, port):
+    routes = {"z": f"https://{netloc}/v1"}
+    cell = _Cell(_render(tmp_path, {"memoryServer": {"modelRoutes": routes}}))
+    assert cell.entries == {"model-route-h-invalid": (["h.invalid"], [port])}

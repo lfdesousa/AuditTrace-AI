@@ -222,15 +222,17 @@ memoryServer.modelRoutes / modelRouteKeys. Validates, then returns JSON:
   {{- end -}}
   {{- $_ := set $routes $prefix $route -}}
   {{- /* The app validates the port of every route, on or off: so does the chart. */ -}}
+  {{- /* Leading zeros are trimmed first (sprig would read them as octal); a long digit run would overflow int to 0. */ -}}
+  {{- $portNumber := 0 -}}
   {{- with regexFind ":[0-9]+$" $u.host -}}
-    {{- if gt (int (trimPrefix ":" .)) 65535 -}}{{- fail (printf "memoryServer.modelRoutes[%q]: port %s is outside 1-65535" $prefix (trimPrefix ":" .)) -}}{{- end -}}
+    {{- $digits := regexReplaceAll "^0+" (trimPrefix ":" .) "" -}}
+    {{- if or (not $digits) (gt (len $digits) 5) (gt (int $digits) 65535) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: port %s is outside 1-65535" $prefix (trimPrefix ":" .)) -}}{{- end -}}
+    {{- $portNumber = int $digits -}}
   {{- end -}}
   {{- if and $on (eq $u.scheme "https") -}}
     {{- $host := $u.hostname -}}
     {{- if not (regexMatch "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" $host) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: host %q is not a lower-case DNS name" $prefix $host) -}}{{- end -}}
-    {{- $port := 443 -}}
-    {{- if contains ":" $u.host -}}{{- $port = int (last (splitList ":" $u.host)) -}}{{- end -}}
-    {{- if or (lt $port 1) (gt $port 65535) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: port %d is outside 1-65535" $prefix $port) -}}{{- end -}}
+    {{- $port := $portNumber | default 443 -}}
     {{- $name := printf "model-route-%s" (replace "." "-" $host) -}}
     {{- if gt (len $name) 63 -}}{{- fail (printf "memoryServer.modelRoutes[%q]: ServiceEntry name %q is longer than 63 characters" $prefix $name) -}}{{- end -}}
     {{- if and (hasKey $names $name) (ne (get $names $name) $host) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: hosts %q and %q give the same ServiceEntry name %q" $prefix $host (get $names $name) $name) -}}{{- end -}}

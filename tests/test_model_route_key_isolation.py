@@ -291,6 +291,27 @@ class TestConfigRefusals:
         with pytest.raises(ValidationError):
             Settings(model_routes={"m": route})
 
+    @pytest.mark.parametrize(
+        "route",
+        ["ftp://host/v1", "http://host:0/v1", "https://user:s3cretpassword@host/v1"],
+    )
+    def test_a_refused_string_route_names_its_prefix(self, route):
+        from audittrace.config import Settings
+
+        with pytest.raises(ValidationError) as caught:
+            Settings(model_routes={"good": EXTERNAL, "bad-one": route})
+        text = str(caught.value)
+        assert "route 'bad-one'" in text and "good" not in text
+        assert "s3cretpassword" not in text
+
+    def test_a_port_that_is_not_a_number_is_not_quoted(self):
+        from audittrace.config import Settings
+
+        with pytest.raises(ValidationError) as caught:
+            Settings(model_routes={"m": "http://host:s3cretpassword/v1"})
+        assert "port must be a number" in str(caught.value)
+        assert "s3cretpassword" not in str(caught.value)
+
     def test_a_trailing_newline_in_the_key_name_is_refused(self):
         from audittrace.config import Settings
 

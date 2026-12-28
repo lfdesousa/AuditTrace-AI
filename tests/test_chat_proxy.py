@@ -4156,7 +4156,9 @@ class TestLlamaAuthHeadersHelper:
     def test_configured_key_returns_bearer_header(self):
         from audittrace.routes._llama_client import llama_auth_headers
 
-        assert llama_auth_headers("abc123") == {"Authorization": "Bearer abc123"}
+        assert llama_auth_headers("abc123-abc123-abc123") == {
+            "Authorization": "Bearer abc123-abc123-abc123"
+        }
 
     def test_every_llama_facing_module_imports_the_same_helper(self):
         """No per-site literal ``{"Authorization": f"Bearer ..."}`` — every
@@ -4198,7 +4200,7 @@ class TestLlamaApiKeyHeaderWiring:
         from audittrace import config as config_mod
 
         config_mod.get_settings.cache_clear()
-        monkeypatch.setenv("AUDITTRACE_LLAMA_API_KEY", "test-llama-key")
+        monkeypatch.setenv("AUDITTRACE_LLAMA_API_KEY", "test-llama-key-0123456789")
         yield
         config_mod.get_settings.cache_clear()
 
@@ -4235,7 +4237,7 @@ class TestLlamaApiKeyHeaderWiring:
         assert response.status_code == 200
         assert mock_ctor.call_args is not None
         assert mock_ctor.call_args.kwargs.get("headers") == {
-            "Authorization": "Bearer test-llama-key"
+            "Authorization": "Bearer test-llama-key-0123456789"
         }
 
     def test_streaming_chat_completions_carries_bearer(
@@ -4261,7 +4263,7 @@ class TestLlamaApiKeyHeaderWiring:
         assert response.status_code == 200
         assert mock_ctor.call_args is not None
         assert mock_ctor.call_args.kwargs.get("headers") == {
-            "Authorization": "Bearer test-llama-key"
+            "Authorization": "Bearer test-llama-key-0123456789"
         }
 
     def test_models_endpoint_carries_bearer(self, client, _llama_api_key_fixture):
@@ -4272,7 +4274,7 @@ class TestLlamaApiKeyHeaderWiring:
         assert response.status_code == 200
         assert mock_ctor.call_args is not None
         assert mock_ctor.call_args.kwargs.get("headers") == {
-            "Authorization": "Bearer test-llama-key"
+            "Authorization": "Bearer test-llama-key-0123456789"
         }
 
     def test_tools_mode_streaming_carries_bearer(
@@ -4293,7 +4295,7 @@ class TestLlamaApiKeyHeaderWiring:
         assert response.status_code == 200
         assert mock_ctor.call_args is not None
         assert mock_ctor.call_args.kwargs.get("headers") == {
-            "Authorization": "Bearer test-llama-key"
+            "Authorization": "Bearer test-llama-key-0123456789"
         }
 
     def test_tools_mode_buffered_loop_carries_bearer(
@@ -4316,7 +4318,7 @@ class TestLlamaApiKeyHeaderWiring:
         assert response.status_code == 200
         assert mock_ctor.call_args is not None
         assert mock_ctor.call_args.kwargs.get("headers") == {
-            "Authorization": "Bearer test-llama-key"
+            "Authorization": "Bearer test-llama-key-0123456789"
         }
 
     def test_models_endpoint_no_key_sends_no_header(self, client):

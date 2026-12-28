@@ -16,7 +16,7 @@ from tests.fakes.decision_server import FakeLlama, make_settings
 
 
 async def test_decision_client_header_equals_the_shared_helper() -> None:
-    key = "decision-key-lc5"
+    key = "decision-key-lc5-0123456789"
     fake = FakeLlama()
     async with LlamaCppDecisionClient(
         make_settings(decision_api_key=key), transport=fake.transport
