@@ -162,21 +162,105 @@ externalLLM.mistral.port, mirroring how AUDITTRACE_LLAMA_URL /
 _EMBED_URL / _SUMMARIZER_URL address their upstreams (NOT a
 host.docker.internal bypass). An operator-set
 memoryServer.modelRoutes.mistral value always wins over the computed
-default (Sprig `merge`: dst keys are never overwritten by src).
+default (it is left as written).
 
 With externalLLM.mistral.enabled=false (the default) this renders `{}`
 — byte-identical to pre-FLEET-ROUTE-ENABLE behaviour (G3
-additive/default-safe). Qwen has no equivalent branch: it is the
+additive/default-safe).
+
+PER-ROUTE UPSTREAM KEY: with memoryServer.llmApiKey.enabled AND vault.enabled
+the computed `mistral` route takes the object form naming the reserved
+AUDITTRACE_ROUTE_KEY_MISTRAL (exported from the llm/api-key block), so it keeps
+the shared key; otherwise it stays a URL string. Qwen has no equivalent branch: it is the
 default fall-through upstream (AUDITTRACE_LLAMA_URL) and must never get
 a redundant modelRoutes entry.
 */}}
 {{- define "audittrace.modelRoutes" -}}
-{{- $routes := .Values.memoryServer.modelRoutes | default dict -}}
-{{- if and .Values.externalLLM.enabled .Values.externalLLM.mistral.enabled -}}
-{{- $mistralUrl := printf "http://%s-llm-mistral:%v/v1" .Release.Name .Values.externalLLM.mistral.port -}}
-{{- $routes = merge $routes (dict "mistral" $mistralUrl) -}}
+{{- (include "audittrace.modelRoutePlan" . | fromJson).routes | toJson -}}
 {{- end -}}
-{{- $routes | toJson -}}
+
+{{/*
+PER-ROUTE UPSTREAM KEY -- the ONE place that reads
+memoryServer.modelRoutes / modelRouteKeys. Validates, then returns JSON:
+  routes         what AUDITTRACE_MODEL_ROUTES carries (null entries dropped)
+  exports        {ENV: {vaultPath, vaultKey}} for keys an ENABLED operator route names
+  mistralExport  true when the computed Mistral route names the reserved variable
+  egress         {host: [ports]} of ENABLED https routes, minus host+port pairs
+                 already in egress.serviceEntries
+*/}}
+{{- define "audittrace.modelRoutePlan" -}}
+{{- $reserved := "AUDITTRACE_ROUTE_KEY_MISTRAL" -}}
+{{- $envRe := "^AUDITTRACE_ROUTE_KEY_[A-Z0-9_]{1,48}$" -}}
+{{- $routes := dict -}}{{- $named := dict -}}{{- $live := dict -}}{{- $egress := dict -}}{{- $names := dict -}}
+{{- $known := dict -}}
+{{- range .Values.egress.serviceEntries -}}{{- $e := . -}}{{- range $e.hosts -}}{{- $h := toString . -}}{{- range $e.ports -}}{{- $_ := set $known (printf "%s:%d" $h (int .number)) true -}}{{- end -}}{{- end -}}{{- end -}}
+{{- range $prefix, $route := (.Values.memoryServer.modelRoutes | default dict) -}}
+{{- if not (kindIs "invalid" $route) -}}
+  {{- $url := $route -}}{{- $on := true -}}
+  {{- if kindIs "map" $route -}}
+    {{- range $k, $_ := $route -}}{{- if not (has $k (list "base_url" "api_key_env" "enabled")) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: unknown field %q" $prefix $k) -}}{{- end -}}{{- end -}}
+    {{- $url = get $route "base_url" -}}
+    {{- if hasKey $route "enabled" -}}
+      {{- if not (kindIs "bool" $route.enabled) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: enabled must be true or false (a YAML boolean)" $prefix) -}}{{- end -}}
+      {{- $on = $route.enabled -}}
+    {{- end -}}
+    {{- with (get $route "api_key_env") -}}
+      {{- if eq . $reserved -}}{{- fail (printf "memoryServer.modelRoutes[%q]: api_key_env %s is reserved for the chart-computed Mistral route" $prefix $reserved) -}}{{- end -}}
+      {{- if not (regexMatch $envRe .) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: api_key_env %q does not match %s" $prefix . $envRe) -}}{{- end -}}
+      {{- $_ := set $named . true -}}
+      {{- if $on -}}{{- $_ := set $live . true -}}{{- end -}}
+    {{- end -}}
+  {{- else if not (kindIs "string" $route) -}}
+    {{- fail (printf "memoryServer.modelRoutes[%q]: must be a URL string or an object" $prefix) -}}
+  {{- end -}}
+  {{- if not (kindIs "string" $url) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: base_url is missing" $prefix) -}}{{- end -}}
+  {{- $u := urlParse $url -}}
+  {{- if or (not (has $u.scheme (list "http" "https"))) (not $u.hostname) $u.userinfo $u.query $u.fragment -}}
+    {{- fail (printf "memoryServer.modelRoutes[%q]: base_url must be http(s)://host[:port]/path with no credentials, query or fragment" $prefix) -}}
+  {{- end -}}
+  {{- $_ := set $routes $prefix $route -}}
+  {{- if and $on (eq $u.scheme "https") -}}
+    {{- $host := $u.hostname -}}
+    {{- if not (regexMatch "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" $host) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: host %q is not a lower-case DNS name" $prefix $host) -}}{{- end -}}
+    {{- $port := 443 -}}
+    {{- if contains ":" $u.host -}}{{- $port = int (last (splitList ":" $u.host)) -}}{{- end -}}
+    {{- if or (lt $port 1) (gt $port 65535) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: port %d is outside 1-65535" $prefix $port) -}}{{- end -}}
+    {{- $name := printf "model-route-%s" (replace "." "-" $host) -}}
+    {{- if gt (len $name) 63 -}}{{- fail (printf "memoryServer.modelRoutes[%q]: ServiceEntry name %q is longer than 63 characters" $prefix $name) -}}{{- end -}}
+    {{- if and (hasKey $names $name) (ne (get $names $name) $host) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: hosts %q and %q give the same ServiceEntry name %q" $prefix $host (get $names $name) $name) -}}{{- end -}}
+    {{- $_ := set $names $name $host -}}
+    {{- if not (hasKey $known (printf "%s:%d" $host $port)) -}}
+      {{- $_ := set $egress $host (append (get $egress $host | default list) (toString $port) | uniq | sortAlpha) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $exports := dict -}}{{- $keyNames := dict -}}
+{{- range $env, $ref := (.Values.memoryServer.modelRouteKeys | default dict) -}}
+{{- if not (kindIs "invalid" $ref) -}}
+  {{- if eq $env $reserved -}}{{- fail (printf "memoryServer.modelRouteKeys: %s is reserved for the chart-computed Mistral route" $reserved) -}}{{- end -}}
+  {{- if not (regexMatch $envRe $env) -}}{{- fail (printf "memoryServer.modelRouteKeys: %q does not match %s" $env $envRe) -}}{{- end -}}
+  {{- if not (regexMatch "^llm/routes/[a-z0-9][a-z0-9-]{0,62}$" (toString $ref.vaultPath)) -}}{{- fail (printf "memoryServer.modelRouteKeys[%s]: vaultPath must match ^llm/routes/[a-z0-9][a-z0-9-]{0,62}$" $env) -}}{{- end -}}
+  {{- if not (regexMatch "^[a-z_][a-z0-9_]{0,62}$" (toString $ref.vaultKey)) -}}{{- fail (printf "memoryServer.modelRouteKeys[%s]: vaultKey must match ^[a-z_][a-z0-9_]{0,62}$" $env) -}}{{- end -}}
+  {{- $_ := set $keyNames $env true -}}
+  {{- if hasKey $live $env -}}{{- $_ := set $exports $env $ref -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if ne (keys $named | sortAlpha | toJson) (keys $keyNames | sortAlpha | toJson) -}}
+  {{- fail (printf "memoryServer: the api_key_env names of the operator routes %s must equal the modelRouteKeys names %s" (keys $named | sortAlpha | toJson) (keys $keyNames | sortAlpha | toJson)) -}}
+{{- end -}}
+{{- if and $keyNames (not .Values.vault.enabled) -}}{{- fail "memoryServer.modelRouteKeys needs vault.enabled=true" -}}{{- end -}}
+{{- $mistralExport := false -}}
+{{- if and .Values.externalLLM.enabled .Values.externalLLM.mistral.enabled (not (hasKey $routes "mistral")) -}}
+  {{- $mistralUrl := printf "http://%s-llm-mistral:%v/v1" .Release.Name .Values.externalLLM.mistral.port -}}
+  {{- if and .Values.memoryServer.llmApiKey.enabled .Values.vault.enabled -}}
+    {{- $_ := set $routes "mistral" (dict "base_url" $mistralUrl "api_key_env" $reserved) -}}
+    {{- $mistralExport = true -}}
+  {{- else -}}
+    {{- $_ := set $routes "mistral" $mistralUrl -}}
+  {{- end -}}
+{{- end -}}
+{{- dict "routes" $routes "exports" $exports "mistralExport" $mistralExport "egress" $egress | toJson -}}
 {{- end -}}
 
 {{/*
@@ -280,6 +364,14 @@ vault.hashicorp.com/agent-inject-template-env: |
   export AUDITTRACE_LLAMA_API_KEY='{{ "{{ .Data.data.api_key }}" }}'
   export AUDITTRACE_EMBED_API_KEY='{{ "{{ .Data.data.api_key }}" }}'
   export AUDITTRACE_SUMMARIZER_API_KEY='{{ "{{ .Data.data.api_key }}" }}'
+  {{- if (include "audittrace.modelRoutePlan" . | fromJson).mistralExport }}
+  export AUDITTRACE_ROUTE_KEY_MISTRAL='{{ "{{ .Data.data.api_key }}" }}'
+  {{- end }}
+  {{ "{{ end }}" }}
+  {{- end }}
+  {{- range $envName, $ref := (include "audittrace.modelRoutePlan" . | fromJson).exports }}
+  {{ printf "{{ with secret \"kv/data/audittrace/%s\" }}" $ref.vaultPath }}
+  export {{ $envName }}='{{ printf "{{ .Data.data.%s }}" $ref.vaultKey }}'
   {{ "{{ end }}" }}
   {{- end }}
   {{- if include "audittrace.langfuseKeysFromVault" . }}

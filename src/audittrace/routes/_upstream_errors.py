@@ -48,6 +48,7 @@ import httpx
 from fastapi.responses import JSONResponse
 
 from audittrace.media.request_refusal import RequestRefusal
+from audittrace.routes._model_route import ModelRouteRefused
 from audittrace.routes._stream_reply import EMPTY_REPLY
 
 logger = logging.getLogger(__name__)
@@ -461,6 +462,73 @@ async def non_stream_upstream_error(
     return reply
 
 
+async def _persist_refused_row(
+    detail: str,
+    *,
+    project: str,
+    source: str,
+    question: str,
+    session_id: str,
+    model: str,
+    user_id: str,
+    input_media: str | None,
+) -> None:
+    """The ONE write of a refused request's ``failed`` / ``request_refused`` row.
+
+    Both refusals (media, model route) come through here. ``detail`` names the
+    reason and a position or a route prefix: never a link, a payload or a key.
+    """
+    # Function-local import: chat.py imports this module at import time (cycle).
+    from audittrace.routes.chat import FAILURE_REQUEST_REFUSED, _persist_interaction
+
+    await _persist_interaction(
+        project=project,
+        source=source,
+        question=question,
+        answer="",
+        prompt_tokens=0,
+        completion_tokens=0,
+        session_id=session_id,
+        model=model,
+        user_id=user_id,
+        status="failed",
+        failure_class=FAILURE_REQUEST_REFUSED,
+        error_detail=detail,
+        duration_ms=0,
+        input_media=input_media,
+    )
+    logger.warning("chat request refused: %s", detail)
+
+
+async def route_refused_response(
+    refusal: ModelRouteRefused,
+    *,
+    project: str,
+    source: str,
+    question: str,
+    session_id: str,
+    model: str,
+    user_id: str,
+    input_media: str | None,
+) -> JSONResponse:
+    """A model route that must not be called: its ONE audit row, then the 501.
+
+    Sibling of :func:`refused_request_response`. The row's detail is the code and
+    the route PREFIX, never a URL and never a key.
+    """
+    await _persist_refused_row(
+        str(refusal),
+        project=project,
+        source=source,
+        question=question,
+        session_id=session_id,
+        model=model,
+        user_id=user_id,
+        input_media=input_media,
+    )
+    return gateway_error_response(501, refusal.code, refusal.message)
+
+
 async def refused_request_response(
     refusal: RequestRefusal,
     *,
@@ -478,25 +546,14 @@ async def refused_request_response(
     write-site guard reads (``chat.py`` is past the 2000-line trigger). Nothing of
     the refused part is written: the row's detail is the reason and the position.
     """
-    # Function-local import: chat.py imports this module at import time (cycle).
-    from audittrace.routes.chat import FAILURE_REQUEST_REFUSED, _persist_interaction
-
-    await _persist_interaction(
+    await _persist_refused_row(
+        refusal.detail,
         project=project,
         source=source,
         question=question,
-        answer="",
-        prompt_tokens=0,
-        completion_tokens=0,
         session_id=session_id,
         model=model,
         user_id=user_id,
-        status="failed",
-        failure_class=FAILURE_REQUEST_REFUSED,
-        error_detail=refusal.detail,
-        duration_ms=0,
         input_media=input_media,
     )
-    # The reason and the position only: never the link or the payload.
-    logger.warning("chat request refused: %s", refusal.detail)
     return JSONResponse(status_code=400, content=refusal.body())

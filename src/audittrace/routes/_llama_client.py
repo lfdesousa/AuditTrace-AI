@@ -33,11 +33,12 @@ WU-459-2) and is only pinned to this helper by an equality test.
 from __future__ import annotations
 
 import httpx
+from pydantic import SecretStr
 
 LLAMA_HTTPX_LIMITS = httpx.Limits(keepalive_expiry=2.0)
 
 
-def llama_auth_headers(api_key: str) -> dict[str, str]:
+def llama_auth_headers(api_key: str | SecretStr) -> dict[str, str]:
     """Build the ``Authorization`` header for one outbound llama-server call.
 
     Returns ``{}`` when ``api_key`` is empty (the default), so an environment
@@ -47,10 +48,14 @@ def llama_auth_headers(api_key: str) -> dict[str, str]:
     the key, every request sent through this helper authenticates against a
     llama-server launched with ``--api-key-file``.
 
+    A route key arrives as a ``SecretStr`` and is unwrapped HERE only.
+
     Call it PER REQUEST for process-resident clients (the embedder
     singleton, the summariser's client) so a key rotation (Vault re-render
     plus a unit restart) never needs a client rebuild. Never log the result.
     """
+    if isinstance(api_key, SecretStr):
+        api_key = api_key.get_secret_value()
     if not api_key:
         return {}
     return {"Authorization": f"Bearer {api_key}"}

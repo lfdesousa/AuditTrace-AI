@@ -1,0 +1,35 @@
+meta {
+  name: GET /v1/models of one model route (route switch check)
+  type: http
+  seq: 33
+}
+
+get {
+  url: {{baseUrl}}/v1/models?model={{chatModel}}
+  body: none
+  auth: bearer
+}
+
+params:query {
+  model: {{chatModel}}
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:post-response {
+  const body = res.getBody() || {};
+  const code = (body.error && body.error.code) || "none";
+  console.log("status=" + res.getStatus() + " error.code=" + code);
+}
+
+docs {
+  A model listing, never a completion, of the upstream that `chatModel` routes
+  to. It is the free check of a model route switch: an ON route answers 200; an
+  OFF route answers 501 `model_route_disabled`; a route whose key is missing
+  answers 501 `model_route_not_configured`. No assertion fails on a 501: the
+  status and the error code are printed.
+
+  Set the model with --env-var chatModel=<id>.
+}

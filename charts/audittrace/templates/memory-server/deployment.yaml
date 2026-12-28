@@ -213,7 +213,7 @@ spec:
             # FLEET-ROUTE (Phase 1) + FLEET-ROUTE-ENABLE (2026-08-06):
             # model-field routing for the chat path. JSON object,
             # prefix-matched against the request `model` by
-            # routes/_model_route.py::resolve_chat_upstream — first match
+            # routes/_model_route.py::resolve_chat_route — first match
             # wins, no match / empty model → AUDITTRACE_LLAMA_URL above.
             # Computed by the audittrace.modelRoutes helper
             # (templates/_helpers.tpl): starts from the operator-provided

@@ -1,10 +1,19 @@
 import logging
 import math
 import os
+import re
 from functools import lru_cache
 from typing import Any, Literal, Self
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -32,6 +41,57 @@ def _as_sync_url(url: str) -> str:
     if url.startswith("sqlite+aiosqlite://"):
         return url.replace("sqlite+aiosqlite://", "sqlite://", 1)
     return url
+
+
+#: A route may name only its own family of variables: without this pin a route could
+#: name any variable (a database URL) and send it upstream as a bearer.
+_ROUTE_KEY_ENV_RE = re.compile(r"AUDITTRACE_ROUTE_KEY_[A-Z0-9_]{1,48}")
+
+
+def _check_route_base_url(value: str) -> str:
+    """One ``base_url`` rule for both forms of ``model_routes`` (R2, A2-R27).
+
+    http or https, a host, a valid port, and no credentials, query or fragment. A
+    malformed route fails ``Settings()``, so the pod does not start half-configured.
+    """
+    parts = urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("base_url must be an http(s) URL with a host")
+    if parts.username or parts.password or parts.query or parts.fragment:
+        raise ValueError("base_url carries credentials, a query or a fragment")
+    _ = parts.port  # raises ValueError for a port outside 0-65535 or not a number
+    return value
+
+
+class ModelRoute(BaseModel):
+    """One chat upstream of ``Settings.model_routes`` in its object form.
+
+    ``api_key_env`` NAMES the variable that holds this route's own bearer key; the key
+    is never part of the settings value. ``enabled`` is the operator's switch: an off
+    route still MATCHES its prefix and is never called (501), and nothing is sent to
+    this upstream or to any other. A real boolean only (``"off"``, ``0``, ``"false"``
+    and ``null`` are refused).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    base_url: str
+    api_key_env: str = ""
+    enabled: StrictBool = True
+
+    @field_validator("base_url")
+    @classmethod
+    def _check_base_url(cls, value: str) -> str:
+        return _check_route_base_url(value)
+
+    @field_validator("api_key_env")
+    @classmethod
+    def _check_api_key_env(cls, value: str) -> str:
+        if value and not _ROUTE_KEY_ENV_RE.fullmatch(value):
+            raise ValueError(
+                "api_key_env must match AUDITTRACE_ROUTE_KEY_[A-Z0-9_]{1,48}"
+            )
+        return value
 
 
 class ImagesRoute(BaseModel):
@@ -109,7 +169,21 @@ class Settings(BaseSettings):
     # to route mistral* through the mesh-addressable `<release>-llm-
     # mistral` Service (--set externalLLM.mistral.enabled=true), e.g.:
     #   {"mistral": "http://audittrace-llm-mistral:11438/v1"}
-    model_routes: dict[str, str] = {}
+    # PER-ROUTE UPSTREAM KEY: a value is a URL string (the shared llama key goes to
+    # it only when it has ``llama_url``'s origin) or an object
+    # ``{"base_url", "api_key_env", "enabled"}`` (``ModelRoute``).
+    model_routes: dict[str, str | ModelRoute] = {}
+
+    @field_validator("model_routes")
+    @classmethod
+    def _check_string_routes(
+        cls, value: dict[str, str | ModelRoute]
+    ) -> dict[str, str | ModelRoute]:
+        for route in value.values():
+            if isinstance(route, str):
+                _check_route_base_url(route)
+        return value
+
     # IMAGES-AUDITED: ``POST /v1/images/generations``. ``images_url`` empty (the default)
     # disables the route: every request gets an explicit 501 ``images_not_configured``
     # and an audit row, never a bare 404. ``images_api_key`` is the default upstream's
