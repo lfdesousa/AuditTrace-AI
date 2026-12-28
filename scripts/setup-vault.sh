@@ -205,10 +205,12 @@ strip_file() { tr -d '[:space:]' <"$1"; }
 # The value Vault holds for the shared key, stripped, on stdout. Empty ONLY when
 # Vault says there is no value at this path; every other failure refuses.
 vault_shared_key() {
-  local out rc=0
-  out="$(vault_exec kv get -format=json "${KV_MOUNT}/audittrace/llm/api-key" 2>&1)" || rc=$?
+  local out err rc=0
+  # stdout only: a kubectl warning on stderr must not corrupt the JSON.
+  out="$(vault_exec kv get -format=json "${KV_MOUNT}/audittrace/llm/api-key" 2>/dev/null)" || rc=$?
   if [[ "${rc}" -ne 0 ]]; then
-    if [[ "${rc}" -eq 2 && "${out}" == *"No value found at ${KV_MOUNT}/data/audittrace/llm/api-key"* ]]; then
+    err="$(vault_exec kv get -format=json "${KV_MOUNT}/audittrace/llm/api-key" 2>&1 >/dev/null)" || true
+    if [[ "${rc}" -eq 2 && "${err}" == *"No value found at ${KV_MOUNT}/data/audittrace/llm/api-key"* ]]; then
       return 0
     fi
     return 1

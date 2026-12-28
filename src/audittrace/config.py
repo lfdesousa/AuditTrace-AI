@@ -73,7 +73,8 @@ class ModelRoute(BaseModel):
     and ``null`` are refused).
     """
 
-    model_config = ConfigDict(extra="forbid")
+    # A refused URL may carry credentials: never print the input of an error.
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     base_url: str
     api_key_env: str = ""
@@ -129,6 +130,8 @@ class Settings(BaseSettings):
         env_prefix="AUDITTRACE_",
         case_sensitive=False,
         extra="ignore",
+        # A startup error must not print a refused value (URL credentials).
+        hide_input_in_errors=True,
     )
 
     # Environment: "local" (Docker Compose), "production", "test" (mocks — set by conftest)
@@ -179,7 +182,9 @@ class Settings(BaseSettings):
     def _check_string_routes(
         cls, value: dict[str, str | ModelRoute]
     ) -> dict[str, str | ModelRoute]:
-        for route in value.values():
+        for prefix, route in value.items():
+            if not prefix:
+                raise ValueError("an empty route prefix is not allowed")
             if isinstance(route, str):
                 _check_route_base_url(route)
         return value

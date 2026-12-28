@@ -196,6 +196,7 @@ memoryServer.modelRoutes / modelRouteKeys. Validates, then returns JSON:
 {{- range .Values.egress.serviceEntries -}}{{- $e := . -}}{{- range $e.hosts -}}{{- $h := toString . -}}{{- range $e.ports -}}{{- $_ := set $known (printf "%s:%d" $h (int .number)) true -}}{{- end -}}{{- end -}}{{- end -}}
 {{- range $prefix, $route := (.Values.memoryServer.modelRoutes | default dict) -}}
 {{- if not (kindIs "invalid" $route) -}}
+  {{- if not $prefix -}}{{- fail "memoryServer.modelRoutes: an empty route prefix is not allowed" -}}{{- end -}}
   {{- $url := $route -}}{{- $on := true -}}
   {{- if kindIs "map" $route -}}
     {{- range $k, $_ := $route -}}{{- if not (has $k (list "base_url" "api_key_env" "enabled")) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: unknown field %q" $prefix $k) -}}{{- end -}}{{- end -}}
@@ -204,6 +205,7 @@ memoryServer.modelRoutes / modelRouteKeys. Validates, then returns JSON:
       {{- if not (kindIs "bool" $route.enabled) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: enabled must be true or false (a YAML boolean)" $prefix) -}}{{- end -}}
       {{- $on = $route.enabled -}}
     {{- end -}}
+    {{- if and (hasKey $route "api_key_env") (not (kindIs "string" $route.api_key_env)) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: api_key_env must be a string" $prefix) -}}{{- end -}}
     {{- with (get $route "api_key_env") -}}
       {{- if eq . $reserved -}}{{- fail (printf "memoryServer.modelRoutes[%q]: api_key_env %s is reserved for the chart-computed Mistral route" $prefix $reserved) -}}{{- end -}}
       {{- if not (regexMatch $envRe .) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: api_key_env %q does not match %s" $prefix . $envRe) -}}{{- end -}}
@@ -219,6 +221,10 @@ memoryServer.modelRoutes / modelRouteKeys. Validates, then returns JSON:
     {{- fail (printf "memoryServer.modelRoutes[%q]: base_url must be http(s)://host[:port]/path with no credentials, query or fragment" $prefix) -}}
   {{- end -}}
   {{- $_ := set $routes $prefix $route -}}
+  {{- /* The app validates the port of every route, on or off: so does the chart. */ -}}
+  {{- with regexFind ":[0-9]+$" $u.host -}}
+    {{- if gt (int (trimPrefix ":" .)) 65535 -}}{{- fail (printf "memoryServer.modelRoutes[%q]: port %s is outside 1-65535" $prefix (trimPrefix ":" .)) -}}{{- end -}}
+  {{- end -}}
   {{- if and $on (eq $u.scheme "https") -}}
     {{- $host := $u.hostname -}}
     {{- if not (regexMatch "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" $host) -}}{{- fail (printf "memoryServer.modelRoutes[%q]: host %q is not a lower-case DNS name" $prefix $host) -}}{{- end -}}

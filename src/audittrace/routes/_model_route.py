@@ -27,6 +27,7 @@ larger ``chat.py``/``_memory_tool_loop.py`` call sites that consume it.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -38,6 +39,10 @@ from audittrace.config import ModelRoute
 #: ``ResolvedChatRoute.label`` when no prefix matched.
 DEFAULT_ROUTE_LABEL = "default"
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+# The seed rule of ``scripts/setup-vault.sh`` for a route key. A value outside it
+# (a trailing newline is enough) makes the HTTP library raise with the key in the
+# message, and that message is stored on the audit row.
+_ROUTE_KEY_RE = re.compile(r"[A-Za-z0-9._~+/=-]{20,512}")
 
 ROUTE_DISABLED = "model_route_disabled"
 ROUTE_NOT_CONFIGURED = "model_route_not_configured"
@@ -102,7 +107,8 @@ def resolve_chat_route(
     string-form route only when that route has the default upstream's origin. Every
     other route gets the key its ``api_key_env`` names, or none. Refuses (nothing is
     sent, nothing is called in its place) when the route is switched off, or names a
-    variable that is unset or empty. The variable is read per call.
+    variable that is unset, empty or not a well-formed key (never echoed). The
+    variable is read per call.
     """
     prefix = resolve_chat_upstream(model, {name: name for name in routes}, "")
     if not prefix:
@@ -122,7 +128,7 @@ def resolve_chat_route(
     if route.api_key_env:
         env = os.environ if environ is None else environ
         key = env.get(route.api_key_env, "")
-        if not key:
+        if not _ROUTE_KEY_RE.fullmatch(key):
             raise ModelRouteRefused(ROUTE_NOT_CONFIGURED, prefix)
     return ResolvedChatRoute(
         prefix, route.base_url, upstream_host(route.base_url), SecretStr(key)

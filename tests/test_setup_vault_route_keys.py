@@ -36,6 +36,10 @@ case "$*" in
         case "${VAULT_GET:-value}" in
           value) printf '{"data":{"data":{"api_key":"%s"}}}\n' "${VAULT_SHARED}" ;;
           absent) echo "No value found at kv/data/audittrace/llm/api-key" >&2; exit 2 ;;
+          value_warned) echo "Warning: throttled request" >&2
+             printf '{"data":{"data":{"api_key":"%s"}}}\n' "${VAULT_SHARED}" ;;
+          absent_warned) echo "Warning: throttled request" >&2
+             echo "No value found at kv/data/audittrace/llm/api-key" >&2; exit 2 ;;
           forbidden) echo "Error making API request. Code: 403" >&2; exit 2 ;;
           nodata) echo '{"data":{"data":null}}' ;;
         esac ;;
@@ -98,7 +102,9 @@ def _assert_refused(run: Run) -> None:
 
 
 class TestSeedingOneRouteKey:
-    @pytest.mark.parametrize("vault", ["value", "absent"])
+    @pytest.mark.parametrize(
+        "vault", ["value", "absent", "value_warned", "absent_warned"]
+    )
     def test_a_distinct_key_is_written_once_through_stdin(self, tmp_path, vault):
         run = _run(tmp_path, ("--route-keys-only",), env={"VAULT_GET": vault})
         assert run.returncode == 0, run.stderr
@@ -133,9 +139,15 @@ class TestTheSharedKeyIsNeverSeededAsARouteKey:
     def test_the_shared_key_file_value_is_refused(self, tmp_path, key_text):
         _assert_refused(_run(tmp_path, ("--route-keys-only",), key_text=key_text))
 
-    def test_the_value_vault_holds_for_the_shared_key_is_refused(self, tmp_path):
+    @pytest.mark.parametrize("vault", ["value", "value_warned"])
+    def test_the_value_vault_holds_for_the_shared_key_is_refused(self, tmp_path, vault):
         _assert_refused(
-            _run(tmp_path, ("--route-keys-only",), key_text=VAULT_SHARED + "\n")
+            _run(
+                tmp_path,
+                ("--route-keys-only",),
+                key_text=VAULT_SHARED + "\n",
+                env={"VAULT_GET": vault},
+            )
         )
 
     @pytest.mark.parametrize("vault", ["forbidden", "nodata"])

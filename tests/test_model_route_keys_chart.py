@@ -321,6 +321,18 @@ REFUSED: list[tuple[str, dict[str, Any], str]] = [
         "bad-route",
     ),
     ("port_out_of_range", _route(base_url="https://h.invalid:99999/v1"), "bad-route"),
+    ("http_port_out_of_range", _route(base_url="http://h:99999/v1"), "bad-route"),
+    (
+        "disabled_https_port_out_of_range",
+        _route(base_url="https://h.invalid:99999/v1", enabled=False),
+        "bad-route",
+    ),
+    ("api_key_env_null", _route(base_url=URL, api_key_env=None), "api_key_env"),
+    (
+        "empty_prefix",
+        {"memoryServer": {"modelRoutes": {"": "http://svc:8000/v1"}}},
+        "empty route prefix",
+    ),
     ("upper_case_host", _route(base_url="https://API.invalid/v1"), "bad-route"),
     ("name_too_long", _route(base_url="https://" + "a" * 60 + ".invalid/v1"), "63"),
     (

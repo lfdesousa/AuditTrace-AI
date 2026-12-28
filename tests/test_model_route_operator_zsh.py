@@ -88,8 +88,21 @@ class Rig:
         for name, value in values.items():
             (self.ctl / name).write_text(value)
 
-    def set_live(self, enabled: bool | None) -> None:
-        (self.ctl / "live.json").write_text(_live(enabled))
+    def set_live(self, enabled: bool | str | None) -> None:
+        """``True`` / ``False`` / ``None`` (no route), ``"mixed"`` or ``"unknown"``."""
+        if enabled == "unknown":
+            text = "not json"
+        elif enabled == "mixed":
+            doc = json.loads(_live(True))
+            env = doc["spec"]["template"]["spec"]["containers"][0]["env"][0]
+            routes = json.loads(env["value"])
+            routes[PREFIXES[0]]["enabled"] = False
+            env["value"] = json.dumps(routes)
+            text = json.dumps(doc)
+        else:
+            assert enabled is None or isinstance(enabled, bool)
+            text = _live(enabled)
+        (self.ctl / "live.json").write_text(text)
 
     def make_worktree(self, name: str, *, script: str | None = None) -> Path:
         wt = self.root / name
@@ -139,6 +152,7 @@ class Rig:
         stdin: str = "",
         options: str = "",
         source: Path = OPERATOR,
+        drop: tuple[str, ...] = (),
     ) -> subprocess.CompletedProcess[str]:
         assert ZSH, "zsh is required on PATH for the operator file tests"
         script = (
@@ -155,6 +169,8 @@ class Rig:
             RK_KEY_FILE=str(self.root / "key.txt"),
             RK_INPUTS=str(self.root / "inputs.json"),
         )
+        for name in drop:
+            del env[name]
         return subprocess.run(
             [ZSH, "-f", "-c", script],
             env=env,
@@ -170,7 +186,9 @@ def rig(tmp_path: Path) -> Rig:
     return Rig(tmp_path)
 
 
-def _ready(rig: Rig, *, live: bool | None = None, state: bool | None = None) -> None:
+def _ready(
+    rig: Rig, *, live: bool | str | None = None, state: bool | None = None
+) -> None:
     proc = rig.zsh("rk_pin && rk_files")
     assert proc.returncode == 0, proc.stderr
     if state is not None:
@@ -287,7 +305,53 @@ SWITCH = [
     ("on_helm_failed", "on", "0", "0", True, "1", "failed", False),
     ("on_no_entry", "on", "0", "0", True, "0", "deployed", False),
     ("on_two_entries", "on", "0", "0", True, "2", "deployed", False),
+    # The live env is the ONLY wrong fact: it says whether paid calls have stopped.
+    ("off_live_still_on", "off", "0", "0", True, "0", "deployed", False),
+    ("off_live_mixed", "off", "0", "0", "mixed", "0", "deployed", False),
+    ("off_live_unknown", "off", "0", "0", "unknown", "0", "deployed", False),
+    ("on_live_still_off", "on", "0", "0", False, "1", "deployed", False),
+    ("on_live_mixed", "on", "0", "0", "mixed", "1", "deployed", False),
+    ("on_live_unknown", "on", "0", "0", "unknown", "1", "deployed", False),
 ]
+
+
+SEEDING = ("RK_KEY_FILE", "RK_SHARED_DIR", "RK_INPUTS")
+REQUIRED = ("RK_V", *SEEDING)
+
+
+class TestTheOperatorVariablesAreRequired:
+    """No private location ships as a default: each one is a required ``RK_*``."""
+
+    @pytest.mark.parametrize("name", REQUIRED)
+    def test_pin_refuses_before_any_call_and_names_it(self, rig, name):
+        proc = rig.zsh(
+            "rk_pin && rk_seed && rk_files; print chain=$?; rk_seed; route_switch on",
+            stdin=TOKEN + "\n",
+            drop=(name,),
+        )
+        assert "chain=1" in proc.stdout, proc.stdout + proc.stderr
+        assert f"set {name}" in proc.stderr, proc.stderr
+        assert rig.calls() == []
+        assert not rig.state_file.exists()
+
+    def test_off_works_without_the_seeding_variables(self, rig):
+        _ready(rig, live=False, state=True)
+        proc = rig.zsh("route_switch off", drop=SEEDING)
+        assert proc.returncode == 0, proc.stderr
+        assert "ROUTE OFF CONFIRMED" in proc.stdout
+        assert len(rig.calls("wrapper")) == 1 and rig.calls("setup-vault") == []
+
+    def test_off_without_the_values_folder_refuses(self, rig):
+        _ready(rig, live=False)
+        proc = rig.zsh("route_switch off", drop=("RK_V",))
+        assert proc.returncode == 1 and rig.calls("wrapper") == []
+        assert "set RK_V" in proc.stderr
+
+    def test_no_private_location_is_in_the_file(self):
+        """The one home-relative default is kubectl's standard config path."""
+        text = OPERATOR.read_text()
+        assert "~/" not in text and "/home/" not in text
+        assert text.count("$HOME") == text.count("$HOME/.kube/config") == 1
 
 
 class TestTheSwitchReadsFiveFacts:

@@ -226,6 +226,9 @@ class TestOriginEquality:
             ("http://host:8080/v1", "http://host/v1"),
             ("https://host/v1", "http://host/v1"),
             ("http://other/v1", "http://host/v1"),
+            # the SAME explicit port: only the scheme differs
+            ("https://host:8443/v1", "http://host:8443/v1"),
+            ("http://host:8443/v1", "https://host:8443/v1"),
         ],
     )
     def test_other_port_scheme_or_host_gets_nothing(self, route, default):
@@ -297,6 +300,31 @@ class TestConfigRefusals:
                     "m": {"base_url": EXTERNAL, "api_key_env": KEY_ENV + "\n"}
                 }
             )
+
+    @pytest.mark.parametrize(
+        "route", [EXTERNAL, {"base_url": EXTERNAL}], ids=["string", "object"]
+    )
+    def test_an_empty_prefix_is_refused(self, route):
+        from audittrace.config import Settings
+
+        with pytest.raises(ValidationError, match="empty route prefix"):
+            Settings(model_routes={"": route})
+
+    @pytest.mark.parametrize("form", ["string", "object"])
+    def test_a_refused_url_with_credentials_is_never_printed(self, form):
+        """Neuter: drop ``hide_input_in_errors``."""
+        from audittrace.config import ModelRoute, Settings
+
+        url = "https://user:s3cretpassword@host/v1"
+        route = url if form == "string" else {"base_url": url}
+        with pytest.raises(ValidationError) as caught:
+            Settings(model_routes={"m": route})
+        text = str(caught.value) + repr(caught.value)
+        assert "credentials" in text and "s3cretpassword" not in text
+        if form == "object":
+            with pytest.raises(ValidationError) as direct:
+                ModelRoute(base_url=url)
+            assert "s3cretpassword" not in str(direct.value)
 
     def test_both_valid_forms_load(self):
         from audittrace.config import ModelRoute, Settings

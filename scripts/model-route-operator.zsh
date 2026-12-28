@@ -8,7 +8,12 @@
 # Then the deployer records the manifest (rk_manifest) and runs the first deploy
 # (it goes out OFF).
 #   route_switch on | route_switch off       (any time after it)
-# No function prints a secret. Paths can be overridden by the RK_* variables.
+# No function prints a secret. No private location is built in: set these first.
+#   RK_V           values folder (route files, wrapper pointer)     -- every command
+#   RK_SHARED_DIR  folder of the shared llama key (llama-api-key.txt)  -- seeding, on
+#   RK_KEY_FILE    file holding the provider token                  -- seeding, on
+#   RK_INPUTS      JSON file carrying the provider's ai_base_url    -- rk_files
+# `route_switch off` needs RK_V only.
 #
 # ROLLING BACK TO A BUILD FROM BEFORE PER-ROUTE KEYS (spec gate r3 condition C1).
 # A tree from before that build cannot load an object-form route: the memory
@@ -44,18 +49,20 @@ rk_pin() {
   emulate -L zsh
   export KUBECONFIG="${RK_KUBECONFIG:-$HOME/.kube/config}"
   export AUDITTRACE_EXPECTED_NODE="${RK_NODE:-$(hostname)}"
-  export SECRETS_DIR="${RK_SHARED_DIR:-$HOME/work/audittrace-private/secrets}"   # the laptop llama.cpp key folder
-  typeset -g RK_V="${RK_V:-$HOME/work/audittrace-private/values}"
+  typeset -g RK_WRAPPER="" RK_WT=""
+  [[ -n "$RK_V" ]] || { print -u2 "REFUSE: set RK_V (the values folder)"; return 1; }
   typeset -g RK_DEF="$RK_V/values-laptop-infomaniak-route.yaml"
   typeset -g RK_STATE="$RK_V/values-laptop-infomaniak-route-state.yaml"
   typeset -g RK_POINTER="$RK_V/laptop-current-wrapper.path"
-  typeset -g RK_KEY_FILE="${RK_KEY_FILE:-$HOME/.secrets/demo-run9/llama-api-key.txt}"        # the provider token (same leaf name, other folder)
-  typeset -g RK_INPUTS="${RK_INPUTS:-$HOME/.local/share/audittrace-demo/state-run9/inputs.json}"
-  typeset -g RK_WRAPPER="" RK_WT=""
   [[ -r "$KUBECONFIG" ]] || { print -u2 "REFUSE: KUBECONFIG $KUBECONFIG is not readable"; return 1; }
   [[ -r "$RK_POINTER" ]] || { print -u2 "REFUSE: $RK_POINTER is missing (the deployer writes it BEFORE the operator steps, and again at every deploy)"; return 1; }
   RK_WRAPPER="$(<"$RK_POINTER")"
   [[ -x "$RK_WRAPPER" ]] || { print -u2 "REFUSE: recorded wrapper '$RK_WRAPPER' is not an executable file"; return 1; }
+  local name missing=""
+  for name in RK_SHARED_DIR RK_KEY_FILE RK_INPUTS; do [[ -n "${(P)name}" ]] || missing+=" $name"; done
+  # RK_WT stays empty on this path, so nothing seeds; `route_switch off` only needs the wrapper.
+  [[ -z "$missing" ]] || { print -u2 "REFUSE: set$missing. Seeding and 'route_switch on' are refused. 'route_switch off' still works."; return 1; }
+  export SECRETS_DIR="$RK_SHARED_DIR"
   RK_WT="$(sed -n 's/^RK_WORKTREE=//p' "$RK_WRAPPER" | head -1)"
   _rk_script_ok || {
     print -u2 "REFUSE: the tree the wrapper names ('$RK_WT') has no scripts/setup-vault.sh that knows ${RK_FLAGS[*]}."

@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from scripts.deploy import mesh, registry, runner
+from scripts.deploy.runner import orchestrator
 from tests.test_deploy_runner import (
     _OWNERSHIP_STDERR,
     _PINS_MATCH_9_9_9,
@@ -91,6 +92,18 @@ def test_a_successful_helm_upgrade_does_not_return_nine(
     assert rc != 9
     assert report["helm_upgrade_failed"] is False
     assert rc == (8 if report["first_party_mismatch"] else 0)
+
+
+def test_a_failed_upgrade_wins_over_a_first_party_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neuter: test the mismatch before the failed upgrade in ``main()`` -> 8."""
+    monkeypatch.setattr(orchestrator, "mismatched_components", lambda rows: ["bff"])
+    rc, _, report = _run_main(_proc(1, "", FAILURES["timeout"]), tmp_path, monkeypatch)
+
+    assert report["first_party_mismatch"] is True, "positive control"
+    assert report["helm_upgrade_failed"] is True
+    assert rc == 9
 
 
 def test_the_code_is_distinct_from_every_other_runner_exit() -> None:
