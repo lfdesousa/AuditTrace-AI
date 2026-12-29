@@ -413,7 +413,7 @@
       <form id="memForm">
         <div id="memFormFilenameWrap">
           <label>Filename (e.g. <code>ADR-007.md</code>)</label>
-          <input type="text" id="memFormFilename" required>
+          <input type="text" id="memFormFilename">
         </div>
         <div class="hidden" id="memFormSemanticKeyWrap">
           <div class="row">
@@ -1036,6 +1036,10 @@ function memoryOpenForm(mode, key) {
   // semantic uses (collection, document_id) and exposes a metadata box.
   const isSemantic = memCurrentLayer === 'semantic';
   $('memFormFilenameWrap').classList.toggle('hidden', !!(isSemantic));
+  // A hidden control must never be required: the browser refuses the submit and shows nothing.
+  $('memFormFilename').required = !isSemantic;
+  $('memFormCollection').required = isSemantic;
+  $('memFormDocumentId').required = isSemantic;
   $('memFormSemanticKeyWrap').classList.toggle('hidden', !(isSemantic));
   $('memFormMetadataLabel').classList.toggle('hidden', !(isSemantic));
   $('memFormMetadata').classList.toggle('hidden', !(isSemantic));

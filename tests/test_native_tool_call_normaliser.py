@@ -25,6 +25,7 @@ from typing import Any
 import httpx
 import pytest
 from opentelemetry import trace
+from pydantic import SecretStr
 
 from audittrace.config import get_settings
 from audittrace.identity import UserContext
@@ -262,6 +263,7 @@ def _stream(
                 session_id="s-mock",
                 settings=settings,
                 result=result,
+                upstream_api_key=SecretStr(""),
                 **kw,
             )
         ]

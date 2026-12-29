@@ -2690,7 +2690,7 @@ class TestLlamaAuthHeaderPerRequest:
     async def test_key_configured_every_request_carries_the_bearer(self, pg_factory):
         client, seen = self._recording_client()
         summariser = SessionSummarizer(
-            settings=_settings(summarizer_api_key="summariser-secret"),
+            settings=_settings(summarizer_api_key="summariser-secret-0123456789"),
             session_factory=pg_factory.get_session_factory(),
             http_client=client,
         )
@@ -2701,7 +2701,7 @@ class TestLlamaAuthHeaderPerRequest:
             "/v1/chat/completions",
         ]
         assert [r.headers.get("authorization") for r in seen] == [
-            "Bearer summariser-secret"
+            "Bearer summariser-secret-0123456789"
         ] * 3
         await client.aclose()
 
@@ -2724,7 +2724,7 @@ class TestLlamaAuthHeaderPerRequest:
         ``_ensure_client`` carries no Authorization default even with a key
         configured, so rotating the key never needs a client rebuild."""
         summariser = SessionSummarizer(
-            settings=_settings(summarizer_api_key="summariser-secret"),
+            settings=_settings(summarizer_api_key="summariser-secret-0123456789"),
             session_factory=pg_factory.get_session_factory(),
         )
         client = summariser._ensure_client()

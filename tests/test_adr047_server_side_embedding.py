@@ -99,17 +99,19 @@ class TestEmbedViaNomic:
         rides on EACH request (rotation needs no client rebuild)."""
         client = _FakeClient([_embedding_payload([[0.1]])])
         await embed_via_nomic(
-            ["a"], embed_url=EMBED_URL, client=client, api_key="embed-secret"
+            ["a"], embed_url=EMBED_URL, client=client, api_key="embed-secret-0123456789"
         )
-        assert client.calls[0]["headers"] == {"Authorization": "Bearer embed-secret"}
+        assert client.calls[0]["headers"] == {
+            "Authorization": "Bearer embed-secret-0123456789"
+        }
 
     async def test_every_retry_attempt_carries_the_header(self):
         client = _FakeClient([httpx.ConnectError("boom"), _embedding_payload([[0.1]])])
         await embed_via_nomic(
-            ["a"], embed_url=EMBED_URL, client=client, api_key="embed-secret"
+            ["a"], embed_url=EMBED_URL, client=client, api_key="embed-secret-0123456789"
         )
         assert [c["headers"] for c in client.calls] == [
-            {"Authorization": "Bearer embed-secret"}
+            {"Authorization": "Bearer embed-secret-0123456789"}
         ] * 2
 
     async def test_reorders_by_response_index(self):

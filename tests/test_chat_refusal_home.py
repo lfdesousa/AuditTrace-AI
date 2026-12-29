@@ -108,7 +108,7 @@ class TestMediaOnlyClassifies:
 class TestOneWriteInAGuardedModule:
     def test_exactly_one_call_writes_a_refused_row_and_the_guard_reads_it(self) -> None:
         assert _refusal_writes() == [
-            ("routes/_upstream_errors.py", "refused_request_response")
+            ("routes/_upstream_errors.py", "_persist_refused_row")
         ]
 
     def test_that_call_is_a_row_writer_the_write_site_guard_counts(self) -> None:

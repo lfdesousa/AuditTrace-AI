@@ -1,0 +1,29 @@
+{{- /*
+  PER-ROUTE UPSTREAM KEY -- one ServiceEntry per host of an ENABLED https model route,
+  carrying every port a route names that egress.serviceEntries does not already cover.
+*/ -}}
+{{- if .Values.istio.enabled }}
+{{- range $host, $ports := (include "audittrace.modelRoutePlan" . | fromJson).egress }}
+---
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: {{ printf "model-route-%s" (replace "." "-" $host) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "audittrace.labels" $ | nindent 4 }}
+spec:
+  hosts:
+    - {{ $host | quote }}
+  exportTo:
+    - "."
+  location: MESH_EXTERNAL
+  resolution: DNS
+  ports:
+    {{- range $ports }}
+    - number: {{ int . }}
+      name: {{ printf "tls-%d" (int .) | quote }}
+      protocol: TLS
+    {{- end }}
+{{- end }}
+{{- end }}

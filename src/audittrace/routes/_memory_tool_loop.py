@@ -43,6 +43,7 @@ from typing import Any
 
 import httpx
 from opentelemetry import trace
+from pydantic import SecretStr
 
 from audittrace.identity import UserContext
 from audittrace.media.redaction import redact_media_payloads
@@ -400,7 +401,7 @@ async def run_memory_tool_loop(
     session_id: str,
     max_iterations: int,
     timeout_seconds: int = 120,
-    llama_api_key: str = "",
+    llama_api_key: str | SecretStr = "",
     pending: list[PendingToolCall] | None = None,
     tool_call_dialect: str | None = None,
 ) -> tuple[dict[str, Any], list[PendingToolCall]]:

@@ -140,8 +140,25 @@ memoryServer:
   # request `model` field, first match wins; no match / empty model falls
   # back to AUDITTRACE_LLAMA_URL. Empty map (the default) byte-preserves
   # today's single-upstream behaviour — safe to ship dark on every target.
-  # An explicit entry here always wins over any chart-computed default
-  # (Sprig `merge`: dst keys win over src).
+  # An explicit entry here always wins over any chart-computed default.
+  #
+  # PER-ROUTE UPSTREAM KEY. A value is a URL string, or an object:
+  #   modelRoutes:
+  #     "vendor/model":
+  #       base_url: https://api.example.invalid/v1
+  #       api_key_env: AUDITTRACE_ROUTE_KEY_VENDOR
+  #       enabled: false          # the switch; a YAML boolean, default true
+  #   modelRouteKeys:
+  #     AUDITTRACE_ROUTE_KEY_VENDOR:
+  #       vaultPath: llm/routes/vendor
+  #       vaultKey: api_key
+  # The shared llama key goes only to the default upstream (and to a string
+  # route with its origin); every other route sends its own key or none. An off
+  # route answers 501 `model_route_disabled` and gets no ServiceEntry and no key
+  # export. An ENABLED https route gets one ServiceEntry per host
+  # (templates/external/serviceentry-model-routes.yaml). The key names of the
+  # routes must EQUAL the modelRouteKeys names; vault.enabled is required.
+  # A null entry removes a route or a key from the stored release values.
   #
   # FLEET-ROUTE-ENABLE (2026-08-06): the preferred way to light up Mistral
   # is `--set externalLLM.mistral.enabled=true` (see the `externalLLM`
@@ -153,6 +170,7 @@ memoryServer:
   # suggest) bypasses that boundary — the ExternalName Service exists so
   # nothing has to.
   modelRoutes: {}
+  modelRouteKeys: {}
   summariser:
     # When true, a post-install/post-upgrade Helm hook provisions a
     # dedicated, minimum-privilege `audittrace_summariser` role with
