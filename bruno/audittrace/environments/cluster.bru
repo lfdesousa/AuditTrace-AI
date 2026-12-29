@@ -2,7 +2,7 @@ vars {
   baseUrl: https://audittrace.local:30952
   realmIssuer: https://audittrace.allaboutdata.eu:30952/realms/audittrace
   clientId: audittrace-opencode
-  scope: openid memory:episodic:read memory:procedural:read memory:semantic:read memory:conversational:read-own memory:episodic:write memory:procedural:write memory:semantic:write memory:decisions:write memory:skills:write audittrace:query audittrace:context audittrace:audit audittrace:admin
+  scope: openid memory:episodic:read memory:procedural:read memory:semantic:read memory:conversational:read-own memory:episodic:write memory:procedural:write memory:semantic:write memory:decisions:write memory:skills:write audittrace:query audittrace:context audittrace:audit audittrace:admin memory:corpus:images:read memory:corpus:images:write
   assessmentScope: openid audittrace:assessment:ingest
   langfuseUrl: http://localhost:3000
   tempoUrl: http://localhost:3200
@@ -13,6 +13,11 @@ vars {
   indexFileKey: episodic/ADR-bruno-test.md
   auditLimit: 20
   auditSince: 1970-01-01T00:00:00Z
+  imageGoodPath: /tmp/ir1-good.jpg
+  imageSvgPath: /tmp/ir1-vector.svg
+  imageTooLargePath: /tmp/ir1-too-large.png
+  imageEicarPath: /tmp/ir1-eicar.jpg
+  imageCorpusCapLow: 1
   indexPdfKey: episodic/main_signed.pdf
   indexPdfCollection: ai_research_papers
   uploadPdfFile: /tmp/clean.pdf

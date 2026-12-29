@@ -120,8 +120,10 @@ class TestRealmHolders:
     def test_the_corpus_image_scope_has_the_holders_of_its_peers(self) -> None:
         declared = [s["name"] for s in _realm()["clientScopes"]]
         assert CORPUS_IMAGE in declared
-        for kind in ("optional", "default"):
-            assert _holders(_realm(), CORPUS_IMAGE, kind) == _holders(_realm(), CORPUS_PEER, kind)
+        # ruling 2026-12-29: the image scope is also offered (role-gated) to the device client
+        peer = _holders(_realm(), CORPUS_PEER, "optional")
+        assert _holders(_realm(), CORPUS_IMAGE, "optional") == sorted([*peer, "audittrace-opencode"])
+        assert _holders(_realm(), CORPUS_IMAGE, "default") == _holders(_realm(), CORPUS_PEER, "default")
 
     def test_the_restricted_and_console_clients_hold_no_corpus_image_scope(self) -> None:
         assert CORPUS_IMAGE in [s["name"] for s in _realm()["clientScopes"]]
@@ -134,8 +136,9 @@ class TestRealmHolders:
         assert sorted(k for k, v in arrays.items() if UPLOAD in v) == ["MEMORY_UPLOAD_WRITE_SCOPES"]
         assert arrays["MEMORY_UPLOAD_WRITE_SCOPES"] == [UPLOAD]
         assert re.search(r'for SCOPE in "\$\{MEMORY_UPLOAD_WRITE_SCOPES\[@\]\}"; do\n\s*bind_scope "audittrace-librechat" "\$\{SCOPE\}" "optional"\n', script)
-        assert sorted(k for k, v in arrays.items() if CORPUS_IMAGE in v) == ["CORPUS_SCOPES", "CURATOR_OPTIONAL_SCOPES"]
-        assert sorted(k for k, v in arrays.items() if "memory:corpus:images:read" in v) == ["CORPUS_SCOPES", "CURATOR_DEFAULT_SCOPES"]
+        device = "CORPUS_IMAGE_OPENCODE_OPTIONAL_SCOPES"
+        assert sorted(k for k, v in arrays.items() if CORPUS_IMAGE in v) == [device, "CORPUS_SCOPES", "CURATOR_OPTIONAL_SCOPES"]
+        assert sorted(k for k, v in arrays.items() if "memory:corpus:images:read" in v) == [device, "CORPUS_SCOPES", "CURATOR_DEFAULT_SCOPES"]
 
 
 def _topic_matches(pattern: str, key: str) -> bool:

@@ -679,7 +679,9 @@
         "memory:decisions:write",
         "memory:skills:write",
         "audittrace:admin",
-        "audittrace:assessment:ingest"
+        "audittrace:assessment:ingest",
+        "memory:corpus:images:read",
+        "memory:corpus:images:write"
       ],
       "protocolMappers": [
         {

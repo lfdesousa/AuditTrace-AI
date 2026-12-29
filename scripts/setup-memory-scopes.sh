@@ -556,6 +556,16 @@ SRCH_OPENCODE_OPTIONAL_SCOPES=(
   "audittrace:web_search"
 )
 
+# IR-1 (operator ruling 2026-12-29): the corpus image scopes are ALSO bound OPTIONAL to
+# the device-flow client audittrace-opencode, so a terminal login can drive the corpus
+# image tier. The gate is the realm role corpus-curator mapped onto the scopes (Step 5b):
+# without the role Keycloak issues the token WITHOUT them. Own array and bind loop, bound
+# only after that gate; never the other corpus scopes, never audittrace-restricted (SC-09).
+CORPUS_IMAGE_OPENCODE_OPTIONAL_SCOPES=(
+  "memory:corpus:images:read"
+  "memory:corpus:images:write"
+)
+
 # ----- Ensure each scope exists -----
 declare -A SCOPE_ID
 ACL_E2E_STAGE="scope-ensure"
@@ -2530,5 +2540,13 @@ acl_e2e_kc update "clients/${WEBUI_CLIENT_UUID}" -r "${REALM}" \
   || acl_e2e_fail reconcile-failed "cannot set the redirect URIs"
 echo "  ✓ audittrace-webui redirectUris=${WEBUI_REDIRECT_URIS_JSON}"
 # curator-gate-end
+
+# ----- IR-1: corpus image scopes for the device-flow client, AFTER the role gate -----
+# audittrace-opencode only, as OPTIONAL. `set -e` stops the script before this line when
+# the role gate above did not apply, so the scopes are never offered ungated by this run.
+echo "▶ binding role-gated corpus image scopes to client audittrace-opencode (optional)..."
+for SCOPE in "${CORPUS_IMAGE_OPENCODE_OPTIONAL_SCOPES[@]}"; do
+  bind_scope "audittrace-opencode" "${SCOPE}" "optional"
+done
 
 echo "✅ memory-scopes provisioning complete."

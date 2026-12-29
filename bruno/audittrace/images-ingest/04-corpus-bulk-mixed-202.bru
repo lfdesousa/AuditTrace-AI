@@ -1,0 +1,57 @@
+meta {
+  name: 04 POST /memory/images: bulk: one good, one SVG, one too large
+  type: http
+  seq: 14
+}
+
+post {
+  url: {{baseUrl}}/memory/images?tier=corpus
+  body: multipartForm
+  auth: bearer
+}
+
+params:query {
+  tier: corpus
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:multipart-form {
+  files: @file({{imageGoodPath}})
+  files: @file({{imageSvgPath}})
+  files: @file({{imageTooLargePath}})
+}
+
+script:pre-request {
+  // never let an earlier request's trace id stand in for this one
+  bru.setEnvVar("traceId", "");
+}
+
+script:post-response {
+  bru.setEnvVar("traceId", res.getHeader("x-trace-id") || "");
+}
+
+tests {
+  test("answers 202 with a trace id", function() {
+    expect(res.getStatus()).to.equal(202);
+    expect(res.getHeader("x-trace-id")).to.match(/^[0-9a-f]{32}$/);
+  });
+  test("answers one item per file, in upload order, with its code", function() {
+    const items = res.getBody().items;
+    expect(items.map(function(i) { return i.code; })).to.deep.equal(
+      [null, "image_svg_not_supported", "image_too_large"]
+    );
+    expect(items.map(function(i) { return i.status; })).to.deep.equal(
+      ["pending_scan", "refused", "refused"]
+    );
+  });
+}
+
+docs {
+  IR-1 live check L5. The oversize file must be above
+  `AUDITTRACE_IMAGE_INGEST_MAX_BYTES` (25,000,000) while the whole request
+  stays below the request ceiling (51,048,576), so make it with
+  `truncate -s 26M` (see the docs of `01`).
+}

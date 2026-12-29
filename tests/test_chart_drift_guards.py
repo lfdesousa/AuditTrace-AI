@@ -4348,6 +4348,12 @@ class TestCorpusScopeGovernance:
 
     _END_USER_CLIENT_IDS: tuple[str, ...] = ("audittrace-opencode", "audittrace-webui")
 
+    #: Operator ruling 2026-12-29 (IR-1): the device-flow client may ASK for these two, and
+    #: Keycloak grants them only to a holder of the realm role corpus-curator.
+    _ROLE_GATED_OPENCODE_OPTIONAL: frozenset[str] = frozenset(
+        {"memory:corpus:images:read", "memory:corpus:images:write"}
+    )
+
     def test_realm_declares_all_corpus_scopes(self) -> None:
         """Chart-rendered realm (the file actually imported on a fresh
         cluster) declares all eight corpus scopes as clientScopes."""
@@ -4405,14 +4411,16 @@ class TestCorpusScopeGovernance:
     def test_corpus_scopes_not_on_end_user_clients(self, client_id: str) -> None:
         """WU-A3: end-user clients get NO corpus scope in EITHER set for
         this governance-floor pass — the whole ``memory:corpus:*`` family
-        stays operator/curator-tier."""
+        stays operator/curator-tier. One exception (2026-12-29): opencode may hold the two
+        role-gated image scopes, as OPTIONAL only."""
         realm = _rendered_realm_json(_render())
         for c in realm.get("clients", []) or []:
             if c.get("clientId") != client_id:
                 continue
-            both = set(c.get("defaultClientScopes") or []) | set(
-                c.get("optionalClientScopes") or []
-            )
+            optional = set(c.get("optionalClientScopes") or [])
+            if client_id == "audittrace-opencode":
+                optional -= self._ROLE_GATED_OPENCODE_OPTIONAL
+            both = set(c.get("defaultClientScopes") or []) | optional
             offenders = sorted(s for s in both if s.startswith("memory:corpus:"))
             assert not offenders, (
                 f"Drift: client {client_id!r} was granted corpus scope(s) "
@@ -4454,6 +4462,11 @@ class TestCorpusScopeGovernance:
                 c.get("optionalClientScopes") or []
             )
             granted = sorted(s for s in both if s.startswith("memory:corpus:"))
+            if client_id == "audittrace-opencode":
+                # exactly the two role-gated image scopes, optional only (2026-12-29)
+                assert set(granted) == self._ROLE_GATED_OPENCODE_OPTIONAL
+                assert set(granted) <= set(c.get("optionalClientScopes") or [])
+                continue
             if granted:
                 holders.add(client_id)
             if granted and client_id not in allowed:

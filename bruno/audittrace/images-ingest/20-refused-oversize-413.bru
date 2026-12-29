@@ -40,5 +40,11 @@ docs {
   commit it) and pass its path:
 
     truncate -s 60M /tmp/oversize.png
-    bru run images-ingest -r --env cluster --env-var imageOversizePath=/tmp/oversize.png
+    r=images-ingest
+    bru run $r/20-refused-oversize-413.bru $r/20a-audit-row-of-oversize-413.bru \
+      $r/21-refused-no-files-part-422.bru $r/21a-audit-row-of-422.bru \
+      $r/23-refused-no-token-401.bru --env cluster --env-var imageOversizePath=/tmp/oversize.png
+
+  Name the requests: the folder also holds `01` to `08`, which need their own
+  order (collection README, "Image ingest").
 }

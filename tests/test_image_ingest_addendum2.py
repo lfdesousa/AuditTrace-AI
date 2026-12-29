@@ -217,7 +217,12 @@ class TestScopes:
     def test_the_curator_and_the_administrator_hold_them_like_their_peers_and_nobody_else_does(self) -> None:
         declared = [s["name"] for s in _realm()["clientScopes"]]
         assert {CORPUS_IMAGE_SCOPE, CORPUS_IMAGE_READ} <= set(declared)
-        assert (_holders(CORPUS_IMAGE_SCOPE), _holders(CORPUS_IMAGE_READ)) == (([ADMIN, CURATOR], []), ([ADMIN], [CURATOR]))
+        # ruling 2026-12-29: also offered (optional, role-gated) to the device-flow client
+        device = "audittrace-opencode"
+        assert (_holders(CORPUS_IMAGE_SCOPE), _holders(CORPUS_IMAGE_READ)) == (
+            ([ADMIN, CURATOR, device], []),
+            ([ADMIN, device], [CURATOR]),
+        )
 
     def test_the_restricted_client_holds_no_image_scope_at_all(self) -> None:
         (restricted,) = [c for c in _realm()["clients"] if c["clientId"] == RESTRICTED]
