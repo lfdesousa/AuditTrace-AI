@@ -21,6 +21,8 @@ from audittrace.auth import require_user, validate_jwt
 from audittrace.config import get_settings
 from audittrace.dependencies import get_postgres_factory
 from audittrace.identity import UserContext
+from audittrace.image_body_refusal import mark_handler_entered
+from audittrace.routes.memory_images.auth_first import AuthFirstRoute
 from audittrace.routes.memory_images.storage import put_original
 from audittrace.services.image_ingest import (
     audit_row,
@@ -34,7 +36,7 @@ from audittrace.services.image_ingest.intake_items import log_ids
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(route_class=AuthFirstRoute)
 
 TIERS = ("private", "corpus")
 #: The one scope each tier asks for.
@@ -118,6 +120,7 @@ async def upload_images(
     accepted, 422 with the same body when every file is refused, 403 naming the
     scope of the tier, 413 above the file count, 503 when the intake is not enabled
     or no scanner takes image work. No file name is stored or echoed."""
+    mark_handler_entered(request)
     refusal = await _check_tier_and_scope(user, tier)
     if refusal is not None:
         return refusal

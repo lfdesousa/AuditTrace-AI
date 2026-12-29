@@ -12,6 +12,9 @@ from audittrace.services.image_ingest.gates import waiting_now
 _meter = metrics.get_meter("audittrace.image_ingest")
 _ingest_total = _meter.create_counter("audittrace_image_ingest_total")
 _stage_seconds = _meter.create_histogram("audittrace_image_ingest_stage_seconds")
+_body_refused_total = _meter.create_counter(
+    "audittrace_image_ingest_body_refused_total"
+)
 _ALLOWED = {
     "stage": metric_labels.STAGES,
     "outcome": metric_labels.OUTCOMES,
@@ -41,6 +44,13 @@ def _checked(labels: dict[str, str]) -> dict[str, str]:
 def count_image_ingest(**labels: str) -> None:
     """Count one item at one stage."""
     _ingest_total.add(1, _checked(labels))
+
+
+def count_body_refused(*, status: int, reason: str) -> None:
+    """Count one request body refused before the handler ran."""
+    if metric_labels.BODY_REFUSALS.get(status) != reason:
+        raise ValueError("body refusal labels are outside the closed map")
+    _body_refused_total.add(1, {"status": str(status), "reason": reason})
 
 
 def time_stage(seconds: float, **labels: str) -> None:

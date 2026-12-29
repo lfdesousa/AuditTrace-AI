@@ -5,6 +5,9 @@ limit, JSON is parsed in memory) before a route handler runs, so a handler's own
 size check comes too late to bound what the server RECEIVES. This pure ASGI
 middleware bounds it: by ``Content-Length`` when the client declares one, and
 by counting the stream when it does not.
+
+On the image route a declared oversize still reaches the application, with a
+``receive`` that raises at once: the token is checked and no byte is read.
 """
 
 from __future__ import annotations
@@ -46,16 +49,22 @@ class MemoryBodyLimitMiddleware:
         ceiling = request_body_ceiling(path)
         headers = dict(scope.get("headers") or [])
         declared = headers.get(b"content-length")
-        if declared is not None and declared.isdigit() and int(declared) > ceiling:
+        declared_over = (
+            declared is not None and declared.isdigit() and int(declared) > ceiling
+        )
+        if declared_over and path.rstrip("/") != IMAGE_PATH:
             await self._refuse(send, ceiling, path)
             return
 
         received = 0
-        overflowed = False
+        overflowed = declared_over
         answered = False
+        unauthenticated = False
 
         async def counted_receive() -> dict[str, Any]:
             nonlocal received, overflowed
+            if declared_over:
+                raise MemoryRequestTooLargeError
             message: dict[str, Any] = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
@@ -66,9 +75,12 @@ class MemoryBodyLimitMiddleware:
 
         async def guarded_send(message: dict[str, Any]) -> None:
             # The framework turns an error raised while it reads the body into
-            # its own 400. Once the ceiling is passed, the only answer is 413.
-            nonlocal answered
-            if overflowed:
+            # its own 400. Once the ceiling is passed, the only answer is 413,
+            # except the 401 of a caller with no valid token.
+            nonlocal answered, unauthenticated
+            if message["type"] == "http.response.start" and message["status"] == 401:
+                unauthenticated = declared_over and not answered
+            if overflowed and not unauthenticated:
                 if not answered:
                     answered = True
                     await self._refuse(send, ceiling, path)

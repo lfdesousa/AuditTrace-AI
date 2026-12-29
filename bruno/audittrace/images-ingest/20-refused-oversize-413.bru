@@ -1,0 +1,44 @@
+meta {
+  name: POST /memory/images — declared oversize body is refused 413
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/memory/images
+  body: multipartForm
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:multipart-form {
+  files: @file({{imageOversizePath}})
+}
+
+script:pre-request {
+  // never let an earlier request's trace id stand in for this one
+  bru.setEnvVar("traceId", "");
+}
+
+script:post-response {
+  bru.setEnvVar("traceId", res.getHeader("x-trace-id") || "");
+}
+
+tests {
+  test("answers 413 with a trace id", function() {
+    expect(res.getStatus()).to.equal(413);
+    expect(res.getBody().code).to.equal("image_request_too_large");
+    expect(res.getHeader("x-trace-id")).to.match(/^[0-9a-f]{32}$/);
+  });
+}
+
+docs {
+  ADDENDUM-3. Make a file over the request ceiling at run time (never
+  commit it) and pass its path:
+
+    truncate -s 60M /tmp/oversize.png
+    bru run images-ingest -r --env cluster --env-var imageOversizePath=/tmp/oversize.png
+}

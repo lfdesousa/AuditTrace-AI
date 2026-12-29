@@ -3,7 +3,8 @@
 At most ``image_ingest_request_concurrency`` image requests are inside the
 application at once (the next one waits, its body unread). All ``receive()`` calls
 of one request share one deadline for the BODY; on expiry the request is answered
-408 and its place is freed. Handler work is never timed.
+408 and its place is freed. Handler work is never timed. A body refused before the
+handler runs is recorded on its way out (``image_body_refusal``).
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import weakref
 from typing import Any
 
 from audittrace.config import get_settings
+from audittrace.image_body_refusal import BodyRefusalRecorder
 
 IMAGE_PATH = "/memory/images"
 
@@ -36,7 +38,9 @@ class ImageRequestGate:
     async def serve(self, app: Any, scope: Any, receive: Any, send: Any) -> None:
         """Run ``app`` for one image request inside a place and a body deadline."""
         async with self.places():
-            await self._timed(app, scope, receive, send)
+            state = scope.setdefault("state", {})
+            recorder = BodyRefusalRecorder(state, receive, send)
+            await self._timed(app, scope, recorder.receive, recorder.send)
 
     async def _timed(self, app: Any, scope: Any, receive: Any, send: Any) -> None:
         seconds = get_settings().image_ingest_body_timeout_seconds
