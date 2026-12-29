@@ -99,6 +99,13 @@ CI_TEST_JOB_GOLDEN: dict = {
             ),
             "run": "make gate-venv",
         },
+        {
+            "name": (
+                "Install zsh (the operator file's tests run it under `zsh -f`; "
+                "zero-skip)"
+            ),
+            "run": "sudo apt-get update && sudo apt-get install -y zsh",
+        },
         {"name": "Lint", "run": "ruff check src/ tests/"},
         {"name": "Format check", "run": "ruff format --check src/ tests/"},
         {

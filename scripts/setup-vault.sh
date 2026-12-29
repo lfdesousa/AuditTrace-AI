@@ -24,6 +24,16 @@
 #                                                 # mismatch = exit 2, no Vault call
 #   ./scripts/setup-vault.sh
 #
+# PER-ROUTE UPSTREAM KEY -- two narrow modes (nothing else is written or read
+# beyond the lines named; a full run does NOT seed route keys):
+#   AUDITTRACE_ROUTE_KEY_FILES="name=/abs/file ..." ./scripts/setup-vault.sh --route-keys-only
+#       seeds kv/audittrace/llm/routes/<name> (key api_key) through stdin, and
+#       refuses, writing nothing, when a file may hold the shared llama key.
+#   AUDITTRACE_ROUTE_KEY_FILES="name=/abs/file ..." ./scripts/setup-vault.sh --route-keys-check
+#       reads only the METADATA of each path; prints one `route-key present:` line
+#       per name, only after Vault answered. Both run the target guard first.
+# Any other argument, or a second one, exits 2 before any kubectl call.
+#
 # ORDER with a chart change that adds Vault policies/roles (F39: redis-server,
 # librechat; roles redis, librechat). This script reads them from the in-cluster
 # ConfigMap <release>-vault-policies, but the same upgrade restarts workloads that
@@ -55,6 +65,23 @@
 # See ADR-043 §5 (KV path conventions) and §8 (provisioning).
 
 set -euo pipefail
+
+# Arguments are parsed BEFORE any kubectl call: a typo must never run the full
+# seed (which re-writes every path from SECRETS_DIR).
+ROUTE_MODE=""
+if [[ "$#" -gt 0 ]]; then
+  if [[ "$#" -ne 1 ]]; then
+    echo "❌ setup-vault.sh takes no argument or exactly one of --route-keys-only / --route-keys-check." >&2
+    exit 2
+  fi
+  case "$1" in
+    --route-keys-only | --route-keys-check) ROUTE_MODE="$1" ;;
+    *)
+      echo "❌ unknown argument '$1'; expected --route-keys-only or --route-keys-check, or none." >&2
+      exit 2
+      ;;
+  esac
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # SECRETS_DIR honours an operator override so seed material can live
@@ -147,6 +174,99 @@ cm_keys_matching() {
     -o go-template='{{range $k, $_ := .data}}{{$k}}{{"\n"}}{{end}}' \
     | grep -E "${pattern}" | sort
 }
+
+# --- PER-ROUTE UPSTREAM KEY: the route-key modes (exit here) ---------
+# Every entry is validated, and every refusal rule checked, BEFORE the first
+# write. Values are compared with the [[ ]] builtin and never reach an argv.
+ROUTE_NAMES=()
+ROUTE_FILES=()
+
+refuse_route() {
+  echo "❌ REFUSE: $1 (nothing was written)" >&2
+  exit 1
+}
+
+parse_route_entries() {
+  local entry name
+  local -a entries=()
+  read -r -a entries <<<"${AUDITTRACE_ROUTE_KEY_FILES:-}" || true
+  [[ "${#entries[@]}" -gt 0 ]] || refuse_route "AUDITTRACE_ROUTE_KEY_FILES names no name=/absolute/file entry"
+  for entry in "${entries[@]}"; do
+    [[ "${entry}" == *=* ]] || refuse_route "entry '${entry}' is not name=/absolute/file"
+    name="${entry%%=*}"
+    [[ "${name}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || refuse_route "route name '${name}' is not ^[a-z0-9][a-z0-9-]{0,62}$"
+    ROUTE_NAMES+=("${name}")
+    ROUTE_FILES+=("${entry#*=}")
+  done
+}
+
+strip_file() { tr -d '[:space:]' <"$1"; }
+
+# The value Vault holds for the shared key, stripped, on stdout. Empty ONLY when
+# Vault says there is no value at this path; every other failure refuses.
+vault_shared_key() {
+  local out err rc=0
+  # stdout only: a kubectl warning on stderr must not corrupt the JSON.
+  out="$(vault_exec kv get -format=json "${KV_MOUNT}/audittrace/llm/api-key" 2>/dev/null)" || rc=$?
+  if [[ "${rc}" -ne 0 ]]; then
+    err="$(vault_exec kv get -format=json "${KV_MOUNT}/audittrace/llm/api-key" 2>&1 >/dev/null)" || true
+    if [[ "${rc}" -eq 2 && "${err}" == *"No value found at ${KV_MOUNT}/data/audittrace/llm/api-key"* ]]; then
+      return 0
+    fi
+    return 1
+  fi
+  printf '%s' "${out}" | python3 -c '
+import json, sys
+value = json.load(sys.stdin)["data"]["data"]["api_key"]
+sys.stdout.write("".join(value.split()))
+' 2>/dev/null || return 1
+}
+
+route_keys_only() {
+  local shared_file="${SECRETS_DIR}/llama-api-key.txt" shared_dir shared vault_value file real value i
+  local -a values=()
+  [[ -f "${shared_file}" && -r "${shared_file}" ]] || refuse_route "${shared_file} (the shared llama key) is not readable, so a route key cannot be proved different"
+  shared="$(strip_file "${shared_file}")"
+  [[ -n "${shared}" ]] || refuse_route "${shared_file} is empty"
+  shared_dir="$(realpath -e -- "${SECRETS_DIR}")" || refuse_route "SECRETS_DIR cannot be resolved"
+  vault_value="$(vault_shared_key)" || refuse_route "the shared key at ${KV_MOUNT}/audittrace/llm/api-key could not be read from Vault"
+  for i in "${!ROUTE_NAMES[@]}"; do
+    file="${ROUTE_FILES[$i]}"
+    [[ "${file}" == /* ]] || refuse_route "'${file}' is not an absolute path"
+    [[ -f "${file}" && -r "${file}" && -s "${file}" ]] || refuse_route "'${file}' is not a readable, non-empty file"
+    real="$(realpath -e -- "${file}")" || refuse_route "'${file}' cannot be resolved"
+    [[ "${real}" != "${shared_dir}"/* ]] || refuse_route "'${file}' is inside SECRETS_DIR, the shared key's folder"
+    value="$(strip_file "${file}")"
+    [[ "${value}" =~ ^[A-Za-z0-9._~+/=-]{20,512}$ ]] || refuse_route "'${file}' does not match ^[A-Za-z0-9._~+/=-]{20,512}$"
+    [[ "${value}" != "${shared}" ]] || refuse_route "'${file}' holds the shared llama key"
+    [[ "${value}" != "${vault_value}" ]] || refuse_route "'${file}' holds the value Vault keeps at llm/api-key"
+    values+=("${value}")
+  done
+  for i in "${!ROUTE_NAMES[@]}"; do
+    printf '%s' "${values[$i]}" \
+      | vault_exec_stdin kv put "${KV_MOUNT}/audittrace/llm/routes/${ROUTE_NAMES[$i]}" "api_key=-" >/dev/null
+    echo "  ✓ ${KV_MOUNT}/audittrace/llm/routes/${ROUTE_NAMES[$i]} (value via stdin, not printed)"
+  done
+}
+
+route_keys_check() {
+  local name
+  for name in "${ROUTE_NAMES[@]}"; do
+    vault_exec kv metadata get "${KV_MOUNT}/audittrace/llm/routes/${name}" >/dev/null \
+      || { echo "❌ no key at ${KV_MOUNT}/audittrace/llm/routes/${name}" >&2; exit 1; }
+    echo "route-key present: ${KV_MOUNT}/audittrace/llm/routes/${name}"
+  done
+}
+
+if [[ -n "${ROUTE_MODE}" ]]; then
+  parse_route_entries
+  KV_MOUNT="$(cm_get 'kv-mount\.env' | grep '^mount=' | cut -d= -f2)"
+  case "${ROUTE_MODE}" in
+    --route-keys-only) route_keys_only ;;
+    --route-keys-check) route_keys_check ;;
+  esac
+  exit 0
+fi
 
 echo "🔐 setup-vault.sh — configuring Vault for AuditTrace-AI"
 echo "   namespace=${NAMESPACE}"

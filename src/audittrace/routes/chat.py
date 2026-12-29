@@ -34,6 +34,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Security
 from fastapi.responses import StreamingResponse
 from opentelemetry import trace
 from opentelemetry.trace import Span
+from pydantic import SecretStr
 from starlette.background import BackgroundTask
 
 # Side-effect import so the four @register_memory_tool decorators run at
@@ -73,7 +74,12 @@ from audittrace.routes._message_id_bind import (
     header_message_id,
     stream_with_bound_message_id,
 )
-from audittrace.routes._model_route import resolve_chat_upstream, upstream_host
+from audittrace.routes._model_route import (
+    ModelRouteRefused,
+    ResolvedChatRoute,
+    resolve_chat_route,
+    upstream_host,
+)
 from audittrace.routes._native_tool_calls import (
     NativeCallStreamFilter,
     tool_call_dialect_for,
@@ -1422,6 +1428,7 @@ async def _stream_memory_tool_loop(
     session_id: str,
     settings: Settings,
     result: _ToolsStreamResult,
+    upstream_api_key: SecretStr,
     tool_call_dialect: str | None = None,
 ) -> AsyncIterator[bytes]:
     """Stream the memory tool loop turn-by-turn (#299).
@@ -1448,7 +1455,7 @@ async def _stream_memory_tool_loop(
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(connect=10.0, read=None, write=30.0, pool=10.0),
         limits=LLAMA_HTTPX_LIMITS,
-        headers=llama_auth_headers(settings.llama_api_key),
+        headers=llama_auth_headers(upstream_api_key),
     ) as client:
         for iteration in range(max_iterations):
             # F41: one Langfuse generation per upstream turn. ``start_span`` (not
@@ -1658,15 +1665,24 @@ async def list_models(
     ``llama_url`` behaviour so existing callers are unaffected.
     """
     settings = get_settings()
-    upstream = resolve_chat_upstream(
-        model or "", settings.model_routes, settings.llama_url
-    )
-    models_url = upstream.rstrip("/") + "/models"
+    try:
+        chat_route = resolve_chat_route(
+            model or "",
+            settings.model_routes,
+            settings.llama_url,
+            settings.llama_api_key,
+        )
+    except ModelRouteRefused as refused:
+        # A listing is not an interaction: no audit row.
+        return upstream_errors.gateway_error_response(
+            501, refused.code, refused.message
+        )
+    models_url = chat_route.base_url.rstrip("/") + "/models"
     try:
         async with httpx.AsyncClient(
             timeout=10,
             limits=LLAMA_HTTPX_LIMITS,
-            headers=llama_auth_headers(settings.llama_api_key),
+            headers=llama_auth_headers(chat_route.api_key),
         ) as client:
             response = await client.get(models_url)
             return response.json()
@@ -1754,6 +1770,7 @@ async def _handle_tools_mode(
     session_id: str,
     query: str,
     settings: Settings,
+    chat_route: ResolvedChatRoute,
     persist_mode: str = "sync",
     input_media: str | None = None,
     safe_messages: list[Any],
@@ -1783,12 +1800,9 @@ async def _handle_tools_mode(
     requested_model = payload.get("model", "")
     is_stream = bool(payload.get("stream"))
 
-    # FLEET-ROUTE: resolve the upstream BEFORE opening the trace span so
-    # the resolved host can be tagged on it (SPEC invariant 6). Pure/
-    # synchronous — safe to compute ahead of the @_lf_observe call below.
-    resolved_upstream = resolve_chat_upstream(
-        requested_model, settings.model_routes, settings.llama_url
-    )
+    # FLEET-ROUTE: the entry point resolved the route (PER-ROUTE UPSTREAM KEY).
+    # Only the URL reaches the traced helper below, never the route or its key.
+    resolved_upstream = chat_route.base_url
 
     # 1 — Open the parent Langfuse span, capture trace_id, and compute
     # which memory tools the caller is scoped for. Runs in a worker
@@ -1840,6 +1854,7 @@ async def _handle_tools_mode(
                     session_id=session_id,
                     settings=settings,
                     result=result,
+                    upstream_api_key=chat_route.api_key,
                     tool_call_dialect=tool_call_dialect,
                 ):
                     yield frame
@@ -2076,7 +2091,7 @@ async def _handle_tools_mode(
             session_id=session_id,
             max_iterations=settings.memory_tool_loop_max_iterations,
             timeout_seconds=settings.llama_chunk_timeout,
-            llama_api_key=settings.llama_api_key,
+            llama_api_key=chat_route.api_key,
             pending=pending,
             tool_call_dialect=tool_call_dialect,
         )
@@ -2375,6 +2390,28 @@ async def _chat_completions_impl(
             input_media=input_media,
         )
 
+    # PER-ROUTE UPSTREAM KEY: ONE resolution for both modes, here, so that a route
+    # that is off or has no key is refused in the same audited branch, before any
+    # upstream client is built and before any stream opens.
+    try:
+        chat_route = resolve_chat_route(
+            str(payload.get("model") or ""),
+            settings.model_routes,
+            settings.llama_url,
+            settings.llama_api_key,
+        )
+    except ModelRouteRefused as refused:
+        return await upstream_errors.route_refused_response(
+            refused,
+            project=payload["project"],
+            source=source,
+            question=query,
+            session_id=session_id,
+            model=str(payload.get("model", "")),
+            user_id=user.user_id,
+            input_media=input_media,
+        )
+
     # ADR-025 Phase 4: branch on memory_mode. The inject path (default)
     # runs the pre-Phase-4 4-layer context build; the tools path runs
     # the proxy-internal tool-call loop.
@@ -2388,19 +2425,16 @@ async def _chat_completions_impl(
             session_id=session_id,
             query=query,
             settings=settings,
+            chat_route=chat_route,
             persist_mode=persist_mode,
             input_media=input_media,
             safe_messages=safe_messages,
         )
 
-    # FLEET-ROUTE: resolve the upstream from the request `model` BEFORE
-    # opening the trace span so the resolved host can be tagged on it
-    # (SPEC invariant 6). Pure/synchronous — safe to compute ahead of
-    # the @_lf_observe call below.
+    # FLEET-ROUTE: the resolved host is tagged on the trace span (SPEC
+    # invariant 6). Only the URL reaches the traced helper, never the key.
     requested_model = payload.get("model", "")
-    resolved_upstream = resolve_chat_upstream(
-        requested_model, settings.model_routes, settings.llama_url
-    )
+    resolved_upstream = chat_route.base_url
 
     # Build memory context inside an @observe span (off-loop because the
     # context builder hits ChromaDB and disk synchronously) and capture an
@@ -2437,7 +2471,7 @@ async def _chat_completions_impl(
                         connect=10.0, read=None, write=30.0, pool=10.0
                     ),
                     limits=LLAMA_HTTPX_LIMITS,
-                    headers=llama_auth_headers(settings.llama_api_key),
+                    headers=llama_auth_headers(chat_route.api_key),
                 ) as client:
                     resp: httpx.Response | None = None
                     async for item in _stream_upstream_with_keepalive_from_t0(
@@ -2720,7 +2754,7 @@ async def _chat_completions_impl(
                     pool=10.0,
                 ),
                 limits=LLAMA_HTTPX_LIMITS,
-                headers=llama_auth_headers(settings.llama_api_key),
+                headers=llama_auth_headers(chat_route.api_key),
             ) as client:
                 response = await client.post(llama_url, json=proxy_payload)
             body = upstream_errors.completion_or_raise(response, proxy_payload)

@@ -109,6 +109,13 @@ IMAGE_PIN_LAG_EXIT = 7
 # agent) can tell "flagged, stop and report the rows" apart from "crashed".
 FIRST_PARTY_MISMATCH_EXIT = 8
 
+# ``main()`` process exit when ``helm upgrade`` itself returned non-zero (a
+# timeout, a release lock, any other failure). The phase stays ``flagged`` and
+# the report is still written for the independent verifier, but the exit code
+# no longer says "ok". It takes precedence over FIRST_PARTY_MISMATCH_EXIT: a
+# failed upgrade is the cause, an unequal image row is a consequence.
+HELM_UPGRADE_FAILED_EXIT = 9
+
 
 class MeshGateAbortError(PreflightAbortError):
     """Raised when the P0 mesh gate is UNSAFE; aborts BEFORE any mutation (#384).
