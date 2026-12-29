@@ -60,13 +60,14 @@ async def proxy_memory_request(
     method: str,
     path_suffix: str,
     query_string: str,
-    raw_body: bytes,
+    raw_body: bytes | AsyncIterator[bytes],
     content_type: str | None,
     minted_token: str,
     settings: Settings,
     http_client: httpx.AsyncClient,
     *,
     session_id: str | None = None,
+    content_length: str | None = None,
 ) -> StreamingResponse:
     """Forward a ``/memory/<path_suffix>`` request to the orchestrator,
     byte-identical, and stream the response back byte-identical
@@ -85,6 +86,13 @@ async def proxy_memory_request(
     The BFF applies no shape regex; the server's ``header_session_id`` owns
     the accepted shape. Only ``console_files`` passes it, so every other
     ``/memory/*`` proxy stays byte-identical.
+
+    ``raw_body`` is the whole body, or an async iterator of its pieces, which
+    is forwarded as it arrives and never joined (``console_images``, so that the
+    BFF's memory does not grow with the size of an upload).
+    ``content_length`` (keyword-only) is the length the caller declared for a
+    streamed body. It is sent only when it is ASCII digits; without it the body
+    goes on chunked. Bytes callers do not pass it.
     """
     url = (
         settings.orchestrator_base_url.rstrip("/")
@@ -102,6 +110,14 @@ async def proxy_memory_request(
         headers["Content-Type"] = content_type
     if session_id is not None and session_id.strip():
         headers["X-Session-Id"] = session_id.strip()
+    if (
+        content_length is not None
+        and content_length.isascii()
+        and content_length.isdigit()
+    ):
+        # A streamed body whose length the caller declared: say so upstream, so
+        # the hop is not re-framed as chunked. Bytes callers never pass it.
+        headers["Content-Length"] = content_length
     request = http_client.build_request(
         method,
         url,

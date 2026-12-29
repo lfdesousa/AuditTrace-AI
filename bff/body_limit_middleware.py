@@ -1,9 +1,10 @@
 """Refuse an oversized request before the BFF buffers it.
 
-Every proxy route reads its body whole (``await request.body()``) before it
-forwards it, so without a ceiling the sidecar holds whatever a client sends.
-This pure ASGI middleware bounds it: by ``Content-Length`` when declared, and
-by counting the stream when not.
+Most proxy routes read their body whole (``await request.body()``) before
+they forward it, so without a ceiling the sidecar holds whatever a client
+sends. ``/console/images`` streams its body through instead, and keeps the
+ceiling too. This pure ASGI middleware bounds every route: by
+``Content-Length`` when declared, and by counting the stream when not.
 """
 
 from __future__ import annotations
@@ -25,8 +26,8 @@ class BodyLimitMiddleware:
         self.app = app
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        # Every method: the proxies read ``await request.body()`` whatever the
-        # verb, so a GET or DELETE carrying a body is buffered just the same.
+        # Every method: the proxies consume the body whatever the verb, so a
+        # GET or DELETE carrying a body is bounded just the same.
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return

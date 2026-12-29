@@ -762,11 +762,14 @@ def create_app() -> FastAPI:
                 "POST",
                 "images",
                 "",
-                await request.body(),
+                # Streamed, never held whole: the BFF's memory must not depend
+                # on the size of an upload (IR-1 console upload, ADDENDUM-1 B1).
+                request.stream(),
                 request.headers.get("content-type"),
                 minted_token,
                 settings,
                 http_client,
+                content_length=request.headers.get("content-length"),
             )
         except MemoryProxyError as exc:
             return refuse_route(

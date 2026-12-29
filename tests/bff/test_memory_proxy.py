@@ -10,6 +10,8 @@ hardcoded 200 (or any status normalisation) and those tests go RED.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+
 import httpx
 import pytest
 from starlette.responses import StreamingResponse
@@ -366,3 +368,40 @@ class TestSessionIdKeyword:
     async def test_session_id_is_stripped_and_blank_sends_nothing(self) -> None:
         assert await self._sent(session_id=" s1 ") == ["s1"]
         assert await self._sent(session_id="  ") == []
+
+
+@pytest.mark.parametrize(
+    ("declared", "expected"),
+    [("3", "3"), ("abc", None), ("-3", None), ("", None), ("\u00b2", None)],
+)
+async def test_a_declared_length_is_sent_only_when_it_is_ascii_digits(
+    declared: str, expected: str | None
+) -> None:
+    """Breaks if a length that is not ASCII digits reaches the orchestrator.
+
+    Without a usable length a streamed body goes on chunked.
+    """
+    seen: list[httpx.Headers] = []
+
+    async def pieces() -> AsyncIterator[bytes]:
+        yield b"abc"
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers)
+        return httpx.Response(202)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await proxy_memory_request(
+            "POST",
+            "images",
+            "",
+            pieces(),
+            None,
+            "minted",
+            _settings(),
+            client,
+            content_length=declared,
+        )
+
+    assert seen[0].get("content-length") == expected
+    assert ("transfer-encoding" in seen[0]) is (expected is None)

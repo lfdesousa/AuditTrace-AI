@@ -5,6 +5,7 @@ Each test states what breaks it.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from typing import Any
 from urllib.parse import parse_qs
@@ -26,6 +27,7 @@ from tests.bff.test_console_files import (
     _minted_token_for,
     _settings,
 )
+from tests.bff.test_console_images_streaming import CHUNK, _Call
 
 CEILING = 4096
 
@@ -120,6 +122,27 @@ def test_a_body_over_the_image_ceiling_is_413_before_any_upstream_call(
     answer = client.post("/console/images", content=b"x" * (CEILING + 1))
     assert answer.status_code == 413
     assert backend.scopes == [] and backend.calls == []
+
+
+def test_a_streamed_body_over_the_ceiling_with_no_declared_length_is_413(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Breaks if the streamed hop passes on more than the ceiling.
+
+    With no ``Content-Length`` the ceiling is met only while the body is going
+    through, so the upload to the memory server must never complete.
+    """
+    monkeypatch.setattr(
+        "bff.body_limit_middleware.get_settings",
+        lambda: _settings(console_images_max_body_bytes=4 * len(CHUNK)),
+    )
+    call = _Call(pieces=16, declare_length=False)
+
+    asyncio.run(call.run())
+
+    assert call.status == 413, call.body
+    assert call.upstream.completed is False
+    assert call.upstream.total == 4 * len(CHUNK)
 
 
 def test_the_image_ceiling_is_the_servers_request_ceiling() -> None:
