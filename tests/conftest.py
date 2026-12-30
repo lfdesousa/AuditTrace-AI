@@ -1453,7 +1453,7 @@ def _image_ingest_pilot_seams(request: pytest.FixtureRequest) -> None:
     )
     in_force = policy.effective(ConfigSnapshot("valid", pilot, "0" * 64, None, False))
 
-    async def current() -> object:
+    async def current(*, fresh: bool = False) -> object:
         return in_force
 
     async def consumers() -> int:

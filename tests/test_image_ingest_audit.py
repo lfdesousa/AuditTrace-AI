@@ -78,7 +78,7 @@ def _disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     value = policy.ImageIngestPolicySchema().parse({**PILOT, "enabled": False})
     in_force = policy.effective(ConfigSnapshot("valid", value, "0" * 64, None))
 
-    async def current() -> Any:
+    async def current(*, fresh: bool = False) -> Any:
         return in_force
 
     monkeypatch.setattr(policy, "current", current)

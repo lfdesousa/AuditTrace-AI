@@ -568,7 +568,7 @@ def open_intake(monkeypatch: pytest.MonkeyPatch) -> DictProvider:
     value = policy.ImageIngestPolicySchema().parse(PILOT)
     in_force = policy.effective(ConfigSnapshot("valid", value, "0" * 64, None))
 
-    async def current() -> Any:
+    async def current(*, fresh: bool = False) -> Any:
         return in_force
 
     async def consumers() -> int:
