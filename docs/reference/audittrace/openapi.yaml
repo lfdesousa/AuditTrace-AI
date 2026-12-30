@@ -6901,7 +6901,7 @@ paths:
       - system
   /system/request-limits/policy:
     get:
-      description: 'The limits in force: ``{outcome, sha256, limits}``; the defaults unless ``valid``.'
+      description: '``{outcome, sha256, limits}``. Unless ``valid``: lower of last valid and default.'
       operationId: get_request_limits_policy_system_request_limits_policy_get
       responses:
         '200':

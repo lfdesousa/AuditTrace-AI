@@ -22,8 +22,8 @@ body:json {
 
 script:pre-request {
   const before = bru.getVar("requestLimitsBefore");
-  if (!before) {
-    throw new Error("run 08-request-limits-policy-get first");
+  if (!before || !bru.getVar("requestLimitsSha")) {
+    throw new Error("run 08-request-limits-policy-get and 09 first");
   }
   req.setBody(Object.assign({ version: 1 }, JSON.parse(before)));
 }
@@ -32,6 +32,7 @@ tests {
   test("200 and the previous hash is the one 09 answered", function() {
     expect(res.getStatus()).to.equal(200);
     expect(res.getBody().outcome).to.equal("valid");
+    expect(res.getBody().previous_sha256).to.equal(bru.getVar("requestLimitsSha"));
   });
 }
 

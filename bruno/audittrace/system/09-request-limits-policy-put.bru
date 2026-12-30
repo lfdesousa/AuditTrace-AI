@@ -35,6 +35,13 @@ script:pre-request {
   req.setBody(document);
 }
 
+script:post-response {
+  // 10 checks that the policy it replaces is the one stored here.
+  if (res.getStatus() === 200) {
+    bru.setVar("requestLimitsSha", res.getBody().sha256);
+  }
+}
+
 tests {
   test("200 with the outcome, the document hash and the previous hash", function() {
     expect(res.getStatus()).to.equal(200);

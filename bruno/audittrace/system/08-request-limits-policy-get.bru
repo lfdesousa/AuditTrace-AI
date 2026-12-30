@@ -44,5 +44,6 @@ docs {
   IR-1 ADDENDUM-5 section 6. Every size ceiling, deadline and in-flight number of the
   upload chain (BFF and memory server) is one runtime policy. Needs `audittrace:admin`
   (the scope AND the realm role, as for the other /system routes); never routed through
-  the BFF. Any outcome but `valid` means the built-in defaults are in force.
+  the BFF. Under any outcome but `valid` each number is the lower of the last valid policy
+  this replica read and the built-in default (the defaults when it never read one).
 }

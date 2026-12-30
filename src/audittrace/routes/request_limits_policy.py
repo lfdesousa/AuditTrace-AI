@@ -121,7 +121,7 @@ async def get_request_limits_policy(
     _auth: dict[str, Any] = Security(validate_jwt, scopes=["audittrace:admin"]),
     user: UserContext = Depends(require_user),
 ) -> dict[str, Any]:
-    """The limits in force: ``{outcome, sha256, limits}``; the defaults unless ``valid``."""
+    """``{outcome, sha256, limits}``. Unless ``valid``: lower of last valid and default."""
     _require_admin(request, user)
     return _answer(await policy.current())
 

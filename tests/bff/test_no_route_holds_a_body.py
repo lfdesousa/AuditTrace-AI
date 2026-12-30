@@ -469,11 +469,13 @@ def test_a_body_that_stops_arriving_is_answered_408_and_never_forwarded_whole(
 
 def test_bodies_in_flight_are_capped_below_the_upstream_pool(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Breaks if stalled bodies can use up every upstream connection.
 
     Two bodies stall; the third is refused 503 at once; a request with no body
-    still passes; and every place is free once the stalled ones end.
+    still passes; and every place is free once the stalled ones end. The refusal
+    writes no audit row, so its one log line is its only trace.
     """
     defaults = request_limits.DEFAULTS
     assert defaults.max_bodies_in_flight < defaults.upstream_max_connections
@@ -514,7 +516,10 @@ def test_bodies_in_flight_are_capped_below_the_upstream_pool(
         await asyncio.gather(*stalled)
         return statuses, passed, held, middleware.bodies_in_flight
 
-    statuses, passed, held, after = asyncio.run(scenario())
+    with caplog.at_level(logging.DEBUG):
+        statuses, passed, held, after = asyncio.run(scenario())
+    events = [r.getMessage() for r in caplog.records if ".refused" in r.getMessage()]
+    assert events == ["request.refused code=bff_busy status=503 path=/third"]
     assert statuses == [503]
     assert passed == ["/stalls", "/stalls", "/no-body"]
     assert (held, after) == (2, 0)

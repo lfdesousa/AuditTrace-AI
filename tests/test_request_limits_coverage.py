@@ -21,7 +21,13 @@ from bff.upstream_busy_error import UpstreamBusyError
 from bff.upstream_gate import UpstreamGate
 from tests._evidence_rig import bearer, identity
 from tests._image_ingest_rig import USER
-from tests.test_request_limits_policy import DOCUMENT, ROUTE, _install
+from tests.test_request_limits_policy import (  # noqa: F401 - store is a fixture
+    DOCUMENT,
+    ROUTE,
+    Store,
+    _install,
+    store,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -185,3 +191,38 @@ def test_a_write_the_store_did_not_confirm_is_503_and_leaves_a_failed_row(
         ("success", None),
         ("failed", "request_limits_policy_store_failed"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("confirmed", "status"), [(True, 200), (False, 503)], ids=["stored", "unconfirmed"]
+)
+def test_a_put_is_in_force_on_the_same_replica_at_once(
+    client: Any,
+    store: Store,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    confirmed: bool,
+    status: int,
+) -> None:
+    """Breaks if the replica that took the write keeps what it read before (the
+    reader holds a read for 60 s; this clock does not move). A write the store
+    did not confirm may have landed, so it is read again too."""
+
+    async def persist(*args: Any, **kwargs: Any) -> int | None:
+        return 1
+
+    def write(key: str, data: bytes) -> str:
+        store.put(data)
+        if not confirmed:
+            raise OSError("the answer was lost")
+        return "etag"
+
+    monkeypatch.setattr(route, "_persist_interaction", persist)
+    monkeypatch.setattr(route.store, "write_object", write)
+    with identity(USER, "audittrace:admin"):
+        before = client.get(ROUTE, headers=bearer(USER)).json()
+        put = client.put(
+            ROUTE, json={**DOCUMENT, "image_max_files": 3}, headers=bearer(USER)
+        )
+        after = client.get(ROUTE, headers=bearer(USER)).json()
+    assert (before["outcome"], put.status_code) == ("missing", status), put.text
+    assert (after["outcome"], after["limits"]["image_max_files"]) == ("valid", 3)
