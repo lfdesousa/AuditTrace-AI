@@ -357,7 +357,7 @@ memoryServer:
 # the MinIO StatefulSet / Service / bucket-init Job entirely and wires
 # the memory-server's env to AWS_* settings instead. The in-tree MinIO
 # subchart block (below at `minio:`) stays so backend=minio remains a
-# zero-edit default. See ADR-006 + audittrace-object-storage v0.1.1.
+# zero-edit default. See ADR-006 + audittrace-object-storage (pin: pyproject.toml).
 objectStorage:
   # "minio" (default — in-cluster MinIO StatefulSet) or "aws" (boto3 against
   # AWS S3 or any S3-compatible endpoint). Anything else fails the

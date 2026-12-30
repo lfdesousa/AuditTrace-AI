@@ -374,8 +374,8 @@ spec:
             - name: OTEL_RESOURCE_ATTRIBUTES
               value: "service.namespace=audittrace,service.version={{ .Chart.AppVersion }},deployment.environment={{ .Values.global.environment | default "local" }}"
           volumeMounts:
-            # IR-1 — the multipart spool of uploads, bounded (4 image requests at
-            # the request ceiling are under a quarter of it).
+            # Bounded scratch. Document uploads spool their multipart body here;
+            # POST /memory/images does not (it streams into staged object writes).
             - name: tmp
               mountPath: /tmp
             # ADR-053 — Swiss federal TSL signer cert mounted from
