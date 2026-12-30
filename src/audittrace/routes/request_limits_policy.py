@@ -32,7 +32,11 @@ from audittrace.routes.chat import _persist_interaction
 from audittrace.routes.memory_scan import EVENT_CLASS_POLICY_CHANGE
 from audittrace.services.request_limits import policy
 from audittrace.services.request_limits.effective import EffectiveLimits
-from audittrace.services.request_limits.schema import RequestLimitsSchema
+from audittrace.services.request_limits.schema import (
+    RequestLimitsSchema,
+    RequestLimitsSchemaError,
+    reason_sentence,
+)
 from audittrace.services.runtime_config import store
 from audittrace.services.runtime_config.errors import SchemaError
 
@@ -90,6 +94,18 @@ def _error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"code": code, "message": message})
 
 
+def _refusal_message(exc: ValueError) -> str:
+    """The sentence for a refused document, built from constants only: the text of ``exc``
+    is for the log and never for the answer."""
+    reason: str | None = "the body is not JSON"
+    if isinstance(exc, RequestLimitsSchemaError):
+        reason = reason_sentence(exc.code, exc.field)
+    elif isinstance(exc, SchemaError):
+        reason = None
+    tail = "." if reason is None else f": {reason}."
+    return f"The request-limits policy document is not valid{tail}"
+
+
 def _require_admin(request: Request, user: UserContext) -> None:
     if not request.headers.get("authorization"):
         raise HTTPException(status_code=401, detail="Authentication required")
@@ -142,6 +158,8 @@ async def put_request_limits_policy(
         body: Any = await request.json()
         RequestLimitsSchema().parse(body)
     except (ValueError, SchemaError) as exc:
+        # the log filter stamps user_id and trace_id on the record
+        logger.warning("request limits policy document refused", exc_info=exc)
         await _row(
             user,
             started,
@@ -149,10 +167,7 @@ async def put_request_limits_policy(
             failure_class=_INVALID,
             record=None,
         )
-        reason = str(exc) if isinstance(exc, SchemaError) else "the body is not JSON"
-        return _error(
-            400, _INVALID, f"The request-limits policy document is not valid: {reason}."
-        )
+        return _error(400, _INVALID, _refusal_message(exc))
     data = _canonical(body).encode("utf-8")
     requested = {"sha256": hashlib.sha256(data).hexdigest()}
     old = await policy.current(fresh=True)  # not this replica's cached read
