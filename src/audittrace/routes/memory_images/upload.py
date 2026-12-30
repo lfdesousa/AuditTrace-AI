@@ -2,20 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import Any
 
-from fastapi import (
-    APIRouter,
-    Depends,
-    File,
-    HTTPException,
-    Query,
-    Request,
-    Security,
-    UploadFile,
-)
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Security
 from fastapi.responses import JSONResponse
+from starlette.requests import ClientDisconnect
 
 from audittrace.auth import require_user, validate_jwt
 from audittrace.config import get_settings
@@ -23,7 +16,7 @@ from audittrace.dependencies import get_postgres_factory
 from audittrace.identity import UserContext
 from audittrace.image_body_refusal import mark_handler_entered
 from audittrace.routes.memory_images.auth_first import AuthFirstRoute
-from audittrace.routes.memory_images.storage import put_original
+from audittrace.routes.memory_images.body import http_error, read_body
 from audittrace.services.image_ingest import (
     audit_row,
     failure_classes,
@@ -32,8 +25,8 @@ from audittrace.services.image_ingest import (
     readiness,
 )
 from audittrace.services.image_ingest.audit_not_stored import AuditNotStoredError
+from audittrace.services.image_ingest.body_error import BodyError
 from audittrace.services.image_ingest.intake_items import log_ids
-from audittrace.services.request_limits import policy as request_limits
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +44,29 @@ _MESSAGES = {
     "image_too_many_files": "Too many files in one request.",
 }
 _BAD_TIER = "tier must be 'private' or 'corpus'"
+#: The body is read by the handler, so the schema is declared by hand.
+_REQUEST_BODY = {
+    "required": True,
+    "content": {
+        "multipart/form-data": {
+            "schema": {
+                "type": "object",
+                "required": ["files"],
+                "properties": {
+                    "files": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "contentMediaType": "application/octet-stream",
+                        },
+                        "title": "Files",
+                        "description": "1 to 20 image files",
+                    }
+                },
+            }
+        }
+    },
+}
 
 
 def _refusal(status: int, code: str) -> JSONResponse:
@@ -71,31 +87,38 @@ async def _recorded(user: UserContext, failure: str) -> bool:
     return stored
 
 
-async def _refused(user: UserContext, status: int, code: str) -> JSONResponse:
+async def _refused(
+    request: Request, user: UserContext, status: int, code: str
+) -> JSONResponse:
     """Refuse the request once its row is stored; otherwise 503."""
+    mark_handler_entered(request)
     if not await _recorded(user, code):
         return _refusal(503, "image_pipeline_unavailable")
     return _refusal(status, code)
 
 
 async def _reject(
-    user: UserContext, status: int, failure: str, detail: str
+    request: Request, user: UserContext, status: int, failure: str, detail: str
 ) -> JSONResponse:
     """Raise the refusal of a bad tier or a missing scope after its row; 503 when
     the row cannot be stored."""
+    mark_handler_entered(request)
     if not await _recorded(user, failure):
         return _refusal(503, "image_pipeline_unavailable")
     raise HTTPException(status_code=status, detail=detail)
 
 
-async def _check_tier_and_scope(user: UserContext, tier: str) -> JSONResponse | None:
+async def _check_tier_and_scope(
+    request: Request, user: UserContext, tier: str
+) -> JSONResponse | None:
     """None when both are fine."""
     if tier not in TIERS:
-        return await _reject(user, 400, failure_classes.BAD_TIER, _BAD_TIER)
+        return await _reject(request, user, 400, failure_classes.BAD_TIER, _BAD_TIER)
     required = TIER_SCOPES[tier]
     if user.is_admin or "audittrace:admin" in user.scopes or required in user.scopes:
         return None
     return await _reject(
+        request,
         user,
         403,
         failure_classes.SCOPE_MISSING,
@@ -109,10 +132,14 @@ def _status(items: list[dict[str, Any]]) -> int:
     return 503 if any(item["status"] == "failed" for item in items) else 422
 
 
-@router.post("/images", response_model=None, status_code=202)
+@router.post(
+    "/images",
+    response_model=None,
+    status_code=202,
+    openapi_extra={"requestBody": _REQUEST_BODY},
+)
 async def upload_images(
     request: Request,
-    files: list[UploadFile] = File(..., description="1 to 20 image files"),
     tier: str = Query("private", description="'private' (default) or 'corpus'"),
     _auth: dict[str, Any] = Security(validate_jwt, scopes=[]),
     user: UserContext = Depends(require_user),
@@ -121,31 +148,44 @@ async def upload_images(
     accepted, 422 with the same body when every file is refused, 403 naming the
     scope of the tier, 413 above the file count, 503 when the intake is not enabled
     or no scanner takes image work. No file name is stored or echoed."""
-    mark_handler_entered(request)
-    refusal = await _check_tier_and_scope(user, tier)
+    refusal = await _check_tier_and_scope(request, user, tier)
     if refusal is not None:
         return refusal
     in_force = await policy.current()
     if not in_force.enabled:
-        return await _refused(user, 503, "image_ingest_disabled")
-    settings = get_settings()
-    if len(files) > request_limits.in_force().image_max_files:
-        return await _refused(user, 413, "image_too_many_files")
+        return await _refused(request, user, 503, "image_ingest_disabled")
     if await readiness.image_queue_consumers() < 1:
-        return await _refused(user, 503, "image_pipeline_unavailable")
-    try:
-        items = await intake.admit(
-            files,
-            tier=tier,
-            user_id=user.user_id,
-            policy=in_force,
-            settings=settings,
-            session_factory=get_postgres_factory().get_session_factory(),
-            put_original=put_original,
-            queue=getattr(request.app.state, "scan_queue", None),
-        )
-    except AuditNotStoredError:
-        return _refusal(503, "image_pipeline_unavailable")
+        return await _refused(request, user, 503, "image_pipeline_unavailable")
+    # every staged write is on this stack: whatever leaves it uncommitted aborts
+    async with contextlib.AsyncExitStack() as staged_files:
+        try:
+            files = await read_body(
+                request,
+                user_id=user.user_id,
+                policy=in_force,
+                staged_files=staged_files,
+            )
+        except BodyError as refused:
+            if refused.reason == "too_many_files":
+                return await _refused(request, user, 413, "image_too_many_files")
+            raise http_error(refused) from None
+        except ClientDisconnect:
+            raise HTTPException(
+                status_code=400, detail="There was an error parsing the body"
+            ) from None
+        mark_handler_entered(request)  # the body was read to its end
+        try:
+            items = await intake.admit(
+                files,
+                tier=tier,
+                user_id=user.user_id,
+                policy=in_force,
+                settings=get_settings(),
+                session_factory=get_postgres_factory().get_session_factory(),
+                queue=getattr(request.app.state, "scan_queue", None),
+            )
+        except AuditNotStoredError:
+            return _refusal(503, "image_pipeline_unavailable")
     status = _status(items)
     content: dict[str, Any] = {"items": items}
     if status == 503:

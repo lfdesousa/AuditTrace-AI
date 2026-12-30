@@ -597,7 +597,7 @@ class TestIntakeFailures:
         def refuse(*args: Any, **kwargs: Any) -> None:
             raise OSError("store down")
 
-        monkeypatch.setattr(open_intake, "put_object", refuse)
+        monkeypatch.setattr(open_intake, "staged_put", refuse)
         answer = _post(client)
         assert answer.status_code == 503, answer.text
         item = answer.json()["items"][0]

@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import logging
 import time
-from collections.abc import Callable
 from typing import Any
 
 from audittrace import telemetry
@@ -15,48 +13,29 @@ from audittrace.services.image_ingest import audit_row, intake_items, intake_row
 from audittrace.services.image_ingest.audit_not_stored import AuditNotStoredError
 from audittrace.services.image_ingest.checked_file import CheckedFile
 from audittrace.services.image_ingest.effective_policy import EffectivePolicy
-from audittrace.services.image_ingest.file_check import check_file
 from audittrace.services.image_ingest.formats import MIME_OF_KIND
 from audittrace.services.image_ingest.gates import intake_gate
-from audittrace.services.image_ingest.keys import image_quarantine_key
 from audittrace.services.image_store.sources import reader as sources_reader
 from audittrace.services.image_store.sources.effective import row_fields
 from audittrace.services.image_store.sources.schema import BUILTIN_NAME
-from audittrace.services.request_limits import policy as request_limits
 from audittrace.services.scan_request_publisher import ScanRequestEnvelope
 
 logger = logging.getLogger(__name__)
 
-#: ``put_original(key, content, content_type) -> object_uri``
-PutOriginal = Callable[[str, bytes, str], str]
 
-
-async def _quarantine(
-    upload: Any, checked: CheckedFile, user_id: str, put: PutOriginal
-) -> ScanRequestEnvelope | None:
-    """Store the original under its fixed key; None when the store refused."""
-    image_id = str(checked.image_id)
-    content_type = MIME_OF_KIND[str(checked.kind)]
-    await upload.seek(0)
-    content = await upload.read()
-    try:
-        uri = await asyncio.to_thread(
-            put, image_quarantine_key(user_id, image_id), content, content_type
-        )
-    except Exception:  # noqa: BLE001 - any store failure fails this file only
-        logger.exception(
-            "image_ingest.quarantine_failed",
-            extra=intake_items.log_ids(user_id, image_id),
-        )
+async def _commit(checked: CheckedFile, user_id: str) -> ScanRequestEnvelope | None:
+    """Complete the staged original; None when the store did not take it."""
+    staged = checked.staged
+    if staged is None or not await staged.commit():
         return None
     return ScanRequestEnvelope(
-        scan_id=image_id,
+        scan_id=str(checked.image_id),
         user_id=user_id,
         trace_id=telemetry.current_trace_id_hex() or "",
-        object_uri=uri,
+        object_uri=staged.uri,
         object_sha256=str(checked.sha256),
         size_bytes=checked.size,
-        claimed_content_type=content_type,
+        claimed_content_type=MIME_OF_KIND[str(checked.kind)],
         traceparent=_traceparent(),
         pipeline="image",
     )
@@ -71,31 +50,18 @@ def _traceparent() -> str:
 
 
 async def admit(
-    uploads: list[Any],
+    files: list[CheckedFile],
     *,
     tier: str,
     user_id: str,
     policy: EffectivePolicy,
     settings: Settings,
     session_factory: Any,
-    put_original: PutOriginal,
     queue: Any,
 ) -> list[dict[str, Any]]:
-    """One item per file, in upload order. The audit row precedes the answer."""
+    """One item per file read, in upload order. The audit row precedes the answer."""
     with telemetry.start_span("image_ingest.intake", {"image.tier": tier}):
         gate = intake_gate(settings.image_ingest_intake_concurrency)
-        files: list[CheckedFile] = []
-        for index, upload in enumerate(uploads):
-            async with gate.slot():
-                started = time.perf_counter()
-                checked = await check_file(
-                    upload,
-                    index,
-                    accepted=policy.accepted_formats,
-                    max_bytes=request_limits.in_force().image_file_max_bytes,
-                )
-                checked.seconds = time.perf_counter() - started
-                files.append(checked)
         snapshot = await sources_reader.READER.current()
         await intake_rows.reserve(
             session_factory,
@@ -108,12 +74,12 @@ async def admit(
         )
         envelopes = []
         lost = []
-        for upload, checked in zip(uploads, files, strict=True):
+        for checked in files:
             if checked.status != "pending_scan":
-                continue
+                continue  # a staged write of a refused file is aborted by the caller
             async with gate.slot():
                 started = time.perf_counter()
-                envelope = await _quarantine(upload, checked, user_id, put_original)
+                envelope = await _commit(checked, user_id)
                 checked.seconds += time.perf_counter() - started
             if envelope is None:
                 checked.status, checked.code = "failed", "image_pipeline_unavailable"

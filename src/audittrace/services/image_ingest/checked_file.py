@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(slots=True)
@@ -18,3 +19,5 @@ class CheckedFile:
     status: str = "refused"
     #: Time spent on this file at intake.
     seconds: float = 0.0
+    #: The staged write of an accepted file (``StagedFile``).
+    staged: Any = None

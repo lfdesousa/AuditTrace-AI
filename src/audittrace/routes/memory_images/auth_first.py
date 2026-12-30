@@ -16,6 +16,8 @@ from fastapi.security import SecurityScopes
 
 from audittrace.auth import oauth2_scheme, require_user, validate_jwt
 from audittrace.image_body_refusal import publish_caller
+from audittrace.memory_request_too_large_error import MemoryRequestTooLargeError
+from audittrace.services.memory_write_limit import declared_over
 
 
 class AuthFirstRoute(APIRoute):
@@ -28,6 +30,9 @@ class AuthFirstRoute(APIRoute):
             token = await oauth2_scheme(request)
             await validate_jwt(SecurityScopes(scopes=[]), token)
             publish_caller(request, await require_user(request, token))
+            if declared_over(request.headers, request.url.path):
+                # no byte is read, and nothing the handler refuses comes before 413
+                raise MemoryRequestTooLargeError
             return await framework(request)
 
         return handler

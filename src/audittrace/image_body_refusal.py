@@ -1,7 +1,7 @@
 """A refused image request body leaves one audit row, one count and one log line.
 
 A refusal of the BODY is an answer whose status is in ``BODY_REFUSALS`` that leaves
-before the route handler has started, for a caller whose token verified. The row is
+before the handler has read the body to its end, for a caller whose token verified. The row is
 written before the answer leaves: if it cannot be stored the answer is 503.
 A refusal the handler makes itself already has its row and is left alone.
 One exception: a client that disconnects before the body ended was not refused
@@ -37,7 +37,8 @@ def publish_caller(request: Request, user: UserContext) -> None:
 
 
 def mark_handler_entered(request: Request) -> None:
-    """From here on a refusal is the handler's own, and it records it."""
+    """From here on a refusal is the handler's own, and it records it: the body was
+    read to its end, or the handler refuses and writes its row itself."""
     setattr(request.state, _HANDLER_ENTERED, True)
 
 

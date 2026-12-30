@@ -43,7 +43,9 @@ async def reserve(
                 checked.code = "image_limit_reached"
                 continue
             free -= 1
-            checked.image_id, checked.status = str(uuid.uuid4()), "pending_scan"
+            staged = checked.staged  # its id is part of the object key
+            checked.image_id = staged.image_id if staged else str(uuid.uuid4())
+            checked.status = "pending_scan"
             session.add(
                 ImageItem(
                     id=checked.image_id,

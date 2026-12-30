@@ -11,6 +11,8 @@ nothing and writes no manifest row.
 
 from __future__ import annotations
 
+from typing import Any
+
 from audittrace.config import get_settings
 from audittrace.services.memory_document_too_large_error import (
     MemoryDocumentTooLargeError,
@@ -40,6 +42,12 @@ def check_document_size(document: str | bytes, *, pdf: bool = False) -> None:
     size = len(document if isinstance(document, bytes) else document.encode("utf-8"))
     if size > limit:
         raise MemoryDocumentTooLargeError(limit)
+
+
+def declared_over(headers: Any, path: str) -> bool:
+    """Whether the declared length of a request to ``path`` is over its ceiling."""
+    declared = str(headers.get("content-length", ""))
+    return declared.isdigit() and int(declared) > request_body_ceiling(path)
 
 
 def request_body_ceiling(path: str) -> int:
