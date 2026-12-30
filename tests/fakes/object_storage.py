@@ -19,7 +19,10 @@ from audittrace_object_storage import (
     ObjectNotFoundError,
     ObjectReader,
     S3ObjectStorageProvider,
+    StagedObject,
 )
+
+from tests.fakes.staged import MemoryStagedObject
 
 
 class FakeObjectStorageProvider(S3ObjectStorageProvider):
@@ -69,6 +72,17 @@ class FakeObjectStorageProvider(S3ObjectStorageProvider):
     ) -> None:
         payload = data.read(length) if length else data.read()
         self._objects.setdefault(bucket, {})[key] = payload
+
+    def staged_put(
+        self,
+        bucket: str,
+        key: str,
+        content_type: str | None = None,  # noqa: ARG002
+    ) -> StagedObject:
+        def store(data: bytes) -> None:
+            self.add(bucket, key, data)
+
+        return MemoryStagedObject(bucket, key, store)
 
     def stat_object(self, bucket: str, key: str) -> ObjectMetadata:
         bucket_objs = self._objects.get(bucket, {})
