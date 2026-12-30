@@ -13,8 +13,10 @@ from typing import Any
 
 import pytest
 import starlette.formparsers
+from sqlalchemy import select
 
-from audittrace import config
+from audittrace import config, dependencies
+from audittrace.db.models import ImageItem
 from audittrace.services.image_ingest import intake_rows
 from tests import _image_ingest_rig_a3 as rig_a3
 from tests._image_ingest_rig import PATH, png
@@ -91,6 +93,73 @@ class TestStored:
         answer = send(client, monkeypatch, shape(body))
         assert codes(answer) == ["image_pdf_use_documents"]
         assert provider.staged == [] and provider.objects == {}
+
+
+def item_states(client: Any) -> dict[str, str]:
+    """``image id -> state`` of every stored image row."""
+
+    async def read() -> dict[str, str]:
+        sessions = dependencies.get_postgres_factory().get_session_factory()
+        async with sessions() as session:
+            found = (await session.execute(select(ImageItem))).scalars()
+            return {str(row.id): str(row.state) for row in found}
+
+    assert client.portal is not None
+    return dict(client.portal.call(read))
+
+
+JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"\x00" * 64
+
+
+class TestWhereTheOriginalGoes:
+    @pytest.mark.parametrize(
+        ("env", "bucket"),
+        [
+            ({}, "memory-shared"),
+            (
+                {
+                    "AUDITTRACE_OBJECT_STORAGE_BACKEND": "aws",
+                    "AUDITTRACE_AWS_BUCKET": "rig-bucket",
+                },
+                "rig-bucket",
+            ),
+        ],
+        ids=["minio", "aws"],
+    )
+    def test_the_backend_chooses_the_bucket(
+        self,
+        client: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        env: dict[str, str],
+        bucket: str,
+    ) -> None:
+        """Breaks if the rig and pilot backend writes to the laptop's bucket."""
+        provider = install(monkeypatch)
+        what = shape(file_part(PNG) + CLOSING, env=env)
+        answer = send(client, monkeypatch, what)
+        assert answer.status == 202, answer.body
+        assert [found for found, _ in provider.objects] == [bucket]
+
+    def test_each_original_is_stored_with_the_type_of_its_bytes(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        provider = install(monkeypatch)
+        body = file_part(PNG) + file_part(JPEG, claim="image/jpeg") + CLOSING
+        answer = send(client, monkeypatch, shape(body))
+        assert codes(answer) == [None, None], answer.body
+        stored = {data: kind for data, kind in provider.objects.values()}
+        assert stored == {PNG: "image/png", JPEG: "image/jpeg"}
+
+    def test_a_failed_commit_removes_the_key_it_was_writing(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Breaks if the removal names another key: the unknown object would stay."""
+        provider = install(monkeypatch)
+        provider.failures["commit"] = 1
+        answer = send(client, monkeypatch, shape(TWO))
+        assert answer.status == 202, answer.body
+        lost = provider.staged[0]
+        assert provider.removed == [(lost.bucket, lost.key)]
 
 
 class TestFreedAtOnce:
@@ -330,6 +399,21 @@ class TestStoreFailures:
         ]
         assert len(provider.objects) == 1
         assert sorted(classes(client), key=str) == [None, "image_pipeline_unavailable"]
+
+    @pytest.mark.parametrize("call", ["open", "write", "commit"])
+    def test_the_row_of_a_lost_file_is_marked_failed(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch, call: str
+    ) -> None:
+        """Breaks if the database says ``pending_scan`` while the answer says failed."""
+        provider = install(monkeypatch)
+        provider.failures[call] = 1
+        answer = send(client, monkeypatch, shape(TWO))
+        lost, kept = answer.json()["items"]
+        states = item_states(client)
+        assert states == {
+            lost["image_id"]: "failed",
+            kept["image_id"]: "pending_scan",
+        }
 
     def test_every_file_lost_is_503(
         self, client: Any, monkeypatch: pytest.MonkeyPatch

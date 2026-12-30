@@ -21,11 +21,19 @@ from tests.fakes.staged import MemoryStagedObject
 class Tracked(MemoryStagedObject):
     """A staged write that records its calls; ``fail_at`` makes one backend call fail."""
 
-    def __init__(self, provider: RecordingProvider, bucket: str, key: str) -> None:
+    def __init__(
+        self,
+        provider: RecordingProvider,
+        bucket: str,
+        key: str,
+        content_type: str | None,
+    ) -> None:
         super().__init__(
             bucket,
             key,
-            lambda data: provider.objects.__setitem__((bucket, key), (data, None)),
+            lambda data: provider.objects.__setitem__(
+                (bucket, key), (data, content_type)
+            ),
         )
         self.provider = provider
 
@@ -48,6 +56,8 @@ class RecordingProvider(DictProvider):
         super().__init__()
         self.events: list[str] = [] if events is None else events
         self.staged: list[Tracked] = []
+        #: (bucket, key) of every removal asked for
+        self.removed: list[tuple[str, str]] = []
         #: backend call name -> how many of the next calls fail
         self.failures: dict[str, int] = {}
 
@@ -61,9 +71,13 @@ class RecordingProvider(DictProvider):
     ) -> StagedObject:
         self.events.append("open")
         self.fail("open")
-        staged = Tracked(self, bucket, key)
+        staged = Tracked(self, bucket, key, content_type)
         self.staged.append(staged)
         return staged
+
+    def remove_object(self, bucket: str, key: str) -> None:
+        self.removed.append((bucket, key))
+        super().remove_object(bucket, key)
 
     @property
     def states(self) -> list[str]:

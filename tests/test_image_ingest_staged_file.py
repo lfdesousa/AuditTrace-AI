@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import logging
 import threading
-from collections.abc import Callable
+import weakref
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -36,13 +38,13 @@ class Recording(MemoryStagedObject):
     def _run(self, name: str) -> None:
         self.owner.calls.append(name)
         self.owner.threads.append(threading.get_ident())
-        if self.owner.fail.get(name, 0) > 0:
-            self.owner.fail[name] -= 1
-            raise OSError(f"{name} refused")
         if name == self.owner.hold:
             self.owner.entered.set()
             self.owner.release.wait(30)  # bounded: a red run must end
             self.owner.calls.append(f"{name} ended")
+        if self.owner.fail.get(name, 0) > 0:
+            self.owner.fail[name] -= 1
+            raise OSError(f"{name} refused")
 
     def write(self, piece: bytes) -> None:
         self._run("write")
@@ -92,6 +94,7 @@ class Store:
 
     def remove(self) -> None:
         self.calls.append("remove")
+        self.threads.append(threading.get_ident())
         if self.fail.get("remove", 0) > 0:
             raise OSError("remove refused")
         self.removed.append(KEY)
@@ -279,6 +282,125 @@ async def test_a_cancellation_during_the_open_drops_the_upload_nobody_holds() ->
         with pytest.raises(asyncio.CancelledError):
             await task
         assert store.aborted == [KEY]
+
+
+@pytest.mark.parametrize("refused_removal", [False, True])
+async def test_a_cancellation_during_a_failing_commit_still_cleans_up(
+    refused_removal: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Breaks if the cancellation stops the removal, or no line names the key of an
+    object that may exist."""
+    store = Store(hold="commit", commit=1, remove=int(refused_removal))
+
+    async def body() -> None:
+        async with store.file() as staged:
+            await staged.write(MARKER)
+            await staged.end()
+            await staged.commit()
+
+    task = asyncio.ensure_future(body())
+    with contextlib.ExitStack() as leaving:
+        leaving.callback(store.release.set)  # a red run must not hang
+        await _entered(store.entered)
+        task.cancel()
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert not task.done()
+        store.release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert "remove" in store.calls
+    unknown = lines(caplog, "image_ingest.commit_unknown_object_may_exist")
+    if refused_removal:
+        assert [line.object_key for line in unknown] == [KEY]
+    else:
+        assert store.removed == [KEY] and not unknown
+
+
+async def test_the_removal_after_a_failed_commit_leaves_the_event_loop() -> None:
+    store = Store(commit=1)
+    await _use(store, lambda s: s.commit())
+    assert store.removed == [KEY] and threading.get_ident() not in store.threads
+
+
+class Held:
+    """Stands for the bytes of a part: it must be gone when the call's error is."""
+
+
+def _refusing(refs: list[weakref.ref[Held]], gate: threading.Event) -> None:
+    part = Held()
+    refs.append(weakref.ref(part))
+    gate.wait(30)
+    raise OSError("refused")
+
+
+@pytest.fixture
+def no_collector() -> Iterator[None]:
+    """With the cyclic collector off, only a reference count can free an object."""
+    with contextlib.ExitStack() as restoring:
+        restoring.callback(gc.enable)
+        gc.disable()
+        yield
+
+
+@pytest.mark.parametrize("cancel", [False, True], ids=["raises", "cancelled_too"])
+async def test_a_refused_call_holds_nothing_once_its_error_is_gone(
+    cancel: bool, no_collector: None
+) -> None:
+    """Breaks if a reference cycle keeps the frames of the failed call (and the part)."""
+    refs: list[weakref.ref[Held]] = []
+    gate = threading.Event()
+
+    async def body() -> None:
+        try:
+            await in_thread(lambda: _refusing(refs, gate))
+        except (OSError, asyncio.CancelledError):
+            pass
+
+    logging.disable(logging.CRITICAL)  # a kept log record would hold the error
+    with contextlib.ExitStack() as leaving:
+        leaving.callback(logging.disable, logging.NOTSET)
+        leaving.callback(gate.set)
+        task = asyncio.ensure_future(body())
+        for _ in range(5):
+            await asyncio.sleep(0)
+        if cancel:
+            task.cancel()
+            await asyncio.sleep(0)
+        gate.set()
+        await task
+    assert len(refs) == 1 and refs[0]() is None
+
+
+async def test_a_cancelled_call_holds_no_result_once_its_error_is_gone(
+    no_collector: None,
+) -> None:
+    """The success side of the cancelled path: the result nobody receives is freed."""
+    refs: list[weakref.ref[Held]] = []
+    gate = threading.Event()
+
+    def call() -> Held:
+        made = Held()
+        refs.append(weakref.ref(made))
+        gate.wait(30)
+        return made
+
+    async def body() -> None:
+        try:
+            await in_thread(call, orphaned=lambda made: None)
+        except asyncio.CancelledError:
+            pass
+
+    with contextlib.ExitStack() as leaving:
+        leaving.callback(gate.set)
+        task = asyncio.ensure_future(body())
+        for _ in range(5):
+            await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.sleep(0)
+        gate.set()
+        await task
+    assert len(refs) == 1 and refs[0]() is None
 
 
 @pytest.mark.parametrize("orphaned_fails", [False, True])

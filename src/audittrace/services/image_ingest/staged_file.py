@@ -76,8 +76,7 @@ class StagedFile:
         try:
             await in_thread(store_call)
         except Exception:  # noqa: BLE001 - any store failure loses this file only
-            self._failed()
-            await self.abort()
+            self._failed()  # the block of the write aborts it
 
     async def commit(self) -> bool:
         """Make the object; False when the file is lost.
@@ -87,22 +86,27 @@ class StagedFile:
         """
         if self.lost or self._settled:
             return False
+        return await in_thread(self._commit)
+
+    def _commit(self) -> bool:
+        """Commit, and clean up after a failure, in ONE thread call: a cancellation of
+        the waiter is raised only after it ended, so it cannot skip the removal."""
         try:
-            await in_thread(self._commit)
+            self._staged.commit()
         except Exception:  # noqa: BLE001 - any store failure loses this file only
             self._failed()
-            try:
-                await in_thread(self._remove_object)
-            except Exception:  # noqa: BLE001 - the operator needs the key
-                logger.exception(
-                    "image_ingest.commit_unknown_object_may_exist", extra=self._extra()
-                )
+            self._remove_unknown()
             return False
+        self._settled = True
         return True
 
-    def _commit(self) -> None:
-        self._staged.commit()
-        self._settled = True
+    def _remove_unknown(self) -> None:
+        try:
+            self._remove_object()
+        except Exception:  # noqa: BLE001 - the operator needs the key
+            logger.exception(
+                "image_ingest.commit_unknown_object_may_exist", extra=self._extra()
+            )
 
     def _drop(self, staged: Any) -> None:
         staged.abort()
