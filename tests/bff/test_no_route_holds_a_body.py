@@ -30,7 +30,6 @@ from typing import Any
 
 import httpx
 import pytest
-from starlette.requests import ClientDisconnect
 
 import bff
 import bff.app as app_module
@@ -338,9 +337,8 @@ def test_python_memory_does_not_grow_with_the_body(handler: str) -> None:
 def test_a_client_that_goes_away_mid_body_is_not_answered_as_done(handler: str) -> None:
     """Breaks if a cut-off body is passed off as a complete request."""
     call = _Call(handler, pieces=64, disconnect_after=3)
-    with pytest.raises(ClientDisconnect):
-        asyncio.run(call.run())
-    assert call.status != 202
+    asyncio.run(call.run())
+    assert call.status is None
     assert call.upstream.completed is False
     assert call.upstream.pieces == 3
 

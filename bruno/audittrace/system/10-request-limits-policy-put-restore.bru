@@ -40,4 +40,6 @@ docs {
   IR-1 ADDENDUM-5 section 6. Puts back the numbers 08 read. When 08 read the defaults
   (outcome `missing`), this stores them as an explicit policy: the numbers in force are the
   same, the outcome becomes `valid`.
+  The previous hash holds on several memory-server replicas: a write reads the store
+  before it names what it replaces.
 }

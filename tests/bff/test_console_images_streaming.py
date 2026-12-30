@@ -18,8 +18,6 @@ from collections.abc import Callable, Coroutine, Iterator
 from typing import Any
 
 import httpx
-import pytest
-from starlette.requests import ClientDisconnect
 
 from bff.app import create_app, get_http_client
 from bff.config import get_settings
@@ -218,8 +216,7 @@ def test_python_memory_does_not_grow_with_the_upload() -> None:
 def test_a_client_that_goes_away_mid_upload_is_not_answered_as_stored() -> None:
     """Breaks if a cut-off body is passed off as a complete upload."""
     call = _Call(pieces=64, disconnect_after=3)
-    with pytest.raises(ClientDisconnect):
-        _run(call.run)
-    assert call.status != 202
+    _run(call.run)
+    assert call.status is None
     assert call.upstream.completed is False
     assert call.upstream.pieces == 3

@@ -155,7 +155,7 @@ async def put_request_limits_policy(
         )
     data = _canonical(body).encode("utf-8")
     requested = {"sha256": hashlib.sha256(data).hexdigest()}
-    old = await policy.current()
+    old = await policy.current(fresh=True)  # not this replica's cached read
     who = {"user_id": user.user_id, "trace_id": telemetry.current_trace_id_hex()}
     record = {
         "version": 1,

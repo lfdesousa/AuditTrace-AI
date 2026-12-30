@@ -83,9 +83,16 @@ class LastGood:
 HELD = LastGood()
 
 
-async def current() -> EffectiveLimits:
-    """The limits in force now."""
-    return HELD.apply(effective(await READER.current()))
+async def current(*, fresh: bool = False) -> EffectiveLimits:
+    """The limits in force now.
+
+    With ``fresh`` (a policy write, naming what it replaces) the store is asked now.
+    When it cannot answer, what is stored is unknown: ``unreadable`` with no hash,
+    and the limits in force do not move."""
+    snapshot = await READER.current(fresh=fresh)
+    if fresh and snapshot.served_from_cache:
+        return EffectiveLimits(HELD.limits(), outcomes.UNREADABLE, None)
+    return HELD.apply(effective(snapshot))
 
 
 def in_force() -> RequestLimits:

@@ -119,6 +119,7 @@ structural, not just an if-check.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator, Iterator
@@ -213,7 +214,11 @@ from bff.console_tool_favorites_scopes import CONSOLE_TOOL_FAVORITES_SCOPE_STRIN
 from bff.exchange import TokenExchangeError, exchange_token
 from bff.forwarded_body import claim_body_place, forwarded_body
 from bff.logging_setup import configure_logging
-from bff.memory_proxy import MemoryProxyError, proxy_memory_request
+from bff.memory_proxy import (
+    MemoryProxyError,
+    is_image_upload,
+    proxy_memory_request,
+)
 from bff.memory_scopes import MEMORY_SCOPE_STRING
 from bff.message_id import is_valid_message_id
 from bff.path_guard import PathGuard
@@ -639,26 +644,33 @@ def create_app() -> FastAPI:
 
         raw_body, content_length = forwarded_body(request, inbound_sub)
         content_type = request.headers.get("content-type")
-        try:
-            return await proxy_memory_request(
-                request.method,
-                path,
-                request.url.query,
-                raw_body,
-                content_type,
-                minted_token,
-                settings,
-                http_client,
-                content_length=content_length,
-            )
-        except MemoryProxyError as exc:
-            return refuse_route(
-                "memory",
-                UPSTREAM_UNAVAILABLE,
-                request.headers,
-                sub=inbound_sub,
-                cause=exc,
-            )
+        # an image upload counts against the same per-user number as /console/images
+        image_place = (
+            image_uploads.place(request, inbound_sub)
+            if is_image_upload(request.method, path, settings)
+            else contextlib.nullcontext()
+        )
+        with image_place:
+            try:
+                return await proxy_memory_request(
+                    request.method,
+                    path,
+                    request.url.query,
+                    raw_body,
+                    content_type,
+                    minted_token,
+                    settings,
+                    http_client,
+                    content_length=content_length,
+                )
+            except MemoryProxyError as exc:
+                return refuse_route(
+                    "memory",
+                    UPSTREAM_UNAVAILABLE,
+                    request.headers,
+                    sub=inbound_sub,
+                    cause=exc,
+                )
 
     @app.post("/console/files", response_model=None)
     @route_last_resort("console_files")

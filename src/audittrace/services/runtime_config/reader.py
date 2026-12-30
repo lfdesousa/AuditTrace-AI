@@ -76,12 +76,14 @@ class RuntimeConfigReader[T]:
             and clock() - self._checked_at < self.refresh_s
         )
 
-    async def current(self) -> ConfigSnapshot[T]:
-        if self._fresh():
+    async def current(self, *, fresh: bool = False) -> ConfigSnapshot[T]:
+        """The snapshot in force; with ``fresh`` the store is asked now, whatever
+        the age of the last check."""
+        if not fresh and self._fresh():
             return self._aged()
         async with self._lock_here():
             # The second look: callers that waited on the lock find the refresh done.
-            if not self._fresh():
+            if fresh or not self._fresh():
                 now = clock()
                 self._served = await self._refresh(now)
                 self._checked_at = now

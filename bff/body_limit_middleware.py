@@ -23,12 +23,15 @@ from collections import Counter
 from collections.abc import MutableMapping
 from typing import Any
 
+from starlette.requests import ClientDisconnect
+
 from bff import request_limits
 from bff.body_limit_refusal import (
     REQUEST_TOO_LARGE_STATUS,
     request_too_large_response,
 )
 from bff.chat_refusal import ChatRefusal
+from bff.chat_refusals import _inbound_trace_id
 from bff.forwarded_body import BODY_CLAIM
 from bff.request_body_refused_error import RequestBodyRefusedError
 from bff.request_too_large_error import RequestTooLargeError
@@ -39,6 +42,8 @@ logger = logging.getLogger(__name__)
 Answer = tuple[int, tuple[Any, bytes]]
 #: Where a route leaves the answer of a refusal it raised itself.
 REFUSED = "bff.body_refused"
+#: Where the verified user of the request is left, for the line of an aborted body.
+SUB = "bff.body_sub"
 
 
 def declares_body(headers: dict[bytes, bytes]) -> bool:
@@ -152,6 +157,7 @@ class BodyLimitMiddleware:
         self, scope: dict[str, Any], place: contextlib.ExitStack, sub: str
     ) -> None:
         """Count this body against its verified user, until ``place`` closes."""
+        scope[SUB] = sub
         limit = request_limits.current().max_bodies_in_flight_per_user
         if self.user_bodies[sub] >= limit:
             refuse_in_flight(
@@ -248,6 +254,21 @@ class BodyLimitMiddleware:
 
         try:
             await self.app(scope, bounded_receive, guarded_send)
+        except ClientDisconnect:
+            # The caller left with its body half sent: nobody is there to answer.
+            # One line, and no exception left for the server to print as an ERROR.
+            headers = {
+                k.decode("latin-1"): v.decode("latin-1")
+                for k, v in scope.get("headers") or []
+            }
+            logger.warning(
+                "request.aborted code=client_disconnect path=%s sub=%s "
+                "inbound_trace_id=%s received=%d",
+                path,
+                scope.get(SUB, "-"),
+                _inbound_trace_id(headers),
+                received,
+            )
         except UpstreamBusyError:
             if answered:
                 raise

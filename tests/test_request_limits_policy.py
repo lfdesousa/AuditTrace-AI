@@ -108,7 +108,7 @@ def _install(
         outcome, value, "a" * 64 if value else None, None, False
     )
 
-    async def current() -> Any:
+    async def current(*, fresh: bool = False) -> Any:
         return policy.HELD.apply(policy.effective(snapshot))
 
     monkeypatch.setattr(policy, "current", current)
