@@ -16,12 +16,14 @@ import httpx
 import pytest
 
 from bff import image_uploads, request_limits
+from bff.memory_proxy import is_image_upload
 from tests.bff.test_request_limits_bff import (  # noqa: F401 - autouse fixture
     PIECE,
     Caller,
     Upstream,
     _each_token_is_its_own_user,
     _run,
+    _settings,
     _until,
     running,
 )
@@ -219,3 +221,19 @@ def test_a_caller_that_leaves_mid_upload_is_one_warning_and_no_error(
         )
     ]
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+# --- what counts as an image upload --------------------------------------------------------
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD", "PUT", "DELETE", "PATCH"])
+def test_only_a_post_is_an_image_upload(method: str) -> None:
+    assert is_image_upload(method, "images", _settings()) is False
+    assert is_image_upload("POST", "images", _settings()) is True
+
+
+@pytest.mark.parametrize(
+    "suffix", ["images/x", "imagesx", "images;x", "upload/images", "image", ""]
+)
+def test_only_the_images_path_itself_is_an_image_upload(suffix: str) -> None:
+    assert is_image_upload("POST", suffix, _settings()) is False

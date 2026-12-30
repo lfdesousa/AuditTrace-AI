@@ -84,9 +84,11 @@ def parse_policy(data: bytes, *, etag: str | None) -> ReadPolicy:
     return _of_value(value, digest, etag)
 
 
-async def current() -> ReadPolicy:
-    """The policy in force now (at most ``REFRESH_S`` old; a change needs no restart)."""
-    snapshot = await READER.current()
+async def current(*, fresh: bool = False) -> ReadPolicy:
+    """The policy in force now (at most ``REFRESH_S`` old; a change needs no restart).
+    With ``fresh`` (a policy write, naming what it replaces) what the store holds, never
+    a cached copy."""
+    snapshot = await (READER.stored() if fresh else READER.current())
     if snapshot.outcome != generic.VALID or snapshot.value is None:
         return ReadPolicy(
             snapshot.outcome,

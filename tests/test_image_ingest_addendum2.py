@@ -57,7 +57,7 @@ def _install(monkeypatch: pytest.MonkeyPatch, outcome: str = "valid", live: int 
     value = policy.ImageIngestPolicySchema().parse({**PILOT, **over}) if outcome == "valid" else None
     snapshot = _mod("audittrace.services.runtime_config.snapshot").ConfigSnapshot(outcome, value, "a" * 64 if value else None, None, False)
 
-    async def current() -> Any:
+    async def current(*, fresh: bool = False) -> Any:
         return policy.effective(snapshot)
 
     async def count_live(*args: Any, **kwargs: Any) -> int:

@@ -49,6 +49,7 @@ def effective(snapshot: ConfigSnapshot[ImageIngestPolicy]) -> EffectivePolicy:
     )
 
 
-async def current() -> EffectivePolicy:
-    """The policy in force now."""
-    return effective(await READER.current())
+async def current(*, fresh: bool = False) -> EffectivePolicy:
+    """The policy in force now; with ``fresh`` (a policy write, naming what it replaces)
+    what the store holds, never a cached copy."""
+    return effective(await (READER.stored() if fresh else READER.current()))

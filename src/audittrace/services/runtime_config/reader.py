@@ -89,6 +89,15 @@ class RuntimeConfigReader[T]:
                 self._checked_at = now
             return self._aged()
 
+    async def stored(self) -> ConfigSnapshot[T]:
+        """What the store holds now, for a write that names what it replaces. A cached
+        copy is never that: when the store does not answer, the snapshot is
+        ``unreadable``, with no value and no hash."""
+        snapshot = await self.current(fresh=True)
+        if snapshot.served_from_cache:
+            return self._snapshot(outcomes.UNREADABLE)
+        return snapshot
+
     def _aged(self) -> ConfigSnapshot[T]:
         """The snapshot to serve between two checks. One served from the cache after a failed
         check is dropped to ``stale`` the moment the last successful check is older than
