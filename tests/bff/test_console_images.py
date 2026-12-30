@@ -6,6 +6,7 @@ Each test states what breaks it.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import Iterator
 from typing import Any
 from urllib.parse import parse_qs
@@ -14,6 +15,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from bff import request_limits
 from bff.app import create_app, get_http_client
 from bff.config import get_settings
 from bff.console_images_scopes import IMAGE_INGEST_SCOPES
@@ -71,6 +73,14 @@ def client(backend: _Backend) -> Iterator[TestClient]:
         yield test_client
 
 
+def _image_ceiling(size: int) -> None:
+    """Put a policy in force that lowers the image ceiling to ``size``."""
+    request_limits.adopt(
+        dataclasses.replace(request_limits.DEFAULTS, image_request_max_bytes=size),
+        "a" * 64,
+    )
+
+
 def _post(client: TestClient, path: str = "/console/images", **headers: str) -> Any:
     return client.post(
         path,
@@ -112,30 +122,22 @@ def test_a_failing_upstream_is_502(
 
 
 def test_a_body_over_the_image_ceiling_is_413_before_any_upstream_call(
-    client: TestClient, backend: _Backend, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, backend: _Backend
 ) -> None:
     """Breaks if ``/console/images`` falls back to the general ceiling."""
-    monkeypatch.setattr(
-        "bff.body_limit_middleware.get_settings",
-        lambda: _settings(console_images_max_body_bytes=CEILING),
-    )
+    _image_ceiling(CEILING)
     answer = client.post("/console/images", content=b"x" * (CEILING + 1))
     assert answer.status_code == 413
     assert backend.scopes == [] and backend.calls == []
 
 
-def test_a_streamed_body_over_the_ceiling_with_no_declared_length_is_413(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_streamed_body_over_the_ceiling_with_no_declared_length_is_413() -> None:
     """Breaks if the streamed hop passes on more than the ceiling.
 
     With no ``Content-Length`` the ceiling is met only while the body is going
     through, so the upload to the memory server must never complete.
     """
-    monkeypatch.setattr(
-        "bff.body_limit_middleware.get_settings",
-        lambda: _settings(console_images_max_body_bytes=4 * len(CHUNK)),
-    )
+    _image_ceiling(4 * len(CHUNK))
     call = _Call(pieces=16, declare_length=False)
 
     asyncio.run(call.run())
@@ -146,4 +148,4 @@ def test_a_streamed_body_over_the_ceiling_with_no_declared_length_is_413(
 
 
 def test_the_image_ceiling_is_the_servers_request_ceiling() -> None:
-    assert _settings().console_images_max_body_bytes == 51_048_576
+    assert request_limits.DEFAULTS.image_request_max_bytes == 51_048_576

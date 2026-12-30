@@ -22,6 +22,7 @@ from audittrace.services.image_ingest.keys import image_quarantine_key
 from audittrace.services.image_store.sources import reader as sources_reader
 from audittrace.services.image_store.sources.effective import row_fields
 from audittrace.services.image_store.sources.schema import BUILTIN_NAME
+from audittrace.services.request_limits import policy as request_limits
 from audittrace.services.scan_request_publisher import ScanRequestEnvelope
 
 logger = logging.getLogger(__name__)
@@ -91,7 +92,7 @@ async def admit(
                     upload,
                     index,
                     accepted=policy.accepted_formats,
-                    max_bytes=settings.image_ingest_max_bytes,
+                    max_bytes=request_limits.in_force().image_file_max_bytes,
                 )
                 checked.seconds = time.perf_counter() - started
                 files.append(checked)

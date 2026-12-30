@@ -173,11 +173,13 @@ class TestConsolePath:
         assert "/console/images" in posts
 
     def test_the_two_ceilings_are_one_number(self) -> None:
-        from bff.config import Settings as BffSettings
+        """ADDENDUM-6: the BFF's ceiling is a policy field now. The intent is unchanged: what the
+        BFF lets through to the image route by default is exactly what the memory server
+        accepts by default, and never more than the BFF's general ceiling."""
+        from bff import request_limits
 
-        field = BffSettings.model_fields.get("console_images_max_body_bytes")
-        assert field is not None and field.default == _field("image_ingest_max_request_bytes")
-        assert field.default <= BffSettings.model_fields["max_request_body_bytes"].default
+        assert request_limits.DEFAULTS.image_request_max_bytes == _field("image_ingest_max_request_bytes")
+        assert request_limits.DEFAULTS.image_request_max_bytes <= request_limits.DEFAULTS.memory_max_body_bytes
 
 
 # --------------------------------------------------------------------------- S5

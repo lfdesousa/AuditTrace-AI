@@ -174,11 +174,12 @@ class Settings(BaseSettings):
     # so with its container limit the bodies in flight at the general ceiling
     # are AT MOST limit / ceiling, before its steady usage is subtracted
     # (arithmetic, not a measurement).
-    console_files_max_body_bytes: int = Field(default=5_242_880, gt=0)
-    max_request_body_bytes: int = Field(default=68_157_440, gt=0)
-    # IR-1 — the image upload ceiling; the server's
-    # ``image_ingest_max_request_bytes`` default, never above the general ceiling.
-    console_images_max_body_bytes: int = Field(default=51_048_576, gt=0)
+    # IR-1 ADDENDUM-5: no limit is a setting. Every ceiling, deadline and in-flight
+    # number is a field of the runtime request-limits policy (``bff.request_limits``).
+    # These three say only how the BFF fetches it from the memory server.
+    request_limits_path: str = "/system/request-limits/effective"
+    request_limits_refresh_seconds: float = Field(default=30.0, gt=0)
+    request_limits_timeout_seconds: float = Field(default=5.0, gt=0)
 
     # M3 Sovereign-Attach WU-4 — the "keep this" promote route
     # (``POST /console/files/{filename}/promote``) forwards this value

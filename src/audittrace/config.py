@@ -299,6 +299,9 @@ class Settings(BaseSettings):
     # LibreChat BFF's service account), and admits only that mesh peer. Empty
     # (the default, and every deployment without a STRICT mesh): no route.
     refusal_ingest_writer: str = ""
+    # IR-1 ADDENDUM-5: the SPIFFE identity of the one workload that may read the request
+    # limits in force (the BFF). Empty: no such route. An identity, never a limit.
+    request_limits_reader: str = ""
     # The client a subject token must have been issued to (its ``azp``).
     refusal_ingest_subject_client: str = "audittrace-librechat"
 

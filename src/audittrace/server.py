@@ -34,6 +34,7 @@ from audittrace.routes import (
     memory,
     memory_images,
     refusals,
+    request_limits_policy,
     session,
     web_search,
     web_search_policy,
@@ -885,6 +886,9 @@ def create_app() -> FastAPI:
     # IR-1 — image intake, the owner's row read, and the operator's policy route.
     app.include_router(memory_images.router, prefix="/memory", tags=["memory"])
     app.include_router(image_ingest_policy.router, prefix="/system", tags=["system"])
+    app.include_router(request_limits_policy.router, prefix="/system", tags=["system"])
+    if _settings.request_limits_reader:
+        app.include_router(request_limits_policy.effective_router, tags=["system"])
     # ADR-048 PR-B3 — GET /memory/upload/status?scan_id=...
     # Owns its own prefix `/memory/upload` (sibling to memory.router's
     # `/memory`), so it adds the status endpoint without forcing the

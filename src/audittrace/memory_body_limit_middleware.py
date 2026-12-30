@@ -18,6 +18,7 @@ from typing import Any
 from audittrace.image_request_gate import IMAGE_PATH, ImageRequestGate
 from audittrace.memory_request_too_large_error import MemoryRequestTooLargeError
 from audittrace.services.memory_write_limit import request_body_ceiling
+from audittrace.services.request_limits import policy as request_limits
 
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH"})
 _PREFIXES = ("/memory/", "/mcp")
@@ -40,6 +41,9 @@ class MemoryBodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
         if path.rstrip("/") == IMAGE_PATH:
+            await (
+                request_limits.current()
+            )  # one refresh per image request, before any bound is read
             await self._images.serve(self._limit, scope, receive, send)
             return
         await self._limit(scope, receive, send)

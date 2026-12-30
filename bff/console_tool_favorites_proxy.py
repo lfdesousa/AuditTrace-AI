@@ -30,6 +30,7 @@ import httpx
 from starlette.responses import StreamingResponse
 
 from bff.config import Settings
+from bff.forwarded_body import length_header
 
 logger = logging.getLogger(__name__)
 
@@ -50,11 +51,13 @@ async def proxy_console_tool_favorites_request(
     method: str,
     path_suffix: str,
     query_string: str,
-    raw_body: bytes,
+    raw_body: bytes | AsyncIterator[bytes] | None,
     content_type: str | None,
     minted_token: str,
     settings: Settings,
     http_client: httpx.AsyncClient,
+    *,
+    content_length: str | None = None,
 ) -> StreamingResponse:
     """Forward a ``/console/tool-favorites[/<path_suffix>]`` request to
     the orchestrator, byte-identical, and stream the response back
@@ -78,6 +81,7 @@ async def proxy_console_tool_favorites_request(
     }
     if content_type:
         headers["Content-Type"] = content_type
+    headers.update(length_header(content_length))
     request = http_client.build_request(
         method,
         url,

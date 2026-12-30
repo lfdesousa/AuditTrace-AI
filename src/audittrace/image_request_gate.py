@@ -10,40 +10,61 @@ handler runs is recorded on its way out (``image_body_refusal``).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import weakref
+from collections.abc import AsyncIterator
 from typing import Any
 
-from audittrace.config import get_settings
 from audittrace.image_body_refusal import BodyRefusalRecorder
+from audittrace.services.request_limits import policy as request_limits
 
 IMAGE_PATH = "/memory/images"
+
+
+class _Places:
+    """Places whose number is read at every entry, so a policy change needs no restart."""
+
+    def __init__(self) -> None:
+        self.in_use = 0
+        self._changed = asyncio.Condition()
+
+    @contextlib.asynccontextmanager
+    async def one(self, limit: int) -> AsyncIterator[None]:
+        async with self._changed:
+            await self._changed.wait_for(lambda: self.in_use < limit)
+            self.in_use += 1
+        try:
+            yield
+        finally:
+            self.in_use -= 1
+            async with self._changed:
+                self._changed.notify_all()
 
 
 class ImageRequestGate:
     """Places per running loop, and the deadline-bound ``receive``."""
 
     def __init__(self) -> None:
-        self._places: weakref.WeakKeyDictionary[
-            asyncio.AbstractEventLoop, asyncio.Semaphore
-        ] = weakref.WeakKeyDictionary()
+        self._places: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _Places] = (
+            weakref.WeakKeyDictionary()
+        )
 
-    def places(self) -> asyncio.Semaphore:
+    def places(self) -> _Places:
         loop = asyncio.get_running_loop()
         if loop not in self._places:
-            limit = get_settings().image_ingest_request_concurrency
-            self._places[loop] = asyncio.Semaphore(limit)
+            self._places[loop] = _Places()
         return self._places[loop]
 
     async def serve(self, app: Any, scope: Any, receive: Any, send: Any) -> None:
         """Run ``app`` for one image request inside a place and a body deadline."""
-        async with self.places():
+        async with self.places().one(request_limits.in_force().image_request_places):
             state = scope.setdefault("state", {})
             recorder = BodyRefusalRecorder(state, receive, send)
             await self._timed(app, scope, recorder.receive, recorder.send)
 
     async def _timed(self, app: Any, scope: Any, receive: Any, send: Any) -> None:
-        seconds = get_settings().image_ingest_body_timeout_seconds
+        seconds = request_limits.in_force().image_body_timeout_seconds
         deadline = asyncio.get_running_loop().time() + seconds
         body_done = False
         expired = False

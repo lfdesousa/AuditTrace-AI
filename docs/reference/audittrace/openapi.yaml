@@ -6899,6 +6899,43 @@ paths:
       summary: Put Image Ingest Policy
       tags:
       - system
+  /system/request-limits/policy:
+    get:
+      description: 'The limits in force: ``{outcome, sha256, limits}``; the defaults unless ``valid``.'
+      operationId: get_request_limits_policy_system_request_limits_policy_get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+      security:
+      - audittrace-oauth2:
+        - audittrace:admin
+      summary: Get Request Limits Policy
+      tags:
+      - system
+    put:
+      description: 'Replace the policy. 200 ``{outcome, sha256, etag, previous_sha256}``; 400 for a
+
+        document that is not valid (nothing is stored); 403 without ``audittrace:admin``; 503
+
+        when the change could not be recorded (nothing is applied) or the store did not
+
+        confirm it.'
+      operationId: put_request_limits_policy_system_request_limits_policy_put
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+      security:
+      - audittrace-oauth2:
+        - audittrace:admin
+      summary: Put Request Limits Policy
+      tags:
+      - system
   /system/trust-store:
     get:
       description: 'Return the metadata of the currently-stored bundle, or 404 if

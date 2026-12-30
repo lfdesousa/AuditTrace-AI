@@ -187,6 +187,10 @@ spec:
             # with the mesh rule that admits the BFF alone to the path.
             - name: AUDITTRACE_REFUSAL_INGEST_WRITER
               value: "spiffe://cluster.local/ns/{{ .Release.Namespace }}/sa/{{ .Values.console.bff.serviceAccount.name }}"
+            # IR-1 ADDENDUM-6: the one mesh identity that may read the request limits
+            # in force (same conditions, same identity, same reason).
+            - name: AUDITTRACE_REQUEST_LIMITS_READER
+              value: "spiffe://cluster.local/ns/{{ .Release.Namespace }}/sa/{{ .Values.console.bff.serviceAccount.name }}"
             {{- end }}
             - name: AUDITTRACE_KEYCLOAK_ISSUER
               value: {{ include "audittrace.keycloakIssuer" . | quote }}

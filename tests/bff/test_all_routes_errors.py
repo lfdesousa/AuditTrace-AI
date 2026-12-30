@@ -188,11 +188,18 @@ def _proxy_routes() -> dict[str, tuple[str, str, str]]:
 
 ROUTES = _proxy_routes()
 
+#: ``GET /console/images/limits`` (IR-1 ADDENDUM-6 B4) answers from the limits the BFF
+#: holds: it exchanges no token and calls no upstream. By name, it takes the inbound
+#: token cells only; the exchange and upstream cells do not apply to it.
+NO_UPSTREAM = "GET /console/images/limits"
+_INBOUND_FAILURES = ("invalid", "jwks_unreachable", "missing")
+
 
 def test_the_app_has_the_twentyone_proxy_routes() -> None:
     """The cells below would be vacuous over a wrong route list. (19 + the two
     GET-only evidence routes of CONSOLE-AUDIT-EVIDENCE WU-C.)"""
-    assert len(ROUTES) == 22
+    assert len(ROUTES) == 23
+    assert NO_UPSTREAM in ROUTES
     assert {label for _m, _p, label in ROUTES.values()} == set(LABELS.values())
 
 
@@ -427,8 +434,15 @@ def _assert_refusal(
     assert len(events[0].string.splitlines()) == 1
 
 
-@pytest.mark.parametrize("failure", sorted(FAILURES))
-@pytest.mark.parametrize("route", sorted(ROUTES))
+_CELLS = [
+    (route, failure)
+    for route in sorted(ROUTES)
+    for failure in sorted(FAILURES)
+    if route != NO_UPSTREAM or failure in _INBOUND_FAILURES
+]
+
+
+@pytest.mark.parametrize(("route", "failure"), _CELLS)
 def test_route_refusal(
     bff: tuple[TestClient, _Upstreams],
     route: str,
@@ -451,7 +465,7 @@ def test_route_refusal(
 
 
 @pytest.mark.parametrize("shape", sorted(SECOND_FETCH))
-@pytest.mark.parametrize("route", sorted(ROUTES))
+@pytest.mark.parametrize("route", sorted(set(ROUTES) - {NO_UPSTREAM}))
 def test_route_second_jwks_fetch(
     bff: tuple[TestClient, _Upstreams],
     route: str,
@@ -474,7 +488,7 @@ def test_route_second_jwks_fetch(
     assert upstreams.jwks_calls >= 2
 
 
-@pytest.mark.parametrize("route", sorted(ROUTES))
+@pytest.mark.parametrize("route", sorted(set(ROUTES) - {NO_UPSTREAM}))
 def test_route_unforeseen_exception(
     bff: tuple[TestClient, _Upstreams],
     route: str,
@@ -495,6 +509,29 @@ def test_route_unforeseen_exception(
         )
 
     _assert_refusal(response, caplog, label=label, code="internal_error", sub="alice")
+
+
+def test_the_limits_route_is_under_the_last_resort(
+    bff: tuple[TestClient, _Upstreams],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Breaks if ``GET /console/images/limits`` loses its ``route_last_resort``: its own
+    failure must be the one-shape 500 with one log event, like every console route."""
+
+    def boom() -> dict[str, Any]:
+        raise RuntimeError("unforeseen")
+
+    monkeypatch.setattr("bff.app.console_image_limits.answer", boom)
+    client, _upstreams = bff
+    with caplog.at_level(logging.INFO, logger="bff"):
+        response = client.get(
+            "/console/images/limits", headers={**HEADERS, "Authorization": _good()}
+        )
+
+    _assert_refusal(
+        response, caplog, label="console_images", code="internal_error", sub="-"
+    )
 
 
 def test_route_set_is_the_chat_set() -> None:

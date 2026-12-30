@@ -33,6 +33,7 @@ from audittrace.services.image_ingest import (
 )
 from audittrace.services.image_ingest.audit_not_stored import AuditNotStoredError
 from audittrace.services.image_ingest.intake_items import log_ids
+from audittrace.services.request_limits import policy as request_limits
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +129,7 @@ async def upload_images(
     if not in_force.enabled:
         return await _refused(user, 503, "image_ingest_disabled")
     settings = get_settings()
-    if len(files) > settings.image_ingest_max_files:
+    if len(files) > request_limits.in_force().image_max_files:
         return await _refused(user, 413, "image_too_many_files")
     if await readiness.image_queue_consumers() < 1:
         return await _refused(user, 503, "image_pipeline_unavailable")

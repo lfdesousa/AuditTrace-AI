@@ -46,7 +46,11 @@ def request_body_ceiling(path: str) -> int:
     """The most bytes a request to a memory write path may carry at all. Above
     it no document inside could be under its bound, so the body is not read."""
     if path.rstrip("/") == "/memory/images":
-        return get_settings().image_ingest_max_request_bytes
+        from audittrace.services.request_limits import (
+            policy,  # the schema imports this module
+        )
+
+        return policy.in_force().image_request_max_bytes
     if path.rstrip("/") == "/memory/upload":
         return (
             max(pdf_max_document_bytes(), memory_max_document_bytes()) + _FRAMING_BYTES

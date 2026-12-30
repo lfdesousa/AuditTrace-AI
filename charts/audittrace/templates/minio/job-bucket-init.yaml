@@ -276,7 +276,7 @@ spec:
                 "Statement": [
                   {
                     "Effect": "Allow",
-                    "Action": ["s3:PutObject"],
+                    "Action": ["s3:PutObject", "s3:AbortMultipartUpload"],
                     "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/quarantine/*"]
                   },
                   {
@@ -323,6 +323,11 @@ spec:
                     "Effect": "Allow",
                     "Action": ["s3:GetObject", "s3:PutObject"],
                     "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/policy/image-ingest/*"]
+                  },
+                  {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject", "s3:PutObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/policy/request-limits/*"]
                   },
                   {
                     "Effect": "Allow",

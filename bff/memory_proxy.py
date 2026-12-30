@@ -39,6 +39,7 @@ import httpx
 from starlette.responses import StreamingResponse
 
 from bff.config import Settings
+from bff.forwarded_body import length_header
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ async def proxy_memory_request(
     method: str,
     path_suffix: str,
     query_string: str,
-    raw_body: bytes | AsyncIterator[bytes],
+    raw_body: bytes | AsyncIterator[bytes] | None,
     content_type: str | None,
     minted_token: str,
     settings: Settings,
@@ -110,14 +111,7 @@ async def proxy_memory_request(
         headers["Content-Type"] = content_type
     if session_id is not None and session_id.strip():
         headers["X-Session-Id"] = session_id.strip()
-    if (
-        content_length is not None
-        and content_length.isascii()
-        and content_length.isdigit()
-    ):
-        # A streamed body whose length the caller declared: say so upstream, so
-        # the hop is not re-framed as chunked. Bytes callers never pass it.
-        headers["Content-Length"] = content_length
+    headers.update(length_header(content_length))
     request = http_client.build_request(
         method,
         url,
