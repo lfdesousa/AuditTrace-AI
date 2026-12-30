@@ -97,6 +97,16 @@ def _reset_bff_state():
     refusal_record.reset_rate_state_for_tests()
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """The BFF's own mark, registered here: the repo's pytest options are a frozen
+    golden (tests/test_ci_make_test_parity.py)."""
+    config.addinivalue_line(
+        "markers",
+        "limit_fetch: a BFF test that drives the real request-limits fetch in the "
+        "lifespan (every other BFF test runs on the built-in limits).",
+    )
+
+
 @pytest.fixture(autouse=True)
 def _built_in_limits(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch

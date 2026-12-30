@@ -190,23 +190,30 @@ class BodyLimitMiddleware:
 
         async def bounded_receive() -> dict[str, Any]:
             nonlocal received, body_done, holds_place
-            if body_done or answered:
-                # the body is in, or the answer is already on its way: only the
-                # disconnect is still to come, and that may take as long as it likes
+            if body_done:
+                # the body is in: only the disconnect is still to come, and that may
+                # take as long as it likes
                 message: dict[str, Any] = await receive()
                 return message
-            try:
-                async with asyncio.timeout_at(min(loop.time() + idle, total_deadline)):
-                    message = await receive()
-            except TimeoutError:
-                scope[REFUSED] = TIMED_OUT
-                logger.warning(
-                    "request.refused code=request_body_timeout status=408 path=%s "
-                    "received=%d",
-                    path,
-                    received,
-                )
-                raise RequestBodyRefusedError from None
+            if answered:
+                # the answer is on its way: no deadline (a stream waits here for the
+                # disconnect), but the ceiling below still bounds what is carried
+                message = await receive()
+            else:
+                try:
+                    async with asyncio.timeout_at(
+                        min(loop.time() + idle, total_deadline)
+                    ):
+                        message = await receive()
+                except TimeoutError:
+                    scope[REFUSED] = TIMED_OUT
+                    logger.warning(
+                        "request.refused code=request_body_timeout status=408 "
+                        "path=%s received=%d",
+                        path,
+                        received,
+                    )
+                    raise RequestBodyRefusedError from None
             more = message["type"] == "http.request" and message.get("more_body", False)
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
