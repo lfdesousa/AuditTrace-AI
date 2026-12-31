@@ -53,6 +53,10 @@ RULED = {
     "image_max_parts": 1_000,
     "image_request_places": 4,
     "image_body_timeout_seconds": 300,
+    "model_catalogue_max_bytes": 65536,
+    "model_catalogue_refresh_seconds": 60,
+    "model_catalogue_max_stale_seconds": 3600,
+    "model_catalogue_cold_wait_seconds": 5,
 }
 DOCUMENT = {"version": 1, **RULED}
 #: The most a field may be set to (ADDENDUM-6 section 9): a byte ceiling or a count is not
@@ -76,6 +80,10 @@ MOST = {
     "image_max_parts": 1_000,
     "image_request_places": 4,
     "image_body_timeout_seconds": 3600,
+    "model_catalogue_max_bytes": 65536,
+    "model_catalogue_refresh_seconds": 3600,
+    "model_catalogue_max_stale_seconds": 3600,
+    "model_catalogue_cold_wait_seconds": 60,
 }
 #: The five image settings that stay, as the SOURCE of five built-in defaults (ADDENDUM-6 B3).
 DEFAULT_SOURCES = {
@@ -207,6 +215,11 @@ INVALID: dict[str, Any] = {
         "console_files_max_body_bytes": 1001,
     },
     "parts_below_files": {**DOCUMENT, "image_max_parts": 19},
+    "catalogue_refresh_above_stale": {
+        **DOCUMENT,
+        "model_catalogue_refresh_seconds": 101,
+        "model_catalogue_max_stale_seconds": 100,
+    },
     # nothing above what was measured
     **{
         f"one_above_the_most_{name}": {**DOCUMENT, name: MOST[name] + 1}
@@ -259,6 +272,10 @@ CONTROLS = {
     },
     "discard_at_request": {"console_discard_max_bytes": 51_048_576},
     "parts_at_files": {"image_max_parts": 20},
+    "catalogue_refresh_at_stale": {
+        "model_catalogue_refresh_seconds": 100,
+        "model_catalogue_max_stale_seconds": 100,
+    },
     "deadlines_raised": {
         "body_idle_timeout_seconds": 3600,
         "body_total_timeout_seconds": 7200,

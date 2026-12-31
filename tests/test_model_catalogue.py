@@ -25,7 +25,7 @@ from audittrace.services.model_catalogue.schema import (
 )
 from audittrace.services.runtime_config import store
 from audittrace.services.runtime_config.errors import SchemaError
-from tests._web_search_rig import FakePolicyObject
+from tests._model_catalogue_rig import CatalogueObject, forget_limits
 
 WAIT = 30  # a hang guard only, never asserted on
 
@@ -53,7 +53,7 @@ class Clock:
         return self.now
 
 
-class HangingObject(FakePolicyObject):
+class HangingObject(CatalogueObject):
     """A store whose next checks block on ``release`` (never on a clock)."""
 
     def __init__(self, data: bytes | BaseException | None) -> None:
@@ -63,7 +63,7 @@ class HangingObject(FakePolicyObject):
         self.release = threading.Event()
 
     def stat_object(self, key: str) -> str | None:
-        if self.hang:
+        if self.hang and key == catalogue_module.BUCKET_KEY:
             self.entered.set()
             assert self.release.wait(WAIT), "the test never released the store"
         return super().stat_object(key)
@@ -74,15 +74,16 @@ def harness(
     monkeypatch: pytest.MonkeyPatch,
     data: bytes | BaseException | None,
     seed: tuple[str, ...] = ("seeded",),
-    **kwargs: Any,
 ) -> Iterator[tuple[Any, HangingObject, Clock]]:
     fake = HangingObject(data)
     clock = Clock()
     monkeypatch.setattr(store, "stat_object", fake.stat_object)
     monkeypatch.setattr(store, "read_object", fake.read_object)
     monkeypatch.setattr(catalogue_module, "clock", clock)
-    built = catalogue_module.new_catalogue(lambda: seed_catalogue(seed), **kwargs)
+    built = catalogue_module.new_catalogue(lambda: seed_catalogue(seed))
+    forget_limits()
     with contextlib.ExitStack() as stack:
+        stack.callback(forget_limits)
         stack.callback(fake.release.set)  # a hung thread never outlives the test
         yield built, fake, clock
 
@@ -234,13 +235,10 @@ class TestTheSchema:
         assert seed_catalogue(()) is None
 
     def test_the_design_values(self) -> None:
-        assert (
-            catalogue_module.BUCKET_KEY,
-            catalogue_module.MAX_BYTES,
-            catalogue_module.REFRESH_S,
-            catalogue_module.MAX_STALE_S,
-            catalogue_module.COLD_WAIT_S,
-        ) == ("policy/models/catalogue.json", 65536, 60, 3600, 5)
+        assert catalogue_module.BUCKET_KEY == "policy/models/catalogue.json"
+        assert not {"MAX_BYTES", "REFRESH_S", "MAX_STALE_S", "COLD_WAIT_S"} & set(
+            vars(catalogue_module)
+        ), "the four limits are request-limits policy fields, not constants"
         assert catalogue_module.CATALOGUE.reader.key == catalogue_module.BUCKET_KEY
 
 
@@ -463,7 +461,13 @@ async def test_a_leaving_caller_does_not_cancel_the_shared_refresh(
 async def test_a_cold_caller_waits_a_bounded_time_then_gets_the_cold_start_seed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    with harness(monkeypatch, DOC, cold_wait_s=0) as (cat, fake, _clock):
+    async def no_wait(tasks: Any, timeout: float | None = None) -> Any:
+        if timeout is None:
+            return await asyncio.wait(tasks)
+        return set(), set(tasks)
+
+    with harness(monkeypatch, DOC) as (cat, fake, _clock):
+        monkeypatch.setattr(catalogue_module, "wait", no_wait)
         fake.hang = True
         state = await asyncio.wait_for(cat.view(), WAIT)
         assert (state.source, ids_of(state)) == ("seed_cold_start", ["seeded"])

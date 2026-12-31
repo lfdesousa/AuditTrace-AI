@@ -17,6 +17,7 @@ from audittrace.identity import UserContext
 from audittrace.integrity import verify_content_hash
 from audittrace.routes import model_catalogue as route_module
 from audittrace.services.model_catalogue import catalogue as catalogue_module
+from audittrace.services.request_limits.value import DEFAULTS
 from audittrace.services.runtime_config import store
 from tests._evidence_rig import all_rows, bearer, identity
 from tests._model_catalogue_rig import DOC, catalogue_on, settings_env
@@ -437,11 +438,11 @@ def test_a_valid_document_over_the_size_limit_is_400(
 ) -> None:
     client, writes = world
     if shape == "padded":
-        body = canonical(NEW) + b" " * catalogue_module.MAX_BYTES
+        body = canonical(NEW) + b" " * DEFAULTS.model_catalogue_max_bytes
     else:
         document = _wide_document()
         body = json.dumps(document, ensure_ascii=False).encode()
-        assert len(body) < catalogue_module.MAX_BYTES < len(canonical(document))
+        assert len(body) < DEFAULTS.model_catalogue_max_bytes < len(canonical(document))
         catalogue_module.SCHEMA.parse(document)  # the size is its only fault
     response = put(client, body)
     assert response.status_code == 400

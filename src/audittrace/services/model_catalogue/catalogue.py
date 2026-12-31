@@ -2,17 +2,23 @@
 
 Rules (ADDENDUM-3 section 2 and spec-gate r2 B1/S1):
 
-* ONE task owned by the application lifespan checks the store every ``REFRESH_S``, with or
-  without traffic (:meth:`ModelCatalogue.running`). Requests only read the held state.
+* ONE task owned by the application lifespan checks the store every
+  ``model_catalogue_refresh_seconds``, with or without traffic
+  (:meth:`ModelCatalogue.running`). Requests only read the held state.
 * A store that cannot be reached, or hangs, never changes what is offered: the last state
-  in force (document or seed) is kept. The stale limit ``MAX_STALE_S`` counts only while
+  in force (document or seed) is kept. The stale limit
+  ``model_catalogue_max_stale_seconds`` counts only while
   checks fail or hang, so a healthy store never leads to "unavailable" through age.
 * Before the first successful check the seed is in force (``seed_cold_start``), with no
   limit. A document that was READ and is not valid is unavailable, also with a seed.
-* Only a request that finds nothing held waits, at most ``COLD_WAIT_S``, for the ONE
-  shared check. A caller that leaves never cancels it.
+* Only a request that finds nothing held waits, at most
+  ``model_catalogue_cold_wait_seconds``, for the ONE shared check. A caller that leaves never cancels it.
 * A successful admin write updates the held state of this replica before it is answered
   (:meth:`ModelCatalogue.apply_written`); a check that began before the write is dropped.
+
+The refresh interval, the stale limit, the cold-start wait and the size cap of a write are
+fields of the request-limits runtime policy (:mod:`audittrace.services.request_limits`).
+Each check reads that policy first, so a change applies from the next cycle.
 
 The reader is not changed: this layer asks it on every tick (``refresh_s=0``) and reads
 its outcome as "the check succeeded" or "the check failed".
@@ -35,6 +41,8 @@ from audittrace.services.model_catalogue.schema import (
     Catalogue,
     seed_catalogue,
 )
+from audittrace.services.request_limits import policy as request_limits
+from audittrace.services.request_limits.schema import BOUNDS
 from audittrace.services.runtime_config import outcomes
 from audittrace.services.runtime_config.reader import RuntimeConfigReader
 from audittrace.services.runtime_config.snapshot import ConfigSnapshot
@@ -42,10 +50,9 @@ from audittrace.services.runtime_config.snapshot import ConfigSnapshot
 logger = logging.getLogger(__name__)
 
 BUCKET_KEY = "policy/models/catalogue.json"
-MAX_BYTES = 65536
-REFRESH_S = 60
-MAX_STALE_S = 3600
-COLD_WAIT_S = 5
+#: The most a stored document may be: the upper bound of the policy's write cap. The reader
+#: keeps it, so lowering the cap never takes a document already in force out of service.
+READ_MAX_BYTES = BOUNDS["model_catalogue_max_bytes"][1]
 
 SOURCE_OBJECT = "object"
 SOURCE_SEED = "seed"
@@ -55,6 +62,7 @@ SOURCE_NONE = "none"
 #: Module seams: a test replaces them instead of waiting.
 clock: Callable[[], float] = time.monotonic
 sleep = asyncio.sleep
+wait = asyncio.wait
 
 _TASK_NAME = "model-catalogue-refresh"
 
@@ -94,12 +102,9 @@ class ModelCatalogue:
         self,
         reader: RuntimeConfigReader[Catalogue],
         seed: Callable[[], Catalogue | None],
-        *,
-        cold_wait_s: float = COLD_WAIT_S,
     ) -> None:
         self.reader = reader
         self._seed = seed
-        self.cold_wait_s = cold_wait_s
         self._generation = 0
         self.reset()
 
@@ -136,6 +141,10 @@ class ModelCatalogue:
 
     async def _check_once(self) -> None:
         generation = self._generation
+        try:
+            await request_limits.current()  # this cycle's limits
+        except Exception:  # noqa: BLE001 - the last limits in force stay
+            logger.exception("request limits policy read failed unexpectedly")
         try:
             snapshot = await self.reader.current()
         except Exception:  # noqa: BLE001 - a defect must not end the refresh loop
@@ -179,7 +188,8 @@ class ModelCatalogue:
     async def view(self) -> CatalogueState:
         """The state in force. Waits for the store only when nothing is held yet."""
         if self._held is None:
-            await asyncio.wait({self._start_check()}, timeout=self.cold_wait_s)
+            cold_wait = request_limits.in_force().model_catalogue_cold_wait_seconds
+            await wait({self._start_check()}, timeout=cold_wait)
         held = self._held
         if held is None:
             logger.warning("model catalogue not read yet; the process-start rule holds")
@@ -189,16 +199,17 @@ class ModelCatalogue:
         return held
 
     def _expired(self) -> bool:
+        limits = request_limits.in_force()
         flight = self._flight
         hanging = (
             flight is not None
             and not flight.done()
-            and clock() - self._flight_at > self.cold_wait_s
+            and clock() - self._flight_at > limits.model_catalogue_cold_wait_seconds
         )
         return (
             (self._failed or hanging)
             and self._ok_at is not None
-            and clock() - self._ok_at > MAX_STALE_S
+            and clock() - self._ok_at > limits.model_catalogue_max_stale_seconds
         )
 
     def dialect_of(self, model: str) -> str | None:
@@ -235,7 +246,7 @@ class ModelCatalogue:
     async def _refresh_forever(self) -> None:
         while True:
             await self.check()
-            await sleep(REFRESH_S)
+            await sleep(request_limits.in_force().model_catalogue_refresh_seconds)
 
     async def _stop(self, loop_task: asyncio.Task[None]) -> None:
         tasks = {loop_task}
@@ -247,7 +258,7 @@ class ModelCatalogue:
 
     @contextlib.asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
-        """Refresh every ``REFRESH_S`` for the life of the application."""
+        """Refresh at the policy's interval for the life of the application."""
         async with contextlib.AsyncExitStack() as stack:
             loop_task = asyncio.create_task(
                 self._refresh_forever(), name=f"{_TASK_NAME}-loop"
@@ -256,13 +267,11 @@ class ModelCatalogue:
             yield
 
 
-def new_catalogue(
-    seed: Callable[[], Catalogue | None], **kwargs: float
-) -> ModelCatalogue:
+def new_catalogue(seed: Callable[[], Catalogue | None]) -> ModelCatalogue:
     reader: RuntimeConfigReader[Catalogue] = RuntimeConfigReader(
-        BUCKET_KEY, SCHEMA, max_bytes=MAX_BYTES, refresh_s=0, max_stale_s=0
+        BUCKET_KEY, SCHEMA, max_bytes=READ_MAX_BYTES, refresh_s=0, max_stale_s=0
     )
-    return ModelCatalogue(reader, seed, **kwargs)
+    return ModelCatalogue(reader, seed)
 
 
 def _settings_seed() -> Catalogue | None:

@@ -39,6 +39,12 @@ BOUNDS: dict[str, tuple[int, int]] = {
     "image_max_parts": (1, 1_000),
     "image_request_places": (1, 4),
     "image_body_timeout_seconds": (1, 3600),
+    # The stale limit is not raised above the ruled 3600 s: the policy itself is read from
+    # the same store, and an unreadable policy never lifts a number.
+    "model_catalogue_max_bytes": (1, 65_536),
+    "model_catalogue_refresh_seconds": (1, 3600),
+    "model_catalogue_max_stale_seconds": (1, 3600),
+    "model_catalogue_cold_wait_seconds": (1, 60),
 }
 
 
@@ -60,6 +66,7 @@ class Reason(enum.Enum):
     IMAGE_PER_USER_ABOVE_PLACES = enum.auto()
     DISCARD_BELOW_REQUEST = enum.auto()
     PARTS_BELOW_FILES = enum.auto()
+    CATALOGUE_REFRESH_ABOVE_STALE = enum.auto()
 
 
 #: The reasons about ONE field: their sentence is a template over ``name``/``least``/``most``.
@@ -102,6 +109,9 @@ _SENTENCES: dict[Reason, str] = {
         "console_discard_max_bytes is below image_request_max_bytes"
     ),
     Reason.PARTS_BELOW_FILES: "image_max_parts is below image_max_files",
+    Reason.CATALOGUE_REFRESH_ABOVE_STALE: (
+        "model_catalogue_refresh_seconds is above model_catalogue_max_stale_seconds"
+    ),
 }
 
 
@@ -158,6 +168,8 @@ def _rules(v: RequestLimits) -> None:
         _fail(Reason.DISCARD_BELOW_REQUEST)
     if v.image_max_parts < v.image_max_files:
         _fail(Reason.PARTS_BELOW_FILES)
+    if v.model_catalogue_refresh_seconds > v.model_catalogue_max_stale_seconds:
+        _fail(Reason.CATALOGUE_REFRESH_ABOVE_STALE)
 
 
 class RequestLimitsSchema(ConfigSchema[RequestLimits]):

@@ -91,6 +91,13 @@ CROSS: dict[str, tuple[dict[str, int], str]] = {
         {"image_max_parts": 19},
         "image_max_parts is below image_max_files",
     ),
+    "catalogue_refresh_above_stale": (
+        {
+            "model_catalogue_refresh_seconds": 101,
+            "model_catalogue_max_stale_seconds": 100,
+        },
+        "model_catalogue_refresh_seconds is above model_catalogue_max_stale_seconds",
+    ),
 }
 
 

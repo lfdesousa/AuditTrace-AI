@@ -39,6 +39,7 @@ from audittrace.services.model_catalogue.schema import (
     Catalogue,
     UpstreamNotSupportedError,
 )
+from audittrace.services.request_limits import policy as request_limits
 from audittrace.services.runtime_config import store
 from audittrace.services.runtime_config.errors import SchemaError
 
@@ -156,26 +157,26 @@ def _requested(sha: str) -> dict[str, Any]:
     return {"version": _RECORD_VERSION, "kind": _KIND, "requested": {"sha256": sha}}
 
 
-async def _bounded_body(request: Request) -> bytes:
-    """At most ``MAX_BYTES + 1`` of the request body: enough to tell "too large"."""
+async def _bounded_body(request: Request, max_bytes: int) -> bytes:
+    """At most ``max_bytes + 1`` of the request body: enough to tell "too large"."""
     data = bytearray()
     async for chunk in request.stream():
         data += chunk
-        if len(data) > catalogue_module.MAX_BYTES:
+        if len(data) > max_bytes:
             break
     return bytes(data)
 
 
-def _candidate(raw: bytes) -> tuple[Any, bytes, Catalogue]:
+def _candidate(raw: bytes, max_bytes: int) -> tuple[Any, bytes, Catalogue]:
     """``(document, canonical bytes, catalogue)`` of a request body, or ``SchemaError``."""
-    if len(raw) > catalogue_module.MAX_BYTES:
+    if len(raw) > max_bytes:
         raise SchemaError("too large")
     try:
         document: Any = json.loads(raw.decode("utf-8"))
         data = _canonical(document).encode("utf-8")
     except (ValueError, RecursionError) as exc:
         raise SchemaError("not a JSON document") from exc
-    if len(data) > catalogue_module.MAX_BYTES:
+    if len(data) > max_bytes:
         raise SchemaError("too large")
     return document, data, SCHEMA.parse(document)
 
@@ -220,9 +221,11 @@ async def put_model_catalogue(
     started = time.perf_counter()
     with contextlib.ExitStack() as scope:
         scope.enter_context(bound_message_id(None))
-        raw = await _bounded_body(request)
+        # the cap of the request-limits policy, read for every write
+        max_bytes = (await request_limits.current()).limits.model_catalogue_max_bytes
+        raw = await _bounded_body(request, max_bytes)
         try:
-            document, data, catalogue = _candidate(raw)
+            document, data, catalogue = _candidate(raw, max_bytes)
         except UpstreamNotSupportedError:
             sha = hashlib.sha256(raw).hexdigest()
             await _row(

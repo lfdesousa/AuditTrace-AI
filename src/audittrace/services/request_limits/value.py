@@ -1,6 +1,6 @@
 """The request limits: every size ceiling, deadline and in-flight number of this chain.
 
-One value for the memory server and for the BFF (which fetches it). The defaults are the
+One value for the memory server and for the BFF (which fetches its share of it). The defaults are the
 ruled numbers; they apply until an administrator stores a policy (IR-1 ADDENDUM-5).
 """
 
@@ -36,6 +36,12 @@ class RequestLimits:
     image_max_parts: int = 1_000
     image_request_places: int = 4
     image_body_timeout_seconds: int = 300
+    # the model catalogue: the size of a written document, how often it is read again,
+    # how long a failing store may be served from, how long a first request waits
+    model_catalogue_max_bytes: int = 65_536
+    model_catalogue_refresh_seconds: int = 60
+    model_catalogue_max_stale_seconds: int = 3600
+    model_catalogue_cold_wait_seconds: int = 5
 
 
 DEFAULTS = RequestLimits()
