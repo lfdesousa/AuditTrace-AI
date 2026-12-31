@@ -396,6 +396,25 @@ def test_the_bounded_client_is_built_once_per_timeout(
     assert other is not one
 
 
+@pytest.mark.parametrize("backend", list(BACKENDS))
+def test_the_bounded_client_has_the_timeout_on_connect_and_read(
+    backend: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env, url_name, _ = BACKENDS[backend]
+    with settings_env(monkeypatch, **env, **{url_name: "http://127.0.0.1:1"}):
+        with store.bounded(7):
+            client = store._provider()._client
+    if backend == "minio":
+        pool = client._http.connection_pool_kw
+        got = (pool["timeout"].connect_timeout, pool["timeout"].read_timeout)
+        attempts = 1 if pool["retries"].total is False else 2
+    else:
+        config = client.meta.config
+        got = (config.connect_timeout, config.read_timeout)
+        attempts = config.retries["total_max_attempts"]
+    assert (got, attempts) == ((7, 7), 1)
+
+
 def test_no_bound_is_left_behind_after_an_error() -> None:
     with contextlib.suppress(RuntimeError), store.bounded(1):
         raise RuntimeError("x")
