@@ -66,7 +66,7 @@ class Reason(enum.Enum):
     IMAGE_PER_USER_ABOVE_PLACES = enum.auto()
     DISCARD_BELOW_REQUEST = enum.auto()
     PARTS_BELOW_FILES = enum.auto()
-    CATALOGUE_STALE_BELOW_TWO_REFRESHES = enum.auto()
+    CATALOGUE_STALE_BELOW_THREE_REFRESHES = enum.auto()
 
 
 #: The reasons about ONE field: their sentence is a template over ``name``/``least``/``most``.
@@ -109,8 +109,9 @@ _SENTENCES: dict[Reason, str] = {
         "console_discard_max_bytes is below image_request_max_bytes"
     ),
     Reason.PARTS_BELOW_FILES: "image_max_parts is below image_max_files",
-    Reason.CATALOGUE_STALE_BELOW_TWO_REFRESHES: (
-        "model_catalogue_max_stale_seconds is below twice model_catalogue_refresh_seconds"
+    Reason.CATALOGUE_STALE_BELOW_THREE_REFRESHES: (
+        "model_catalogue_max_stale_seconds is below three times "
+        "model_catalogue_refresh_seconds"
     ),
 }
 
@@ -168,9 +169,10 @@ def _rules(v: RequestLimits) -> None:
         _fail(Reason.DISCARD_BELOW_REQUEST)
     if v.image_max_parts < v.image_max_files:
         _fail(Reason.PARTS_BELOW_FILES)
-    # one failed catalogue check must never be enough to stop chat
-    if v.model_catalogue_max_stale_seconds < 2 * v.model_catalogue_refresh_seconds:
-        _fail(Reason.CATALOGUE_STALE_BELOW_TWO_REFRESHES)
+    # One failed catalogue check must never be enough to stop chat. A check ends within
+    # half a refresh: good check, sleep, failed check, sleep, next check is three at most.
+    if v.model_catalogue_max_stale_seconds < 3 * v.model_catalogue_refresh_seconds:
+        _fail(Reason.CATALOGUE_STALE_BELOW_THREE_REFRESHES)
 
 
 class RequestLimitsSchema(ConfigSchema[RequestLimits]):

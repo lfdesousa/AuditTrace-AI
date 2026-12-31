@@ -5,6 +5,11 @@ Rules (ADDENDUM-3 section 2 and spec-gate r2 B1/S1):
 * ONE task owned by the application lifespan checks the store every
   ``model_catalogue_refresh_seconds``, with or without traffic
   (:meth:`ModelCatalogue.running`). Requests only read the held state.
+* Every store read of a check ends within HALF that interval (operator, 2026-12-31): a
+  read that passes this deadline is abandoned and counts as failed. The client underneath
+  gives up too (:func:`audittrace.services.runtime_config.store.bounded`), so the
+  abandoned worker thread ends; its result is never used. The stale limit is at least
+  three intervals, so one failed check followed by a good one never reaches it.
 * A store that cannot be reached, or hangs, never changes what is offered: the last state
   in force (document or seed) is kept. The stale limit
   ``model_catalogue_max_stale_seconds`` counts only while
@@ -18,7 +23,7 @@ Rules (ADDENDUM-3 section 2 and spec-gate r2 B1/S1):
 
 The refresh interval, the stale limit, the cold-start wait and the size cap of a write are
 fields of the request-limits runtime policy (:mod:`audittrace.services.request_limits`).
-Each check reads that policy first, so a change applies from the next cycle.
+Each check reads that policy beside the catalogue, so a change applies from the next cycle.
 
 The reader is not changed: this layer asks it on every tick (``refresh_s=0``) and reads
 its outcome as "the check succeeded" or "the check failed".
@@ -31,9 +36,12 @@ import contextlib
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 
+from opentelemetry import trace
+
+from audittrace import telemetry
 from audittrace.config import get_settings
 from audittrace.services.model_catalogue.ids import MAX_ID_CHARS, is_text
 from audittrace.services.model_catalogue.schema import (
@@ -43,11 +51,13 @@ from audittrace.services.model_catalogue.schema import (
 )
 from audittrace.services.request_limits import policy as request_limits
 from audittrace.services.request_limits.schema import BOUNDS
-from audittrace.services.runtime_config import outcomes
+from audittrace.services.runtime_config import outcomes, store
 from audittrace.services.runtime_config.reader import RuntimeConfigReader
 from audittrace.services.runtime_config.snapshot import ConfigSnapshot
 
 logger = logging.getLogger(__name__)
+#: The check runs outside any request: its span gives its log lines a trace id.
+tracer = trace.get_tracer(__name__)
 
 BUCKET_KEY = "policy/models/catalogue.json"
 #: The most a stored document may be: the upper bound of the policy's write cap. The reader
@@ -63,6 +73,7 @@ SOURCE_NONE = "none"
 clock: Callable[[], float] = time.monotonic
 sleep = asyncio.sleep
 wait = asyncio.wait
+deadline = asyncio.timeout
 
 _TASK_NAME = "model-catalogue-refresh"
 
@@ -93,6 +104,46 @@ def shown_model(model: object) -> str:
         return ""
     text = model if isinstance(model, str) else json.dumps(model)
     return "".join(c if is_text(c) else "\ufffd" for c in text[:MAX_ID_CHARS])
+
+
+def _deadline_s() -> float:
+    """How long one store read may take: half the refresh interval in force."""
+    return request_limits.in_force().model_catalogue_refresh_seconds / 2
+
+
+async def _within_deadline[T](
+    read: Callable[[], Awaitable[T]], key: str, seconds: float
+) -> T:
+    """``read`` of the object ``key``, or ``TimeoutError`` once ``seconds`` have passed.
+
+    Each socket operation of the store gets half of it, so a silent store is reported by
+    the reader itself; the deadline covers what is left (a lock, several operations)."""
+    try:
+        with store.bounded(seconds / 2):
+            async with deadline(seconds):
+                return await read()
+    except TimeoutError:
+        logger.warning(
+            "model catalogue store read passed its deadline",
+            extra={
+                "config_key": key,
+                "deadline_s": seconds,
+                "trace_id": telemetry.current_trace_id_hex(),
+            },
+        )
+        raise
+
+
+async def _read_limits(seconds: float) -> None:
+    """This cycle's limits; when the read fails, the last limits in force stay."""
+    try:
+        await _within_deadline(
+            request_limits.current, request_limits.POLICY_KEY, seconds
+        )
+    except TimeoutError:
+        pass  # logged above
+    except Exception:  # noqa: BLE001 - a defect must not end the refresh loop
+        logger.exception("request limits policy read failed unexpectedly")
 
 
 class ModelCatalogue:
@@ -140,16 +191,31 @@ class ModelCatalogue:
         await asyncio.wait({self._start_check()})
 
     async def _check_once(self) -> None:
-        generation = self._generation
+        with tracer.start_as_current_span("model_catalogue.check"):
+            generation = self._generation
+            seconds = _deadline_s()
+            # side by side: a silent policy object never takes the catalogue's time
+            _, snapshot = await asyncio.gather(
+                _read_limits(seconds),
+                self._read(self.reader.current, seconds),
+            )
+            self._record(generation, snapshot)
+
+    async def _read(
+        self,
+        read: Callable[[], Awaitable[ConfigSnapshot[Catalogue]]],
+        seconds: float,
+    ) -> ConfigSnapshot[Catalogue]:
+        """One catalogue read under the deadline; late or broken is ``unreadable``."""
         try:
-            await request_limits.current()  # this cycle's limits
-        except Exception:  # noqa: BLE001 - the last limits in force stay
-            logger.exception("request limits policy read failed unexpectedly")
-        try:
-            snapshot = await self.reader.current()
+            return await _within_deadline(read, BUCKET_KEY, seconds)
+        except TimeoutError:
+            pass  # logged above
         except Exception:  # noqa: BLE001 - a defect must not end the refresh loop
             logger.exception("model catalogue check failed unexpectedly")
-            snapshot = ConfigSnapshot[Catalogue](outcomes.UNREADABLE, None, None, None)
+        return ConfigSnapshot[Catalogue](outcomes.UNREADABLE, None, None, None)
+
+    def _record(self, generation: int, snapshot: ConfigSnapshot[Catalogue]) -> None:
         if generation != self._generation:
             return  # an admin write happened while checking: its state is newer
         failed = (
@@ -182,9 +248,10 @@ class ModelCatalogue:
     async def stored(self, *, seeded: bool) -> CatalogueState:
         """What the STORE holds now, for the audit row of a write (operator, 2026-12-30:
         fresh read on every admin policy PUT). Never the held state, which is not changed:
-        a store that does not answer gives ``unreadable`` and no hash. ``seeded`` False
+        a store that does not answer gives ``unreadable`` and no hash, after the check's
+        deadline at most (a wait behind a running check included). ``seeded`` False
         (switched off): no seed stands in for a missing object."""
-        snapshot = await self.reader.stored()
+        snapshot = await self._read(self.reader.stored, _deadline_s())
         if snapshot.outcome == outcomes.STALE:  # the reader's word for a long outage
             snapshot = ConfigSnapshot[Catalogue](outcomes.UNREADABLE, None, None, None)
         state = self._state_of(snapshot)

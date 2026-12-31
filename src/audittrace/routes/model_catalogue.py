@@ -217,8 +217,8 @@ async def put_model_catalogue(
     ``model_catalogue_not_recorded`` (nothing applied) or
     ``model_catalogue_store_failed``. The ``policy_change`` row is written BEFORE the
     object and records the request. Its ``old`` and ``previous_sha256`` are read from the
-    store for this call, switched off too: null when nothing is stored or the store does
-    not answer."""
+    store for this call, switched off too: null when nothing is stored, the stored object
+    is too large, or the store does not answer within half the refresh interval."""
     _require_admin(request, user)
     started = time.perf_counter()
     with contextlib.ExitStack() as scope:

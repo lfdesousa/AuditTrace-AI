@@ -232,40 +232,12 @@ def register_default_dependencies(settings: Settings | None = None) -> None:
     _register_memory_services(settings, pg_factory)
 
 
-def _create_object_storage_provider(settings: Settings) -> object:
-    """Create the object-storage provider for episodic + procedural layers.
-
-    Reads ``settings.object_storage_backend`` to dispatch to:
-
-    - **MinIO** (default): ``settings.minio_*`` fields. ``minio_secret_key``
-      MUST be non-empty (no filesystem fallback —
-      ``feedback_storage_always_s3``, 2026-05-03).
-    - **AWS S3**: ``settings.aws_region`` + ``aws_bucket`` required;
-      ``aws_use_irsa=True`` (default) means boto3 picks up
-      ``AWS_ROLE_ARN`` + ``AWS_WEB_IDENTITY_TOKEN_FILE`` from the EKS
-      pod-identity webhook (no key plumbing).
-
-    Wraps the resulting provider in
-    :class:`QuarantineDenyingObjectStorageClient` (ADR-048 PR-B2) which
-    refuses ``get_object`` calls whose key starts with ``quarantine/``.
-    Application-layer half of the trust-boundary enforcement; the
-    AWS-IAM / MinIO-IAM bucket-policy layer is the second half (PR-B7
-    precedent).
-
-    Raises :class:`RuntimeError` on misconfiguration. Startup-time
-    failure is intentional — silent degradation would let a misrouted
-    request hit anonymous storage.
-    """
+def object_storage_config(settings: Settings) -> Any:
+    """The ``ObjectStorageConfig`` of the settings. Raises :class:`RuntimeError` on
+    misconfiguration (fail closed: no fallback backend)."""
     from urllib.parse import urlparse  # noqa: E402
 
-    from audittrace_object_storage import (  # noqa: E402
-        ObjectStorageConfig,
-        create_provider,
-    )
-
-    from audittrace.services.quarantine_denying_provider import (  # noqa: E402
-        QuarantineDenyingObjectStorageClient,
-    )
+    from audittrace_object_storage import ObjectStorageConfig  # noqa: E402
 
     backend = settings.object_storage_backend.lower()
 
@@ -320,6 +292,41 @@ def _create_object_storage_provider(settings: Settings) -> object:
             f"unknown AUDITTRACE_OBJECT_STORAGE_BACKEND={backend!r}; "
             "expected 'minio' or 'aws'."
         )
+    return config
+
+
+def _create_object_storage_provider(settings: Settings) -> object:
+    """Create the object-storage provider for episodic + procedural layers.
+
+    Reads ``settings.object_storage_backend`` to dispatch to:
+
+    - **MinIO** (default): ``settings.minio_*`` fields. ``minio_secret_key``
+      MUST be non-empty (no filesystem fallback —
+      ``feedback_storage_always_s3``, 2026-05-03).
+    - **AWS S3**: ``settings.aws_region`` + ``aws_bucket`` required;
+      ``aws_use_irsa=True`` (default) means boto3 picks up
+      ``AWS_ROLE_ARN`` + ``AWS_WEB_IDENTITY_TOKEN_FILE`` from the EKS
+      pod-identity webhook (no key plumbing).
+
+    Wraps the resulting provider in
+    :class:`QuarantineDenyingObjectStorageClient` (ADR-048 PR-B2) which
+    refuses ``get_object`` calls whose key starts with ``quarantine/``.
+    Application-layer half of the trust-boundary enforcement; the
+    AWS-IAM / MinIO-IAM bucket-policy layer is the second half (PR-B7
+    precedent).
+
+    Raises :class:`RuntimeError` on misconfiguration. Startup-time
+    failure is intentional — silent degradation would let a misrouted
+    request hit anonymous storage.
+    """
+    from audittrace_object_storage import create_provider  # noqa: E402
+
+    from audittrace.services.quarantine_denying_provider import (  # noqa: E402
+        QuarantineDenyingObjectStorageClient,
+    )
+
+    config = object_storage_config(settings)
+    backend = config.backend
 
     try:
         inner = create_provider(config)

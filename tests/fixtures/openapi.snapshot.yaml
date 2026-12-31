@@ -6923,9 +6923,9 @@ paths:
 
         object and records the request. Its ``old`` and ``previous_sha256`` are read from the
 
-        store for this call, switched off too: null when nothing is stored or the store does
+        store for this call, switched off too: null when nothing is stored, the stored object
 
-        not answer.'
+        is too large, or the store does not answer within half the refresh interval.'
       operationId: put_model_catalogue_system_models_catalogue_put
       responses:
         '200':
