@@ -663,7 +663,10 @@
         "memory:decisions:write",
         "memory:skills:write",
         "audittrace:admin",
-        "audittrace:assessment:ingest"
+        "audittrace:assessment:ingest",
+        "memory:corpus:decisions:read",
+        "memory:corpus:skills:read",
+        "memory:corpus:semantic:read"
       ],
       "protocolMappers": [
         {
