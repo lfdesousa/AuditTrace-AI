@@ -891,3 +891,21 @@ that is stale, unsafe or incomplete. Called from templates/web-search/ (every re
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+I3 model catalogue: values that contradict each other fail the render, each naming its fix.
+*/}}
+{{- define "audittrace.modelCatalogue.validate" -}}
+{{- $c := .Values.memoryServer.modelCatalogue -}}
+{{- if and .Values.console.librechat.modelsFetch (not $c.enabled) -}}
+{{- fail "console.librechat.modelsFetch=true needs memoryServer.modelCatalogue.enabled=true: otherwise the console lists every model of the provider" -}}
+{{- end -}}
+{{- if $c.enabled -}}
+{{- if not $c.seed -}}
+{{- fail "memoryServer.modelCatalogue.enabled=true needs a non-empty memoryServer.modelCatalogue.seed (first id = default): without an object every chat would be refused" -}}
+{{- end -}}
+{{- if and (ne (include "audittrace.objectStorageBackend" .) "minio") (not .Values.webSearch.enabled) (not $c.policyPrefixGranted) -}}
+{{- fail "memoryServer.modelCatalogue.enabled=true on an external object store needs memoryServer.modelCatalogue.policyPrefixGranted=true once GET and PUT on policy/* are granted to the memory server there" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
