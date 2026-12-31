@@ -138,7 +138,8 @@ class InteractionRecord(Base):
     # ``image_gen`` (IMAGES-AUDITED) is every call of ``POST /v1/images/generations``,
     # successful or refused, written by ``routes/images.py``. ``web_search`` (B6) is every
     # call of ``POST /v1/web/search``; ``policy_change`` (B6) is every write of the web-search
-    # read policy, both written by ``routes/web_search*.py``.
+    # read policy, both written by ``routes/web_search*.py``. ``image_ingest`` (IR-1) is
+    # one row per file at intake and one per image verdict.
     # Pinned by ``tests/test_memory_routes.py::TestEventClassValues``.
     event_class: Mapped[str | None] = mapped_column(
         String(16), nullable=True, index=True
@@ -1468,3 +1469,85 @@ class ConsoleAclEntry(Base):
             postgresql_nulls_not_distinct=True,
         ),
     )
+
+
+class ImageItem(Base):
+    """The manifest of one image (IR-1). Forced row-level security on PostgreSQL:
+    read own or corpus rows, insert and update own rows only. No client file name."""
+
+    __tablename__ = "image_items"
+    __table_args__ = (
+        CheckConstraint("tier IN ('private', 'corpus')", name="ck_image_items_tier"),
+        CheckConstraint(
+            "sources_outcome IN ('valid', 'missing', 'unreadable', 'invalid_json', "
+            "'invalid_schema', 'too_large', 'stale')",
+            name="ck_image_items_sources_outcome",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    tier: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="private", server_default="private"
+    )
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    refusal_code: Mapped[str | None] = mapped_column(String(64))
+    source_uri: Mapped[str | None] = mapped_column(String(1024))
+    source_name: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="builtin-s3", server_default="builtin-s3"
+    )
+    sources_outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    sources_sha256: Mapped[str | None] = mapped_column(CHAR(64))
+    sources_etag: Mapped[str | None] = mapped_column(String(128))
+    sources_served_from_cache: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    policy_sha256: Mapped[str | None] = mapped_column(CHAR(64))
+    sha256_original: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    sha256_clean: Mapped[str | None] = mapped_column(CHAR(64))
+    sha256_thumbnail: Mapped[str | None] = mapped_column(CHAR(64))
+    phash: Mapped[str | None] = mapped_column(CHAR(16))
+    detected_format: Mapped[str | None] = mapped_column(String(16))
+    clean_format: Mapped[str | None] = mapped_column(String(16))
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    bytes_original: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    bytes_clean: Mapped[int | None] = mapped_column(BigInteger)
+    warnings: Mapped[str | None] = mapped_column(Text)
+    trace_id: Mapped[str | None] = mapped_column(String(64))
+    created_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    modified_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    deleted_at_ms: Mapped[int | None] = mapped_column(BigInteger)
+    deleted_by_user_id: Mapped[str | None] = mapped_column(String(36))
+    rights_expires_at_ms: Mapped[int | None] = mapped_column(BigInteger)
+    indexed_at_ms: Mapped[int | None] = mapped_column(BigInteger)
+    index_attempts: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    index_failed_at_ms: Mapped[int | None] = mapped_column(BigInteger)
+    index_failure_code: Mapped[str | None] = mapped_column(String(64))
+
+
+class ImageScanTracking(Base):
+    """Which user a pending image scan belongs to. No row-level security (the verdict
+    consumer reads the owner here before it can bind one); never served by a route."""
+
+    __tablename__ = "image_scan_tracking"
+    __table_args__ = (
+        Index(
+            "ix_image_scan_tracking_open",
+            "created_at_ms",
+            postgresql_where=text("settled_at_ms IS NULL"),
+            sqlite_where=text("settled_at_ms IS NULL"),
+        ),
+    )
+
+    scan_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("image_items.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    owner_user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    published_at_ms: Mapped[int | None] = mapped_column(BigInteger)
+    settled_at_ms: Mapped[int | None] = mapped_column(BigInteger)

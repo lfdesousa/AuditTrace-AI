@@ -778,6 +778,7 @@ async def _index_pdf_objects(
                 obj["key"],
                 exc,
                 code,
+                exc_info=exc,
                 extra={"file": obj["key"], "reason": code},
             )
             warnings.append({"code": code, "page": None})
@@ -803,7 +804,9 @@ async def _index_pdf_objects(
                 ltv_data=ltv_data_doc,
                 chunks_written=chunks_written_doc,
                 ok=False,
-                error=str(exc) or code,
+                # The closed code only: ``?details=true`` answers this field,
+                # and the exception's text (SQL, host names) stays in the log.
+                error=code,
                 details_log=details_log,
                 caller_can_write_shared=caller_can_write_shared,
             )

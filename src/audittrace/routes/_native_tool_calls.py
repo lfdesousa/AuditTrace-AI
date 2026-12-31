@@ -25,6 +25,7 @@ from typing import Any
 
 from opentelemetry import metrics
 
+from audittrace.config import get_settings
 from audittrace.routes._native_tool_grammar import (
     DIALECT_APERTUS as DIALECT_APERTUS,
 )
@@ -39,6 +40,7 @@ from audittrace.routes._native_tool_grammar import (
 from audittrace.routes._native_tool_grammar import (
     parse_native_tool_calls as parse_native_tool_calls,
 )
+from audittrace.services.model_catalogue.catalogue import CATALOGUE
 
 NOTICE_CODE = "AT-TOOLCALL-UNREADABLE"
 # English only, by design: the console translates it when it draws the message,
@@ -82,11 +84,14 @@ def count_outcome(dialect: str, outcome: str) -> None:
 def tool_call_dialect_for(model: str) -> str | None:
     """The dialect of *model*; ``None`` means off.
 
-    Always ``None`` today: the runtime model catalogue that will carry the
-    ``tool_call_dialect`` key is not built yet, so the normaliser cannot run in
-    production. It must never come from a setting or a chart value.
+    It is the ``tool_call_dialect`` key of the runtime model catalogue's entry and
+    nothing else (never a setting or a chart value). ``None`` when the catalogue is
+    switched off or unavailable, or the entry has no key; an absent model is the
+    default entry's. Reads the held state only: no I/O.
     """
-    return None
+    if not get_settings().model_catalogue_enabled:
+        return None
+    return CATALOGUE.dialect_of(model)
 
 
 def offered_tool_names(request: dict[str, Any]) -> frozenset[str]:

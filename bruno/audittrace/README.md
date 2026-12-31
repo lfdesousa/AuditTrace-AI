@@ -12,6 +12,7 @@ bruno/audittrace/
 ├── context/        — /context (memory bundle for a query)
 ├── environments/   — cluster + local
 ├── health/         — /health, /metrics, /openapi.json
+├── images-ingest/  - POST/GET /memory/images (IR-1)
 ├── mcp/            — POST /mcp (JSON-RPC, ADR-063 Phase 1+2 A/B/C)
 ├── memory/         — per-layer CRUD + index/upload (5 ops × 4 layers)
 │   ├── conversational/
@@ -19,7 +20,7 @@ bruno/audittrace/
 │   ├── procedural/
 │   └── semantic/
 ├── session/        — /session/save, /session/summary
-└── system/         — /system/trust-store (GET + POST refresh, ADR-052)
+└── system/         - /system/trust-store (ADR-052), /system/image-ingest/policy (IR-1)
 ```
 
 ## Getting started
@@ -68,6 +69,8 @@ minimal.
 | `GET/POST/DELETE/PUT /memory/{layer}/{...}` | memory/{conversational,episodic,procedural,semantic}/01..05 |
 | `GET /system/trust-store` | system/01-trust-store-get.bru ← **NEW 2026-05-09** |
 | `POST /system/trust-store/refresh` | system/02-trust-store-refresh.bru ← **NEW 2026-05-09** |
+| `GET /system/models/catalogue` | system/04-model-catalogue-get.bru |
+| `PUT /system/models/catalogue` | system/05 (change, `catalogueDocument`), system/06 (invalid, 400), system/07 (without admin, 403) |
 | `POST /mcp` (JSON-RPC) | mcp/01-tools-list.bru, mcp/02-tools-call-read.bru, mcp/03-tools-call-write.bru, mcp/04-tools-call-broker-template.bru, mcp/05-no-auth-401.bru ← **NEW 2026-08-24 (ADR-063 Phase 2 Track C, folds read+write+broker+negative)** |
 
 ## Chat recall + TRACEPARENT-TRUST chain (BRUNO-CHAT-PARAM)
@@ -98,6 +101,7 @@ vacuously as separate runs) and F5 (no shipped request sends a
 | `chat/29-chat-measure-french-tasks.bru` | M9: five fixed French tasks chosen by `frenchTask` (1 to 5), invented material; scored by hand. |
 | `chat/30-chat-measure-web-search-tool.bru` | M8a, M12: streamed turn offering the console's `audittrace_web_search` definition; prompt from `webSearchPrompt`; forwarded tool names stashed. |
 | `chat/31-chat-measure-long-prompt.bru` | M7: the script builds a long prompt from `longPromptRepeats` with a marker as the last sentence; the answer names it and `prompt_tokens` reaches `longPromptMinTokens`. |
+| `chat/32-chat-model-not-offered.bru` | I3, catalogue on: a model that is not offered is 404 `model_not_found`, no upstream call. Every other chat request takes env `chatModel`. |
 | `images/01-generations-from-tool-call.bru` | F32 part 2, run in the SAME `bru run` after chat/25. `POST /v1/images/generations` with the stashed arguments (fallback env `imagesFallbackPrompt`). Env `imagesExpect`: `upstream-down` (default) asserts the exact 502 `images_upstream_error` error object, `ok` asserts 200 with a non-empty `data[0].b64_json`; `x-trace-id` stashed as `imagesTraceId`. |
 | `search/01..07` | B6 WU-L, the audited web search through the public API (`bru run search --env cluster`). `01` `POST /v1/web/search` (200, contract, row id stashed as `searchInteractionId`; needs `audittrace:web_search`, login with `AUDITTRACE_EXTRA_SCOPES="audittrace:web_search"`); `02` the restricted token slot `tokenUserA` gets exactly 403; `03` `PUT /system/web-search/read-policy` (admin, document from env `searchPolicyHosts`, default the listed set `en.wikipedia.org,fr.wikipedia.org` answering outcome `listed`; `--env-var searchPolicyHosts=*` is the explicit whole-web opt-in and answers `all`) 200; `04` an invalid document is exactly 400 `web_search_policy_invalid`; `05` `GET /evidence/interactions/{id}` of the search row, `integrity.recomputed` `match`; `06` the same PUT with an engine selection from env `searchPolicyEngines` (default `duckduckgo`, inside the chart ceiling) 200, which narrows the live selection (run `03` again afterwards: it restores every engine of the ceiling); `07` a selection naming `audittrace-no-such-engine` is exactly 400 `web_search_engine_not_supported`, `param` `engines`. Inputs `searchQuery`, `searchMaxResults`, `searchFetchPages`, `searchPolicyHosts`, `searchPolicyEngines`, `searchInteractionId` (env defaults). Pinned by `tests/test_bruno_search_folder.py`. |
 
@@ -147,6 +151,40 @@ For the M5 off-LAN rehearsal (HARD 2026-05-15) the recommended Bruno run order:
 7. `memory/episodic/01-list.bru` — confirm signature_status flipped correctly.
 8. `chat/02-chat-completions.bru` — exercise the augmented chat path.
 9. `audit/01-list-interactions.bru` — show the audit row appeared.
+
+## Image ingest (IR-1)
+
+Corpus tier, run with the operator's `accessToken`. The corpus image scopes are optional scopes of
+`audittrace-opencode` that Keycloak grants only to a holder of the realm role `corpus-curator`;
+give yourself the role once, then log in asking for them:
+
+    AUDITTRACE_EXTRA_SCOPES="memory:corpus:images:read memory:corpus:images:write memory:episodic:write audittrace:admin" scripts/audittrace-login
+    scripts/audittrace-login --env-key tokenUserA     # a user WITHOUT corpus-curator and audittrace-admin
+
+The input files are generated, never committed: the commands are in the docs of
+`images-ingest/01-precondition-disabled-503.bru`. Run in this order, with `--env cluster`:
+
+| # | Request | Expect |
+|---|---|---|
+| 1 | `images-ingest/01-precondition-disabled-503` | 503 `image_ingest_disabled` (before the policy) |
+| 2 | `system/05-image-ingest-policy-put-enable`, then `system/04-image-ingest-policy-get` | 200, 200 |
+| 3 | `images-ingest/02-corpus-upload-one-202` and `03-status-until-stored` in ONE `bru run` | 202, then stored |
+| 4 | `images-ingest/04-corpus-bulk-mixed-202` | one accepted, `image_svg_not_supported`, `image_too_large` |
+| 5 | `images-ingest/05-eicar-refused-at-intake-422` | 422 `image_format_not_supported` |
+| 6 | `images-ingest/06-corpus-upload-without-write-scope-403` | 403 naming `memory:corpus:images:write` |
+| 7 | `images-ingest/08-pdf-route-image-400` | 400 naming `/memory/images` |
+| 8 | `system/06-image-ingest-policy-put-corpus-cap`, `images-ingest/07-cap-reached-limit-reached` | 200, `image_limit_reached` |
+| 9 | `system/07-image-ingest-policy-put-restore` | 200, caps back to 100 |
+
+The private tier has no request here (it needs a console client token) and is covered by the unit
+tests. `rejected_malware` cannot be produced through the public API with EICAR: see the docs of
+`05`. The refusal requests `images-ingest/20`, `20a`, `21`, `21a` and `23` are run by name (see the
+docs of `20`); a run of the whole folder also runs `01` to `08`, which depend on the order above.
+
+Two body refusals have no request here and are proven by the unit tests only: 400 (broken multipart
+framing), because Bruno CLI rebuilds any body sent with a multipart content type into its own valid
+form, so the server never sees the broken framing (it answers 422); and 408 (slow body), which Bruno
+cannot send.
 
 ## Multiple identities and paging
 

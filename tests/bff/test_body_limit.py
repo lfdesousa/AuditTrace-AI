@@ -4,12 +4,15 @@ refusal is in the BFF error shape, whatever route it answers."""
 
 from __future__ import annotations
 
+import dataclasses
+import logging
 from collections.abc import Iterator
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from bff import request_limits
 from bff.app import create_app, get_http_client
 from bff.config import get_settings
 from tests.bff.conftest import make_token
@@ -22,6 +25,7 @@ from tests.bff.test_console_files import (
 
 FILES_CEILING = 2048
 OTHER_CEILING = 4096
+MEMORY_CEILING = 8192
 
 
 def _detail(ceiling: int) -> dict[str, object]:
@@ -42,13 +46,16 @@ def _detail(ceiling: int) -> dict[str, object]:
 
 
 @pytest.fixture
-def bff(
-    monkeypatch: pytest.MonkeyPatch,
-) -> Iterator[tuple[TestClient, _ConsoleFilesBackend]]:
-    monkeypatch.setenv(
-        "AUDITTRACE_BFF_CONSOLE_FILES_MAX_BODY_BYTES", str(FILES_CEILING)
+def bff() -> Iterator[tuple[TestClient, _ConsoleFilesBackend]]:
+    request_limits.adopt(
+        dataclasses.replace(
+            request_limits.DEFAULTS,
+            console_files_max_body_bytes=FILES_CEILING,
+            json_max_body_bytes=OTHER_CEILING,
+            memory_max_body_bytes=MEMORY_CEILING,
+        ),
+        "a" * 64,
     )
-    monkeypatch.setenv("AUDITTRACE_BFF_MAX_REQUEST_BODY_BYTES", str(OTHER_CEILING))
     get_settings.cache_clear()
     app = create_app()
     backend = _ConsoleFilesBackend()
@@ -84,6 +91,28 @@ class TestBffBodyLimit:
         assert refused.status_code == 413
         assert refused.json() == _detail(FILES_CEILING)
         assert _untouched(backend)
+
+    @pytest.mark.parametrize("declared", [True, False])
+    def test_a_413_leaves_exactly_one_refusal_line(
+        self,
+        bff: tuple[TestClient, _ConsoleFilesBackend],
+        caplog: pytest.LogCaptureFixture,
+        declared: bool,
+    ) -> None:
+        """ADDENDUM-5 B4: drop the line on either path (declared, streamed) and this
+        goes RED."""
+        client, _backend = bff
+        body = b"x" * (FILES_CEILING + 1)
+        content = body if declared else iter([body])
+
+        with caplog.at_level(logging.INFO, logger="bff"):
+            refused = client.post("/console/files", content=content, headers=_headers())
+
+        assert refused.status_code == 413
+        lines = [r.getMessage() for r in caplog.records if ".refused" in r.getMessage()]
+        assert lines == [
+            "request.refused code=request_too_large status=413 path=/console/files"
+        ]
 
     def test_an_undeclared_streamed_upload_is_cut_at_the_ceiling(
         self, bff: tuple[TestClient, _ConsoleFilesBackend]
@@ -126,12 +155,12 @@ class TestBffBodyLimit:
         refused = client.request(
             method,
             "/memory/x",
-            content=b"x" * (OTHER_CEILING + 1),
+            content=b"x" * (MEMORY_CEILING + 1),
             headers={"Authorization": f"Bearer {make_token(sub='alice')}"},
         )
 
         assert refused.status_code == 413
-        assert refused.json() == _detail(OTHER_CEILING)
+        assert refused.json() == _detail(MEMORY_CEILING)
         assert _untouched(backend)  # nothing was forwarded
 
     @pytest.mark.parametrize("method", ["PUT", "PATCH", "DELETE", "GET"])

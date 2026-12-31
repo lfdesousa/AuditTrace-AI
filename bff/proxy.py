@@ -20,6 +20,7 @@ import httpx
 from starlette.responses import StreamingResponse
 
 from bff.config import Settings
+from bff.forwarded_body import length_header
 
 logger = logging.getLogger(__name__)
 
@@ -39,13 +40,15 @@ class ProxyError(Exception):
 
 
 async def proxy_chat_completions(
-    raw_body: bytes,
+    raw_body: bytes | AsyncIterator[bytes] | None,
     content_type: str,
     minted_token: str,
     settings: Settings,
     http_client: httpx.AsyncClient,
     session_id: str | None = None,
     message_id: str | None = None,
+    *,
+    content_length: str | None = None,
 ) -> StreamingResponse:
     """Forward ``raw_body`` unchanged to the orchestrator's
     ``/v1/chat/completions`` and stream the response back byte-identical."""
@@ -58,17 +61,20 @@ async def proxy_chat_completions(
         http_client,
         session_id,
         message_id,
+        content_length,
     )
 
 
 async def proxy_images_generations(
-    raw_body: bytes,
+    raw_body: bytes | AsyncIterator[bytes] | None,
     content_type: str,
     minted_token: str,
     settings: Settings,
     http_client: httpx.AsyncClient,
     session_id: str | None = None,
     message_id: str | None = None,
+    *,
+    content_length: str | None = None,
 ) -> StreamingResponse:
     """Forward ``raw_body`` unchanged to the orchestrator's audited
     ``/v1/images/generations`` (IMAGES-AUDITED); same rules as the chat proxy."""
@@ -81,17 +87,20 @@ async def proxy_images_generations(
         http_client,
         session_id,
         message_id,
+        content_length,
     )
 
 
 async def proxy_web_search(
-    raw_body: bytes,
+    raw_body: bytes | AsyncIterator[bytes] | None,
     content_type: str,
     minted_token: str,
     settings: Settings,
     http_client: httpx.AsyncClient,
     session_id: str | None = None,
     message_id: str | None = None,
+    *,
+    content_length: str | None = None,
 ) -> StreamingResponse:
     """Forward ``raw_body`` unchanged to the orchestrator's audited ``/v1/web/search``
     (B6 WEB-SEARCH-AUDITED); same rules as the chat proxy."""
@@ -104,18 +113,20 @@ async def proxy_web_search(
         http_client,
         session_id,
         message_id,
+        content_length,
     )
 
 
 async def _proxy_post(
     path: str,
-    raw_body: bytes,
+    raw_body: bytes | AsyncIterator[bytes] | None,
     content_type: str,
     minted_token: str,
     settings: Settings,
     http_client: httpx.AsyncClient,
     session_id: str | None,
     message_id: str | None,
+    content_length: str | None = None,
 ) -> StreamingResponse:
     """The one transparent POST proxy behind both routes.
 
@@ -142,13 +153,39 @@ async def _proxy_post(
     # CONSOLE-AUDIT-EVIDENCE (G12''): the console message's own id, same rule.
     if message_id is not None and message_id.strip():
         headers["X-AuditTrace-Message-Id"] = message_id.strip()
+    headers.update(length_header(content_length))
     request = http_client.build_request(
         "POST",
         url,
-        content=raw_body,
+        content=raw_body or None,
         headers=headers,
         timeout=settings.orchestrator_timeout_seconds,
     )
+    return await _relay_response(request, http_client)
+
+
+async def proxy_models(
+    minted_token: str, settings: Settings, http_client: httpx.AsyncClient
+) -> StreamingResponse:
+    """``GET`` the orchestrator's ``/v1/models`` with the minted token and relay the answer
+    byte for byte. The caller's query string is not forwarded."""
+    url = settings.orchestrator_base_url.rstrip("/") + settings.orchestrator_models_path
+    request = http_client.build_request(
+        "GET",
+        url,
+        headers={
+            "Authorization": f"Bearer {minted_token}",
+            "X-Source": settings.proxy_source_label,
+        },
+        timeout=settings.orchestrator_timeout_seconds,
+    )
+    return await _relay_response(request, http_client)
+
+
+async def _relay_response(
+    request: httpx.Request, http_client: httpx.AsyncClient
+) -> StreamingResponse:
+    """Send ``request`` and relay the upstream's status, headers and bytes."""
     try:
         upstream = await http_client.send(request, stream=True)
     except httpx.HTTPError as exc:

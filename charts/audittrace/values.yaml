@@ -51,6 +51,18 @@ global:
 
 # -- Memory Server (our app) -------------------------------------------------
 memoryServer:
+  # I3 runtime model catalogue. enabled=false (the default) renders nothing and the
+  # server behaves as without it. enabled=true: GET /v1/models and the chat route
+  # offer the models of the object policy/models/catalogue.json (changed at runtime
+  # by PUT /system/models/catalogue, audittrace:admin); the MinIO backend renders the
+  # policy/models/* grant (web search on grants policy/* by itself). seed: the ids
+  # offered while there is no object (first = default, required).
+  # policyPrefixGranted: on an external object store with web search off, your
+  # acknowledgement that the memory server may GET and PUT policy/models/* there.
+  modelCatalogue:
+    enabled: false
+    seed: []
+    policyPrefixGranted: false
   # F39 -- the Redis ACL user the memory-server authenticates as. Empty (the
   # default) = the Redis `default` user, byte-identical to before. Set to
   # `memory-server` (step B) only together with an ACL overlay
@@ -357,7 +369,7 @@ memoryServer:
 # the MinIO StatefulSet / Service / bucket-init Job entirely and wires
 # the memory-server's env to AWS_* settings instead. The in-tree MinIO
 # subchart block (below at `minio:`) stays so backend=minio remains a
-# zero-edit default. See ADR-006 + audittrace-object-storage v0.1.1.
+# zero-edit default. See ADR-006 + audittrace-object-storage (pin: pyproject.toml).
 objectStorage:
   # "minio" (default — in-cluster MinIO StatefulSet) or "aws" (boto3 against
   # AWS S3 or any S3-compatible endpoint). Anything else fails the
@@ -1302,6 +1314,10 @@ console:
     # (measured on the fork's built getOpenAIConfig). 1 = one quick retry that
     # rides out a pod restart; 0 = none. Applies to every failure of the endpoint.
     endpointMaxRetries: 1
+    # true: the console fetches its model list from GET /v1/models on the BFF
+    # instead of the static default. Needs memoryServer.modelCatalogue.enabled=true
+    # (the render fails otherwise).
+    modelsFetch: false
     # Model names offered by the AuditTrace custom endpoint (librechat.yaml
     # `models.default`). The proxy forwards the name unchanged (ADR-024): when the
     # chat upstream is a hosted API, list that API's model name here. A non-empty
@@ -1361,6 +1377,7 @@ console:
       memory:prompts:write
       memory:semantic:read
       memory:semantic:write
+      memory:upload:write
       memory:session:write
       memory:tool_favorites:read-own
       memory:tool_favorites:write

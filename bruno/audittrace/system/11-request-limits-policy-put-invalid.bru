@@ -1,0 +1,45 @@
+meta {
+  name: PUT /system/request-limits/policy (refused: a rule is broken)
+  type: http
+  seq: 11
+}
+
+put {
+  url: {{baseUrl}}/system/request-limits/policy
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "version": 1
+  }
+}
+
+script:pre-request {
+  // What 08 read, with the per-user number set ABOVE the number of all bodies: one rule broken.
+  const before = bru.getVar("requestLimitsBefore");
+  if (!before) {
+    throw new Error("run 08-request-limits-policy-get first");
+  }
+  const document = Object.assign({ version: 1 }, JSON.parse(before));
+  document.max_bodies_in_flight_per_user = document.max_bodies_in_flight + 1;
+  req.setBody(document);
+}
+
+tests {
+  test("400 request_limits_policy_invalid and the rule is named", function() {
+    expect(res.getStatus()).to.equal(400);
+    expect(res.getBody().code).to.equal("request_limits_policy_invalid");
+    expect(res.getBody().message).to.contain("max_bodies_in_flight_per_user");
+  });
+}
+
+docs {
+  IR-1 ADDENDUM-5 section 6. An invalid document is refused with the exact status 400,
+  nothing is stored, and one failed `policy_change` row records the attempt.
+}

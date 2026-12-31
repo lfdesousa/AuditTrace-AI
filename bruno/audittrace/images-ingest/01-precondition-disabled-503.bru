@@ -1,0 +1,71 @@
+meta {
+  name: 01 POST /memory/images: refused 503 while the intake is not enabled
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/memory/images?tier=corpus
+  body: multipartForm
+  auth: bearer
+}
+
+params:query {
+  tier: corpus
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:multipart-form {
+  files: @file({{imageGoodPath}})
+}
+
+script:pre-request {
+  // never let an earlier request's trace id stand in for this one
+  bru.setEnvVar("traceId", "");
+}
+
+script:post-response {
+  bru.setEnvVar("traceId", res.getHeader("x-trace-id") || "");
+}
+
+tests {
+  test("answers 503 with a trace id", function() {
+    expect(res.getStatus()).to.equal(503);
+    expect(res.getHeader("x-trace-id")).to.match(/^[0-9a-f]{32}$/);
+  });
+  test("says the upload is not enabled", function() {
+    expect(res.getBody().code).to.equal("image_ingest_disabled");
+    expect(res.getBody().message).to.equal(
+      "Image upload is not enabled on this deployment."
+    );
+  });
+}
+
+docs {
+  IR-1 live check L0b. Run BEFORE `system/05-image-ingest-policy-put-enable`.
+  Once the policy is enabled this request fails by design.
+
+  Token for `01` to `05` and `07`: the operator's `accessToken`. The corpus
+  tier needs `memory:corpus:images:write`, an optional scope of
+  `audittrace-opencode` that Keycloak grants only to a holder of the realm
+  role `corpus-curator`. Give yourself the role once, then log in again
+  (the login script does not ask for these scopes by itself):
+
+    AUDITTRACE_EXTRA_SCOPES="memory:corpus:images:read memory:corpus:images:write memory:episodic:write audittrace:admin" scripts/audittrace-login
+
+  The route checks the scope before the policy, so a token without it gets
+  403 here, not 503.
+
+  Make the input files once, in the shell (none is committed):
+
+    python3 -c "from PIL import Image; Image.new('RGB',(64,64),(200,30,30)).save('/tmp/ir1-good.jpg')"
+    printf '%s' '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' > /tmp/ir1-vector.svg
+    truncate -s 26M /tmp/ir1-too-large.png
+    printf '%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR' '-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > /tmp/ir1-eicar.jpg
+
+  Other paths: change `imageGoodPath`, `imageSvgPath`, `imageTooLargePath`
+  and `imageEicarPath` in the environment.
+}

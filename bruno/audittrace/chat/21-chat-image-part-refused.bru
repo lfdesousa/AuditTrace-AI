@@ -16,7 +16,7 @@ auth:bearer {
 
 body:json {
   {
-    "model": "audittrace-default",
+    "model": "{{chatModel}}",
     "messages": [
       { "role": "user", "content": [
         { "type": "text", "text": "What does this picture show?" },
@@ -32,7 +32,7 @@ script:pre-request {
   // defaults to a link (environments/*.bru): this service does not fetch
   // images, so the turn is refused before the model server is called.
   req.setBody({
-    model: "audittrace-default",
+    model: bru.getEnvVar("chatModel"),
     messages: [{
       role: "user",
       content: [

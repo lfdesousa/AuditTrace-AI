@@ -24,6 +24,9 @@ from starlette.responses import Response
 from bff import chat_refusals
 from bff.chat_last_resort import frame_chain
 from bff.chat_refusal import ChatRefusal
+from bff.request_body_refused_error import RequestBodyRefusedError
+from bff.request_too_large_error import RequestTooLargeError
+from bff.upstream_busy_error import UpstreamBusyError
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +134,12 @@ def route_last_resort(route: str) -> Callable[[Handler], Handler]:
             request: Request = kwargs["request"]
             try:
                 return await handler(*args, **kwargs)
-            except ClientDisconnect:
+            except (
+                ClientDisconnect,
+                RequestTooLargeError,
+                RequestBodyRefusedError,
+                UpstreamBusyError,
+            ):
                 raise
             except Exception as exc:  # noqa: BLE001 - the last resort, by design
                 return refuse_route(

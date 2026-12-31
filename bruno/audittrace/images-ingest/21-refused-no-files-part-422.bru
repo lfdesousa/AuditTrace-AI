@@ -1,0 +1,39 @@
+meta {
+  name: POST /memory/images — no files part is refused 422
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/memory/images
+  body: multipartForm
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:multipart-form {
+  other: not-a-file
+}
+
+script:pre-request {
+  // never let an earlier request's trace id stand in for this one
+  bru.setEnvVar("traceId", "");
+}
+
+script:post-response {
+  bru.setEnvVar("traceId", res.getHeader("x-trace-id") || "");
+}
+
+tests {
+  test("answers 422 with a trace id", function() {
+    expect(res.getStatus()).to.equal(422);
+    expect(res.getHeader("x-trace-id")).to.match(/^[0-9a-f]{32}$/);
+  });
+}
+
+docs {
+  ADDENDUM-3. A multipart body with no `files` part is a framework 422.
+}

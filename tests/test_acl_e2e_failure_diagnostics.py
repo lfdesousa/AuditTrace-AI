@@ -4370,38 +4370,40 @@ class TestRunFullWholeScriptCoverage:
             # curator-only numbers +227.
             # B6 #513 merge: SRCH_OPENCODE_OPTIONAL_SCOPES (+10 array, +7 bind loop): rows before the
             # bind loop +10, rows after it +17 (measured from the merge diff, confirmed by the test).
+            # IR-1 (2026-12-29): CORPUS_IMAGE_OPENCODE_OPTIONAL_SCOPES (+10 lines, above every row below);
+            # its bind loop follows the curator block, below every row, and is reached.
             expected_unreached = {
-                (582, 583),
-                (629, 631),
-                (938, 940),
+                (600, 601),
+                (647, 649),
+                (960, 962),
                 # ACL e2e mapper pin: the ACL client's narrow mapper reconcile update (only for the
                 # Keycloak-defaults shape; exercised by tests/test_acl_e2e_mapper_reconcile.py).
-                (1096, 1099),
-                1188,
-                (1243, 1244),
+                (1118, 1121),
+                1210,
+                (1265, 1266),
                 # LC-10a: the session E2E clone (same two named reasons as
                 # the acl rows above: nothing to strip in a RunFull state;
                 # the sunset delete runs only with enabled=false).
-                (1350, 1352),
+                (1372, 1374),
                 # LC-10a r6 step 2: the narrow mapper reconcile's update
                 # (only for the Keycloak-24-defaults shape; exercised by
                 # tests/test_session_e2e_mapper_reconcile.py).
-                (1512, 1515),
-                (1587, 1588),
+                (1534, 1537),
+                (1609, 1610),
                 # LC10A-CHAT-EXCHANGE-SCOPE: the chat audience client's strip
                 # delete (never anything to strip in a RunFull state; exercised by
                 # tests/test_chat_audience_hook.py).
-                (1680, 1682),
+                (1702, 1704),
                 # CONSOLE-AUDIT-EVIDENCE WU-C: the evidence audience client's strip
                 # delete (same reason as the chat audience's above; exercised by
                 # tests/test_evidence_audience_hook.py).
-                (1866, 1868),
+                (1888, 1890),
                 # B6 search audience: resolve-scope list call, then its strip delete.
-                (2020, 2022),
-                (2052, 2054),
+                (2042, 2044),
+                (2074, 2076),
                 # was (1818, 1819): shifted by the evidence audience block (client block +
                 # Step 4c) and the search audience block inserted above it.
-                (2270, 2271),
+                (2292, 2293),
                 # SPEC webui corpus curator Step 5b (the shared `curator-gate` block). 2502: the
                 # process-substitution BASH_LINENO mismatch described above (`gate_scope_id`,
                 # called hundreds of times). The rest are the ENABLED branch's calls and the
@@ -4409,12 +4411,12 @@ class TestRunFullWholeScriptCoverage:
                 # curator flag is never "true" here, and a curator client is never present
                 # (create, strip, redirect set; sunset delete). Exercised by
                 # tests/test_curator_gate_hook.py, both sites, against a stateful fake.
-                2519,
-                (2595, 2597),
-                (2608, 2609),
-                (2625, 2626),
-                (2640, 2644),
-                (2669, 2670),
+                2543,
+                (2619, 2621),
+                (2632, 2633),
+                (2649, 2650),
+                (2664, 2668),
+                (2693, 2694),
             }
         else:
             # B6 #513 merge: SRCH_OPENCODE_OPTIONAL_SCOPES (+10 array, +7 bind loop) shifts rows by +17 here.
@@ -4432,36 +4434,38 @@ class TestRunFullWholeScriptCoverage:
             # reason as the evidence audience's); both exercised by
             # tests/test_search_audience_hook.py. Step 4d sits BEFORE the curator block, so the
             # curator rows are the curator-only numbers +227.
+            # IR-1 (2026-12-29): CORPUS_IMAGE_OPENCODE_OPTIONAL_SCOPES (+10 lines, above every row below);
+            # its bind loop follows the curator block, below every row, and is reached.
             expected_unreached = {
-                (881, 883),
+                (903, 905),
                 # ACL e2e mapper pin: the ACL client's narrow mapper reconcile update (exercised by
                 # tests/test_acl_e2e_mapper_reconcile.py).
-                (1039, 1042),
-                1131,
-                (1186, 1187),
-                (1293, 1295),
+                (1061, 1064),
+                1153,
+                (1208, 1209),
+                (1315, 1317),
                 # LC-10a r6 step 2: the narrow mapper reconcile's update.
-                (1455, 1458),
-                (1530, 1531),
+                (1477, 1480),
+                (1552, 1553),
                 # LC10A-CHAT-EXCHANGE-SCOPE: the chat audience client's strip
                 # delete (reason as (1584,1586) of the ConfigMap site).
-                (1623, 1625),
+                (1645, 1647),
                 # CONSOLE-AUDIT-EVIDENCE WU-C: the evidence audience client's strip
                 # delete (same reason; exercised by tests/test_evidence_audience_hook.py).
-                (1809, 1811),
+                (1831, 1833),
                 # B6 search audience: resolve-scope list call, then its strip delete.
-                (1963, 1965),
-                (1995, 1997),
+                (1985, 1987),
+                (2017, 2019),
                 # SPEC webui corpus curator Step 5b (the shared `curator-gate` block): same rows
                 # and reasons as the ConfigMap site's curator rows (here the
                 # flag defaults to "false" and no curator client exists in the state);
                 # exercised by tests/test_curator_gate_hook.py.
-                2352,
-                (2428, 2430),
-                (2441, 2442),
-                (2458, 2459),
-                (2473, 2477),
-                (2502, 2503),
+                2376,
+                (2452, 2454),
+                (2465, 2466),
+                (2482, 2483),
+                (2497, 2501),
+                (2526, 2527),
             }
         # Named per range (line numbers re-measured after every edit
         # that shifts them — e.g. this round's R4/B3 production fixes;

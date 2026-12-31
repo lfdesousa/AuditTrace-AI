@@ -413,12 +413,13 @@ class TestTheProvisionerBindsExactlyTheRuledClients:
         assert _holders(state) == EXPECTED_HOLDERS
 
     @SITES
-    def test_opencode_holds_what_webui_holds_plus_only_the_search_scope(
+    def test_opencode_holds_what_webui_holds_plus_only_its_ruled_scopes(
         self, tmp_path: Path, site: Path, e2e_present: bool
     ) -> None:
         """Both are device-flow style clients on the SAME ``CLIENT_KIND`` fan-out, so the
-        only legitimate difference is the one scope this item adds: any other scope bound
-        to (or dropped from) opencode alone breaks the equality."""
+        only legitimate differences are the ruled ones: the search scope and, since 2026-12-29,
+        the two role-gated corpus image scopes. Any other scope bound to (or dropped from)
+        opencode alone breaks the equality."""
         state = _run_provisioner(tmp_path, site, e2e_present=e2e_present)
         by_id = {c["clientId"]: c for c in state["clients"]}
         names = {
@@ -429,7 +430,9 @@ class TestTheProvisionerBindsExactlyTheRuledClients:
         }
         assert names[OPENCODE]["default"] == names["audittrace-webui"]["default"]
         assert names[OPENCODE]["optional"] == names["audittrace-webui"]["optional"] | {
-            WEB_SEARCH
+            WEB_SEARCH,
+            "memory:corpus:images:read",
+            "memory:corpus:images:write",
         }
 
     @SITES

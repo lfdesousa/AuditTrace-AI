@@ -1,0 +1,34 @@
+meta {
+  name: PUT /system/models/catalogue - refused without audittrace:admin (403)
+  type: http
+  seq: 7
+}
+
+put {
+  url: {{baseUrl}}/system/models/catalogue
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  { "version": 1, "models": [] }
+}
+
+tests {
+  test("exactly 403", function() {
+    expect(res.getStatus()).to.equal(403);
+  });
+  test("body is exactly the scope refusal and nothing else", function() {
+    expect(res.getBody()).to.deep.equal({ detail: "Required scope: audittrace:admin" });
+  });
+}
+
+docs {
+  Run with a token that does NOT hold `audittrace:admin`. The body is a document that
+  would be refused as invalid anyway, so a broken scope gate changes nothing and
+  turns this request RED (400 instead of 403).
+}

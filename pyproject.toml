@@ -59,18 +59,18 @@ dependencies = [
     # (PR-B3 ScanRequestPublisher + PR-B4 verdict/audit consumers).
     # ADR-046 chat persistence stays on redis-py via Redis Streams.
     "aio-pika==10.1.1",
-    # ADR-006 — shared object-storage abstraction. v0.1.0 ships
+    # ADR-006 — shared object-storage abstraction. v0.2.0 ships
     # S3ObjectStorageProvider ABC + MinIO + AWS S3 backends (IRSA-native
     # via botocore's default credential chain). `minio` stays as a direct
     # dep because the shared package re-uses it for the MinIO backend AND
     # for graceful migration of the existing call sites — drop it in a
     # follow-up once the grep audit confirms zero direct references.
-    # DEP-LOCK-AT §4.4: pinned to the full commit SHA of tag v0.1.1 (pip cannot
+    # DEP-LOCK-AT §4.4: pinned to the full commit SHA of release v0.2.0 (pip cannot
     # hash VCS requirements; a SHA is content-addressed). It is the ONLY copy of
     # this SHA: install-locked.sh and the Dockerfile READ it from this line, and
     # tests/test_dep_lock_install_paths.py forbids a second one. Omitted from the
     # locks (--no-emit-package) and installed --no-deps --no-build-isolation.
-    "audittrace-object-storage @ git+https://github.com/lfdesousa/audittrace-object-storage.git@cc21c5530e1a471d48b697f3ff8f3df1cd5c0185",
+    "audittrace-object-storage @ git+https://github.com/lfdesousa/audittrace-object-storage.git@f90d07233691c20e9c6456642abdcfa93cebdceb",
     "minio==7.2.20",
     "pymupdf==1.28.2",
     # pyhanko: PAdES / PDF signature validation (gap-inventory item #12).
@@ -329,6 +329,41 @@ ignore = ["E501"]  # Line length handled by black
 # convention the moment any scripts/*.py file is touched — TOKEN-GUARD hit this on
 # scripts/check-agent-def-token-guard.py + scripts/index-chromadb.py (2026-08-11).
 "scripts/*.py" = ["N999"]
+# IR-1: the ratified RED files are never edited, so never reformatted or re-sorted.
+"tests/_image_ingest_ast_rules.py" = ["N815", "I001"]
+"tests/_image_ingest_ast_rules_a1.py" = ["N815", "I001"]
+"tests/_image_ingest_closure.py" = ["N815", "I001"]
+"tests/_image_ingest_rig.py" = ["N815", "I001"]
+"tests/_image_ingest_rig_a1.py" = ["N815", "I001"]
+"tests/_image_store_families.py" = ["N815", "I001"]
+"tests/test_chart_image_ingest.py" = ["N815", "I001"]
+"tests/test_image_ingest_addendum1.py" = ["N815", "I001"]
+"tests/test_image_ingest_addendum2.py" = ["N815", "I001"]
+"tests/test_image_ingest_contract.py" = ["N815", "I001"]
+"tests/test_image_ingest_engineering.py" = ["N815", "I001"]
+"tests/test_image_ingest_telemetry_no_leak.py" = ["N815", "I001"]
+"tests/test_image_ingest_units.py" = ["N815", "I001"]
+"tests/test_image_sources_schema.py" = ["N815", "I001"]
+"tests/test_image_store_contract.py" = ["N815", "I001"]
+
+[tool.ruff.format]
+exclude = [
+    "tests/_image_ingest_ast_rules.py",
+    "tests/_image_ingest_ast_rules_a1.py",
+    "tests/_image_ingest_closure.py",
+    "tests/_image_ingest_rig.py",
+    "tests/_image_ingest_rig_a1.py",
+    "tests/_image_store_families.py",
+    "tests/test_chart_image_ingest.py",
+    "tests/test_image_ingest_addendum1.py",
+    "tests/test_image_ingest_addendum2.py",
+    "tests/test_image_ingest_contract.py",
+    "tests/test_image_ingest_engineering.py",
+    "tests/test_image_ingest_telemetry_no_leak.py",
+    "tests/test_image_ingest_units.py",
+    "tests/test_image_sources_schema.py",
+    "tests/test_image_store_contract.py",
+]
 
 [tool.ruff.lint.isort]
 known-first-party = ["audittrace"]

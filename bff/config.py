@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     # profile, cloud rig) — never hardcode a second value in code.
     orchestrator_base_url: str = "http://localhost:8765"
     orchestrator_chat_path: str = "/v1/chat/completions"
+    # I3 model catalogue: the list the console fetches, proxied by ``GET /v1/models``.
+    orchestrator_models_path: str = "/v1/models"
     # IMAGES-AUDITED: the orchestrator's audited image route, proxied by
     # ``POST /v1/images/generations`` (same discipline as the chat path above).
     orchestrator_images_path: str = "/v1/images/generations"
@@ -174,8 +176,12 @@ class Settings(BaseSettings):
     # so with its container limit the bodies in flight at the general ceiling
     # are AT MOST limit / ceiling, before its steady usage is subtracted
     # (arithmetic, not a measurement).
-    console_files_max_body_bytes: int = Field(default=5_242_880, gt=0)
-    max_request_body_bytes: int = Field(default=68_157_440, gt=0)
+    # IR-1 ADDENDUM-5: no limit is a setting. Every ceiling, deadline and in-flight
+    # number is a field of the runtime request-limits policy (``bff.request_limits``).
+    # These three say only how the BFF fetches it from the memory server.
+    request_limits_path: str = "/system/request-limits/effective"
+    request_limits_refresh_seconds: float = Field(default=30.0, gt=0)
+    request_limits_timeout_seconds: float = Field(default=5.0, gt=0)
 
     # M3 Sovereign-Attach WU-4 — the "keep this" promote route
     # (``POST /console/files/{filename}/promote``) forwards this value

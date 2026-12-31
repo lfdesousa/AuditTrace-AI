@@ -1,4 +1,5 @@
 {{- include "audittrace.redisAcl.validate" . }}
+{{- include "audittrace.modelCatalogue.validate" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -187,6 +188,10 @@ spec:
             # with the mesh rule that admits the BFF alone to the path.
             - name: AUDITTRACE_REFUSAL_INGEST_WRITER
               value: "spiffe://cluster.local/ns/{{ .Release.Namespace }}/sa/{{ .Values.console.bff.serviceAccount.name }}"
+            # IR-1 ADDENDUM-6: the one mesh identity that may read the request limits
+            # in force (same conditions, same identity, same reason).
+            - name: AUDITTRACE_REQUEST_LIMITS_READER
+              value: "spiffe://cluster.local/ns/{{ .Release.Namespace }}/sa/{{ .Values.console.bff.serviceAccount.name }}"
             {{- end }}
             - name: AUDITTRACE_KEYCLOAK_ISSUER
               value: {{ include "audittrace.keycloakIssuer" . | quote }}
@@ -222,6 +227,15 @@ spec:
             # routed `mistral` upstream when externalLLM.mistral.enabled.
             - name: AUDITTRACE_MODEL_ROUTES
               value: {{ include "audittrace.modelRoutes" . | quote }}
+            {{- if .Values.memoryServer.modelCatalogue.enabled }}
+            # I3: the runtime model catalogue. The models are NOT chart values: they
+            # are the object policy/models/catalogue.json, changed by
+            # PUT /system/models/catalogue. The seed holds while there is no object.
+            - name: AUDITTRACE_MODEL_CATALOGUE_ENABLED
+              value: "true"
+            - name: AUDITTRACE_MODEL_CATALOGUE_SEED
+              value: {{ .Values.memoryServer.modelCatalogue.seed | toJson | quote }}
+            {{- end }}
             {{- if .Values.images.enabled }}
             {{- if not (or .Values.images.url .Values.images.routes) }}
             {{- fail "images.enabled=true requires images.url or images.routes (an enabled route with no upstream would only ever answer 501)." }}
@@ -362,9 +376,18 @@ spec:
             # OTEL_RESOURCE_ATTRIBUTES there — the earlier env-loop
             # then takes precedence. The version token always tracks
             # the chart, never a values overlay.
+            # IR-1 — the image scan route; the topology Job declares the same names.
+            - name: AUDITTRACE_SCAN_IMAGE_ROUTING_KEY
+              value: "scan.image.requested"
+            - name: AUDITTRACE_SCAN_IMAGE_QUEUE
+              value: "audittrace.scan.image.requests"
             - name: OTEL_RESOURCE_ATTRIBUTES
               value: "service.namespace=audittrace,service.version={{ .Chart.AppVersion }},deployment.environment={{ .Values.global.environment | default "local" }}"
           volumeMounts:
+            # Bounded scratch. Document uploads spool their multipart body here;
+            # POST /memory/images does not (it streams into staged object writes).
+            - name: tmp
+              mountPath: /tmp
             # ADR-053 — Swiss federal TSL signer cert mounted from
             # ConfigMap. Read-only; the SwissTslTrustStoreBuilder uses
             # this to validate the Swiss TSL XAdES signature before
@@ -428,6 +451,9 @@ spec:
           resources:
             {{- toYaml .Values.memoryServer.resources | nindent 12 }}
       volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
         # ADR-053 — Swiss federal TSL signer cert as ConfigMap.
         # Vendored at chart-build time from
         # charts/audittrace/trust-store/swiss-federal-tsl/CH-TL-cert.der

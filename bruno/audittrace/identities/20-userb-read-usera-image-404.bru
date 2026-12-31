@@ -1,0 +1,41 @@
+meta {
+  name: GET /memory/images/{image_id} - user B reads user A's image (404)
+  type: http
+  seq: 20
+}
+
+get {
+  url: {{baseUrl}}/memory/images/{{imageItemId}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{tokenUserB}}
+}
+
+script:pre-request {
+  // An empty id would answer 404 for the wrong reason: refuse to run without one.
+  if (!bru.getVar("imageItemId")) {
+    throw new Error("run images-ingest/02 and 03 first, in the SAME bru run");
+  }
+}
+
+tests {
+  test("404 exactly, with the fixed body and nothing of the row", function() {
+    expect(res.getStatus()).to.equal(404);
+    expect(res.getBody()).to.deep.equal({ detail: "image not found" });
+    expect(res.getHeader("x-trace-id")).to.match(/^[0-9a-f]{32}$/);
+  });
+}
+
+docs {
+  IR-1 ADDENDUM-4 section 5 item 4 (E8). Runs in ONE bru run after the upload, so
+  `imageItemId` is user A's image; the owner reads it again afterwards:
+
+      bru run images-ingest/02-corpus-upload-one-202.bru images-ingest/03-status-until-stored.bru \
+        identities/20-userb-read-usera-image-404.bru images-ingest/03-status-until-stored.bru --env cluster
+
+  RED check: run it with `{{accessToken}}` (the owner) and the status assertion fails.
+  `tokenUserB` comes from `scripts/audittrace-login --env-key tokenUserB`.
+}

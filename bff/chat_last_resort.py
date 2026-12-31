@@ -27,6 +27,9 @@ from starlette.responses import Response
 from bff import refusal_record
 from bff.chat_refusal import RouteName
 from bff.chat_refusals import INTERNAL_ERROR, refuse
+from bff.request_body_refused_error import RequestBodyRefusedError
+from bff.request_too_large_error import RequestTooLargeError
+from bff.upstream_busy_error import UpstreamBusyError
 
 Handler = Callable[..., Awaitable[Response]]
 
@@ -61,7 +64,12 @@ def last_resort_for(route: RouteName) -> Callable[[Handler], Handler]:
         async def guarded(request: Request, *args: Any, **kwargs: Any) -> Response:
             try:
                 return await handler(request, *args, **kwargs)
-            except ClientDisconnect:
+            except (
+                ClientDisconnect,
+                RequestTooLargeError,
+                RequestBodyRefusedError,
+                UpstreamBusyError,
+            ):
                 raise
             except Exception as exc:  # noqa: BLE001 - the last resort, by design
                 return refusal_record.attach(

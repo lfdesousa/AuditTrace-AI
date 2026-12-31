@@ -1,0 +1,49 @@
+meta {
+  name: 08 POST /memory/upload: an image is pointed to /memory/images, 400
+  type: http
+  seq: 18
+}
+
+post {
+  url: {{baseUrl}}/memory/upload?layer=episodic
+  body: multipartForm
+  auth: bearer
+}
+
+params:query {
+  layer: episodic
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:multipart-form {
+  file: @file({{imageGoodPath}})
+}
+
+script:pre-request {
+  // never let an earlier request's trace id stand in for this one
+  bru.setEnvVar("traceId", "");
+}
+
+script:post-response {
+  bru.setEnvVar("traceId", res.getHeader("x-trace-id") || "");
+}
+
+tests {
+  test("answers 400 with a trace id", function() {
+    expect(res.getStatus()).to.equal(400);
+    expect(res.getHeader("x-trace-id")).to.match(/^[0-9a-f]{32}$/);
+  });
+  test("names the image route", function() {
+    expect(res.getBody().detail).to.equal(
+      "images are not text documents: upload them to POST /memory/images"
+    );
+  });
+}
+
+docs {
+  IR-1 live check L8. The operator token (`memory:episodic:write`) on the
+  document upload route with a JPEG. Nothing is stored.
+}

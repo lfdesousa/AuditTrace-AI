@@ -1,0 +1,54 @@
+meta {
+  name: 06 POST /memory/images: corpus without the image write scope, 403
+  type: http
+  seq: 16
+}
+
+post {
+  url: {{baseUrl}}/memory/images?tier=corpus
+  body: multipartForm
+  auth: bearer
+}
+
+params:query {
+  tier: corpus
+}
+
+auth:bearer {
+  token: {{tokenUserA}}
+}
+
+body:multipart-form {
+  files: @file({{imageGoodPath}})
+}
+
+script:pre-request {
+  // never let an earlier request's trace id stand in for this one
+  bru.setEnvVar("traceId", "");
+}
+
+script:post-response {
+  bru.setEnvVar("traceId", res.getHeader("x-trace-id") || "");
+}
+
+tests {
+  test("answers 403 with a trace id", function() {
+    expect(res.getStatus()).to.equal(403);
+    expect(res.getHeader("x-trace-id")).to.match(/^[0-9a-f]{32}$/);
+  });
+  test("names the corpus image write scope", function() {
+    expect(res.getBody().detail).to.equal(
+      "Required scope: memory:corpus:images:write (or audittrace:admin)"
+    );
+  });
+}
+
+docs {
+  IR-1 live check L7, with the token of user A, a user WITHOUT the roles
+  `corpus-curator` and `audittrace-admin`:
+
+    scripts/audittrace-login --env-key tokenUserA
+
+  The operator token cannot prove this: it holds the write scope, and
+  `audittrace:admin` passes the route on its own.
+}

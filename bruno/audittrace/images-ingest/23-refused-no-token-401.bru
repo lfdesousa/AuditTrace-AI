@@ -1,0 +1,38 @@
+meta {
+  name: POST /memory/images — no token is refused 401 before the body
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/memory/images
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  other: not-a-file
+}
+
+script:pre-request {
+  // never let an earlier request's trace id stand in for this one
+  bru.setEnvVar("traceId", "");
+}
+
+script:post-response {
+  bru.setEnvVar("traceId", res.getHeader("x-trace-id") || "");
+}
+
+tests {
+  test("answers 401 with a trace id", function() {
+    expect(res.getStatus()).to.equal(401);
+    expect(res.getHeader("x-trace-id")).to.match(/^[0-9a-f]{32}$/);
+  });
+}
+
+docs {
+  ADDENDUM-3. No row is asserted here: `GET /interactions` shows only the
+  caller's own rows, so an anonymous row would not show. Live proof is the
+  absent `image_ingest.request_refused` line for this trace id in Loki and
+  an unchanged `audittrace_image_ingest_body_refused_total`.
+}

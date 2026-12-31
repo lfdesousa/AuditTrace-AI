@@ -16,6 +16,8 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from audittrace.services.model_catalogue.ids import MAX_ENTRIES, is_model_id
+
 logger = logging.getLogger(__name__)
 
 
@@ -197,6 +199,22 @@ class Settings(BaseSettings):
                     raise ValueError(f"route {prefix!r}: {exc}") from None
         return value
 
+    # I3 RUNTIME MODEL CATALOGUE: off (the default) is the behaviour without it. On,
+    # GET /v1/models and the chat route answer from the catalogue object
+    # (services/model_catalogue); model_catalogue_seed (first id = default) is in
+    # force while there is no object. The models themselves are NEVER settings.
+    model_catalogue_enabled: bool = False
+    model_catalogue_seed: list[str] = []
+
+    @field_validator("model_catalogue_seed")
+    @classmethod
+    def _check_catalogue_seed(cls, value: list[str]) -> list[str]:
+        if len(value) > MAX_ENTRIES or len(set(value)) != len(value):
+            raise ValueError(f"at most {MAX_ENTRIES} distinct model ids")
+        if not all(is_model_id(model) for model in value):
+            raise ValueError("each model id is trimmed, non-empty, at most 200 chars")
+        return value
+
     # IMAGES-AUDITED: ``POST /v1/images/generations``. ``images_url`` empty (the default)
     # disables the route: every request gets an explicit 501 ``images_not_configured``
     # and an audit row, never a bare 404. ``images_api_key`` is the default upstream's
@@ -299,6 +317,9 @@ class Settings(BaseSettings):
     # LibreChat BFF's service account), and admits only that mesh peer. Empty
     # (the default, and every deployment without a STRICT mesh): no route.
     refusal_ingest_writer: str = ""
+    # IR-1 ADDENDUM-5: the SPIFFE identity of the one workload that may read the request
+    # limits in force (the BFF). Empty: no such route. An identity, never a limit.
+    request_limits_reader: str = ""
     # The client a subject token must have been issued to (its ``azp``).
     refusal_ingest_subject_client: str = "audittrace-librechat"
 
@@ -699,6 +720,23 @@ class Settings(BaseSettings):
     # double-published. 60s grace + 30s interval handles that.
     scan_janitor_interval_seconds: int = 30
     scan_janitor_grace_seconds: int = 60
+
+    # ─── IR-1 image intake ────────────────────────────────────────────────
+    # Infrastructure bounds only: changing one needs a new pod. The switches
+    # (enabled, accepted formats, keep original, the two caps) live in the
+    # runtime policy file and have no setting.
+    image_ingest_max_bytes: int = Field(default=25_000_000, gt=0)
+    image_ingest_max_pixels: int = Field(default=50_000_000, gt=0)
+    image_ingest_max_files: int = Field(default=20, gt=0)
+    image_ingest_intake_concurrency: int = Field(default=4, ge=1)
+    image_ingest_request_concurrency: int = Field(default=4, ge=1)
+    image_ingest_max_request_bytes: int = Field(default=51_048_576, gt=0)
+    # One deadline for receiving the whole body of an image request; it frees
+    # the request's place. It never bounds the handler.
+    image_ingest_body_timeout_seconds: int = Field(default=300, ge=0)
+    image_ingest_staging_grace_seconds: int = Field(default=3600, ge=0)
+    scan_image_routing_key: str = "scan.image.requested"
+    scan_image_queue: str = "audittrace.scan.image.requests"
 
     # ─── SPEC #387 Phase 1 — auto-index outbox (WU-2/WU-3) ────────────────
     # One hop after the scan outbox above: ``IndexWorker`` drains the

@@ -76,16 +76,27 @@ class RuntimeConfigReader[T]:
             and clock() - self._checked_at < self.refresh_s
         )
 
-    async def current(self) -> ConfigSnapshot[T]:
-        if self._fresh():
+    async def current(self, *, fresh: bool = False) -> ConfigSnapshot[T]:
+        """The snapshot in force; with ``fresh`` the store is asked now, whatever
+        the age of the last check."""
+        if not fresh and self._fresh():
             return self._aged()
         async with self._lock_here():
             # The second look: callers that waited on the lock find the refresh done.
-            if not self._fresh():
+            if fresh or not self._fresh():
                 now = clock()
                 self._served = await self._refresh(now)
                 self._checked_at = now
             return self._aged()
+
+    async def stored(self) -> ConfigSnapshot[T]:
+        """What the store holds now, for a write that names what it replaces. A cached
+        copy is never that: when the store does not answer, the snapshot is
+        ``unreadable``, with no value and no hash."""
+        snapshot = await self.current(fresh=True)
+        if snapshot.served_from_cache:
+            return self._snapshot(outcomes.UNREADABLE)
+        return snapshot
 
     def _aged(self) -> ConfigSnapshot[T]:
         """The snapshot to serve between two checks. One served from the cache after a failed

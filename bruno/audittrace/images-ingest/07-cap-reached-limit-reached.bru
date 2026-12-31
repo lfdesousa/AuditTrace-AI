@@ -1,0 +1,57 @@
+meta {
+  name: 07 POST /memory/images: corpus cap reached: image_limit_reached
+  type: http
+  seq: 17
+}
+
+post {
+  url: {{baseUrl}}/memory/images?tier=corpus
+  body: multipartForm
+  auth: bearer
+}
+
+params:query {
+  tier: corpus
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:multipart-form {
+  files: @file({{imageGoodPath}})
+}
+
+script:pre-request {
+  // never let an earlier request's trace id stand in for this one
+  bru.setEnvVar("traceId", "");
+}
+
+script:post-response {
+  bru.setEnvVar("traceId", res.getHeader("x-trace-id") || "");
+}
+
+tests {
+  test("answers 422 with a trace id", function() {
+    expect(res.getStatus()).to.equal(422);
+    expect(res.getHeader("x-trace-id")).to.match(/^[0-9a-f]{32}$/);
+  });
+  test("refuses the file with the cap in the message", function() {
+    const items = res.getBody().items;
+    expect(items.length).to.equal(1);
+    expect(items[0].status).to.equal("refused");
+    expect(items[0].code).to.equal("image_limit_reached");
+    expect(items[0].message).to.equal(
+      "The image library holds its maximum of " +
+      bru.getEnvVar("imageCorpusCapLow") +
+      " images: ask the administrator to raise the limit."
+    );
+  });
+}
+
+docs {
+  IR-1 live check L10. Run after
+  `system/06-image-ingest-policy-put-corpus-cap`, with at least
+  `imageCorpusCapLow` corpus images pending or stored (run `02` first). Then
+  run `system/07-image-ingest-policy-put-restore`.
+}

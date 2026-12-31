@@ -19,7 +19,9 @@ import secrets
 from dataclasses import dataclass
 from typing import Any
 
-DIALECT_APERTUS = "apertus-native-v1"
+from audittrace.services.model_catalogue.dialects import (
+    DIALECT_APERTUS as DIALECT_APERTUS,
+)
 
 MAX_PAYLOAD_CHARS = 32768
 _MAX_CALLS = 16

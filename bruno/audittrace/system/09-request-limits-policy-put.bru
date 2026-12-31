@@ -1,0 +1,63 @@
+meta {
+  name: PUT /system/request-limits/policy (one limit changed)
+  type: http
+  seq: 9
+}
+
+put {
+  url: {{baseUrl}}/system/request-limits/policy
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "version": 1
+  }
+}
+
+script:pre-request {
+  // The document is what 08 read, with ONE field changed: `requestLimitsField` (default
+  // max_bodies_in_flight_per_user) set to `requestLimitsValue` (default 4). No number of the
+  // policy lives in this file or in an environment file.
+  const before = bru.getVar("requestLimitsBefore");
+  if (!before) {
+    throw new Error("run 08-request-limits-policy-get first");
+  }
+  const document = Object.assign({ version: 1 }, JSON.parse(before));
+  const field = bru.getEnvVar("requestLimitsField") || "max_bodies_in_flight_per_user";
+  document[field] = Number(bru.getEnvVar("requestLimitsValue") || 4);
+  bru.setVar("requestLimitsSent", JSON.stringify(document));
+  req.setBody(document);
+}
+
+script:post-response {
+  // 10 checks that the policy it replaces is the one stored here.
+  if (res.getStatus() === 200) {
+    bru.setVar("requestLimitsSha", res.getBody().sha256);
+  }
+}
+
+tests {
+  test("200 with the outcome, the document hash and the previous hash", function() {
+    expect(res.getStatus()).to.equal(200);
+    const body = res.getBody();
+    expect(body.outcome).to.equal("valid");
+    expect(body.sha256).to.match(/^[0-9a-f]{64}$/);
+    expect(body).to.have.property("previous_sha256");
+    expect(body).to.have.property("etag");
+  });
+}
+
+docs {
+  IR-1 ADDENDUM-5 section 6. The route writes ONE `policy_change` row (`kind`
+  `request_limits_policy_change`, the whole document) BEFORE it stores the file; 400
+  `request_limits_policy_invalid` for a document that breaks a bound or a rule, with the
+  rule named. The memory server applies it at once on the replica that took the write and
+  within 60 s on another; the BFF within its refresh period (30 s) after that. Run 10 to
+  restore what 08 read.
+}

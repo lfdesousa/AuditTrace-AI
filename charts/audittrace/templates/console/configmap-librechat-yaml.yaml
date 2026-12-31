@@ -72,7 +72,7 @@ data:
             X-AuditTrace-Message-Id: '{{ "{{LIBRECHAT_BODY_MESSAGEID}}" }}'
           models:
             default: {{ include "audittrace.consoleModels" . }}
-            fetch: false
+            fetch: {{ .Values.console.librechat.modelsFetch | default false }}
           titleConvo: false
           # BFF-CHAT-ROUTE-ERRORS R9: bound the client's retries of a 5xx (the
           # default is six). The value is a chart value, never a literal here.

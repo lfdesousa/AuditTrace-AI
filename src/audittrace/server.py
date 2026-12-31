@@ -28,10 +28,14 @@ from audittrace.routes import (
     context,
     evidence,
     health,
+    image_ingest_policy,
     images,
     mcp,
     memory,
+    memory_images,
+    model_catalogue,
     refusals,
+    request_limits_policy,
     session,
     web_search,
     web_search_policy,
@@ -54,6 +58,7 @@ from audittrace.routes.console_tool_favorites import (
     router as console_tool_favorites_router,
 )
 from audittrace.routes.memory_upload import router as memory_upload_status_router
+from audittrace.services.model_catalogue.catalogue import CATALOGUE
 from audittrace.services.session_gc_janitor import SessionGCJanitor
 from audittrace.services.session_summarizer import SessionSummarizer
 from audittrace.trace_id_header import TRACE_ID_HEADER, TraceIdHeaderMiddleware
@@ -229,6 +234,9 @@ async def _bootstrap_scan_pipeline(app: FastAPI, settings: Any) -> Any:
     """
     import contextlib  # noqa: PLC0415 — local to keep import surface tight
 
+    from audittrace.services.image_wiring import (  # noqa: PLC0415
+        build_image_services,
+    )
     from audittrace.services.index_janitor import IndexJanitor  # noqa: PLC0415
     from audittrace.services.index_worker import (  # noqa: PLC0415
         IndexRequestEnvelope,
@@ -302,10 +310,15 @@ async def _bootstrap_scan_pipeline(app: FastAPI, settings: Any) -> Any:
         name="index-janitor",
     )
 
+    image_applier, image_janitor = build_image_services(settings, scan_session_factory)
+    image_janitor_task = asyncio.create_task(
+        image_janitor.run(), name="image-staging-janitor"
+    )
     verdict_consumer = ScanVerdictConsumer(
         settings=settings,
         session_factory=scan_session_factory,
         index_queue=index_queue,
+        images=image_applier,
     )
     stack.push_async_callback(verdict_consumer.aclose)
     audit_consumer = ScanAuditConsumer(
@@ -327,6 +340,7 @@ async def _bootstrap_scan_pipeline(app: FastAPI, settings: Any) -> Any:
             scan_audit_task,
             index_worker_task,
             index_janitor_task,
+            image_janitor_task,
         )
         for t in tasks:
             t.cancel()
@@ -613,6 +627,12 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     # section 2), built here (not at import: it binds to the running loop) and closed
     # below. The timeout is set per request from ``images_upstream_timeout_s``.
     async with (
+        # I3 MODEL CATALOGUE: ONE task refreshes it at the request-limits policy's
+        # model_catalogue_refresh_seconds, with or without traffic; it is cancelled here
+        # at shutdown. Switched off: the task does not run.
+        CATALOGUE.running()
+        if settings.model_catalogue_enabled
+        else contextlib.nullcontext(),
         httpx.AsyncClient(follow_redirects=False) as images_client,
         # B6 WEB-SEARCH-AUDITED: the shared client of the search provider (and of in-process
         # page reads). It never follows a redirect: every hop is validated by the fetch path.
@@ -871,6 +891,12 @@ def create_app() -> FastAPI:
         app.include_router(refusals.router, tags=["audit"])
     app.include_router(session.router, prefix="/session", tags=["session"])
     app.include_router(memory.router, prefix="/memory", tags=["memory"])
+    # IR-1 — image intake, the owner's row read, and the operator's policy route.
+    app.include_router(memory_images.router, prefix="/memory", tags=["memory"])
+    app.include_router(image_ingest_policy.router, prefix="/system", tags=["system"])
+    app.include_router(request_limits_policy.router, prefix="/system", tags=["system"])
+    if _settings.request_limits_reader:
+        app.include_router(request_limits_policy.effective_router, tags=["system"])
     # ADR-048 PR-B3 — GET /memory/upload/status?scan_id=...
     # Owns its own prefix `/memory/upload` (sibling to memory.router's
     # `/memory`), so it adds the status endpoint without forcing the
@@ -974,6 +1000,7 @@ def create_app() -> FastAPI:
     # operator-admin endpoints.
     app.include_router(admin.router, prefix="/system", tags=["system"])
     app.include_router(web_search_policy.router, prefix="/system", tags=["system"])
+    app.include_router(model_catalogue.router, prefix="/system", tags=["system"])
     app.include_router(health.router, tags=["health"])
     # ADR-063 Phase 1 — additive MCP entry-interface. Owns its own path
     # (POST /mcp) alongside /v1/chat/completions, never inside it

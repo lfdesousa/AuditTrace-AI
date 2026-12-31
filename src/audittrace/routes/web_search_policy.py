@@ -222,7 +222,7 @@ async def put_read_policy(
                 requested,
             )
             return _engine_not_supported(ceiling)
-        old = await policy.current()
+        old = await policy.current(fresh=True)  # not this replica's cached read
         who = {"user_id": user.user_id, "trace_id": telemetry.current_trace_id_hex()}
         stored = await _row(
             user,

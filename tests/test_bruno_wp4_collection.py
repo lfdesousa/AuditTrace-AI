@@ -40,7 +40,8 @@ PAGED_LISTS = [
     IDENT / "09-operator-audit-list.bru",
 ]
 MCP_READ = COLLECTION / "mcp" / "02-tools-call-read.bru"
-RUNTIME_VARS = {"mcpSessionId"}
+# set at run time: by the MCP session request, and by images-ingest/02 in the same run
+RUNTIME_VARS = {"mcpSessionId", "imageItemId"}
 
 # role -> bearer token variable, per identity request
 TOKEN_BY_FILE = {
@@ -61,6 +62,7 @@ TOKEN_BY_FILE = {
     "14-restricted-evidence-by-interaction.bru": "tokenUserA",
     "18-userb-audit-list.bru": "tokenUserB",
     "19-userb-conversational-list.bru": "tokenUserB",
+    "20-userb-read-usera-image-404.bru": "tokenUserB",
 }
 # expected single status per identity request (the curator write answers 404)
 STATUS_BY_FILE = {name: 200 for name in TOKEN_BY_FILE}
@@ -76,6 +78,7 @@ for _name in (
     "14-restricted-evidence-by-interaction.bru",
 ):
     STATUS_BY_FILE[_name] = 403  # the restricted client holds no audittrace:audit
+STATUS_BY_FILE["20-userb-read-usera-image-404.bru"] = 404  # not the caller's own image
 
 
 def _token(path: Path) -> str:

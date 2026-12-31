@@ -207,7 +207,7 @@ spec:
                 echo "  ✓ created ${SHARED_BUCKET}"
               fi
 
-              {{- if .Values.webSearch.enabled }}
+              {{- if or .Values.webSearch.enabled .Values.memoryServer.modelCatalogue.enabled }}
               # B6 WEB-SEARCH-AUDITED (ADDENDUM-1 4.5): the read policy lives under policy/
               # in the shared bucket. Versioning keeps every earlier document in the
               # bucket; the audit does not depend on it (the policy_change rows hold the
@@ -276,7 +276,7 @@ spec:
                 "Statement": [
                   {
                     "Effect": "Allow",
-                    "Action": ["s3:PutObject"],
+                    "Action": ["s3:PutObject", "s3:AbortMultipartUpload"],
                     "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/quarantine/*"]
                   },
                   {
@@ -308,11 +308,41 @@ spec:
                       "arn:aws:s3:::${PRIVATE_BUCKET}",
                       "arn:aws:s3:::${PRIVATE_BUCKET}/*"
                     ]
+                  },
+                  {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject", "s3:DeleteObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/images-staging/*"]
+                  },
+                  {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/images/*"]
+                  },
+                  {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject", "s3:PutObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/policy/image-ingest/*"]
+                  },
+                  {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject", "s3:PutObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/policy/request-limits/*"]
+                  },
+                  {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/policy/image-sources/*"]
                   }{{ if .Values.webSearch.enabled }},
                   {
                     "Effect": "Allow",
                     "Action": ["s3:GetObject", "s3:PutObject"],
                     "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/policy/*"]
+                  }{{ else if .Values.memoryServer.modelCatalogue.enabled }},
+                  {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject", "s3:PutObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/policy/models/*"]
                   }{{ end }}
                 ]
               }
@@ -343,11 +373,16 @@ spec:
                     "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/episodic/papers/*"]
                   },
                   {
+                    "Effect": "Allow",
+                    "Action": ["s3:PutObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/images-staging/*"]
+                  },
+                  {
                     "Effect": "Deny",
                     "Action": ["s3:GetObject"],
                     "Resource": [
                       "arn:aws:s3:::${SHARED_BUCKET}/procedural/*",
-                      "arn:aws:s3:::${SHARED_BUCKET}/trust-store/*"{{ if .Values.webSearch.enabled }},
+                      "arn:aws:s3:::${SHARED_BUCKET}/trust-store/*"{{ if or .Values.webSearch.enabled .Values.memoryServer.modelCatalogue.enabled }},
                       "arn:aws:s3:::${SHARED_BUCKET}/policy/*"{{ end }}
                     ]
                   }

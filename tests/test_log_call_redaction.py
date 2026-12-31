@@ -926,9 +926,11 @@ def test_g3_require_user_span_redacts_the_bearer(monkeypatch, _g3_env):
     otel_trace.get_tracer_provider().add_span_processor(SimpleSpanProcessor(exporter))
 
     app = FastAPI()
+    registered: list[tuple[str, ...]] = []
 
     @app.get("/whoami")
     async def whoami(user: UserContext = Depends(auth_mod.require_user)):
+        registered.append(request_secrets())
         return {"user_id": user.user_id}
 
     token = _mint_jwt()
@@ -961,6 +963,8 @@ def test_g3_require_user_span_redacts_the_bearer(monkeypatch, _g3_env):
     assert debug_records, "expected a DEBUG INPUT record"
     formatted = StructuredFormatter().format(debug_records[-1])
     assert token not in formatted
+    # the marker above is the by-value registry's: the token was registered
+    assert registered and token in registered[0]
 
     telemetry._reset_for_tests()
     telemetry.init_telemetry(
@@ -3103,13 +3107,17 @@ def _find_tracer_escape_sites_in_tests() -> list[tuple[str, str, str]]:
 
 # FROZEN — the complete, enumerated set of ``telemetry._tracer``/
 # ``set_tracer_provider`` escape sites across the ENTIRE tests/ tree, as
-# measured against this commit (20: 17 ``setattr`` + 3
-# ``set_tracer_provider`` — ADDENDUM A fact A6 measured 14+3=17 at the
-# pre-fix base; this build's OWN G5/G5b/G7 tests legitimately added 3
-# more ``setattr`` sites). Regenerate with
+# measured against this commit (26: 23 ``setattr`` + 3
+# ``set_tracer_provider``). History: ADDENDUM A fact A6 measured 14+3=17
+# at the pre-fix base; that build's OWN G5/G5b/G7 tests added 3 more
+# ``setattr`` sites; later items widened it by hand. Regenerate with
 # ``_find_tracer_escape_sites_in_tests()`` and update BY HAND whenever a
 # legitimate new site is added — never programmatically.
 _FROZEN_TRACER_ESCAPE_SITES_IN_TESTS: tuple[tuple[str, str, str], ...] = (
+    # IR-1 (widened BY HAND): the two image-ingest no-leak rigs install a recording
+    # tracer on the module and restore it (monkeypatch).
+    ("tests/_image_ingest_rig.py", "leak_rig", "setattr(telemetry,_tracer)"),
+    ("tests/_image_ingest_rig_a1.py", "leak_rig_a1", "setattr(telemetry,_tracer)"),
     (
         "tests/console_store/test_base_stamping.py",
         "test_trace_id_is_none_when_no_span_is_active_during_the_write",
@@ -3177,6 +3185,13 @@ _FROZEN_TRACER_ESCAPE_SITES_IN_TESTS: tuple[tuple[str, str, str], ...] = (
         "tests/test_memory_upload_handler.py",
         "test_propagates_active_traceparent",
         "set_tracer_provider",
+    ),
+    # I3 (widened BY HAND): the deadline log line of a refresh must carry the
+    # trace id of the span the aspect opens (monkeypatch, restored).
+    (
+        "tests/test_model_catalogue_deadline.py",
+        "test_a_check_of_a_silent_store_ends_at_half_the_refresh_and_is_failed",
+        "setattr(telemetry,_tracer)",
     ),
     (
         "tests/test_observability.py",
