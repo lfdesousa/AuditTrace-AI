@@ -4311,22 +4311,27 @@ class TestCorpusScopeGovernance:
     scopes for Layer 5 (the Shared Corpus), one read/write pair per recall
     collection (``decisions``, ``skills``, ``semantic``).
 
-    Write (and, in this Phase-A pass, read too — there is no Curator client
-    yet) is operator/curator-tier: optional-only on ``admin-client``, never
+    Write is operator/curator-tier: optional-only on ``admin-client``, never
     granted (default or optional) to end-user clients (``audittrace-opencode``,
     ``audittrace-webui``) or to the reserved SC-09 ``audittrace-restricted``
     client (see the sibling guard added to
     ``TestRestrictedClientStaysRestricted`` below).
+
+    Read, amended 2026-12-31 (operator decision): the device-flow client
+    ``audittrace-opencode`` offers the three read scopes of
+    ``decisions``/``skills``/``semantic`` as OPTIONAL (role-gated by
+    ``corpus-curator``); see ``tests/test_realm_opencode_corpus_read_scopes.py``.
 
     Falsifiable:
 
     * a corpus scope declared in a realm file but missing from
       ``audittrace.auth.ALL_SCOPES`` (or vice-versa) fails
       ``test_corpus_scopes_match_all_scopes_dict``;
-    * granting a corpus scope to ``audittrace-opencode``/``audittrace-webui``
-      fails ``test_corpus_scopes_not_on_end_user_clients``;
-    * granting a corpus scope to any client other than ``admin-client``
-      fails ``test_corpus_write_only_granted_to_admin_client``.
+    * granting a corpus scope to ``audittrace-webui``, or anything but the three
+      optional read scopes to ``audittrace-opencode``, fails
+      ``test_corpus_scopes_not_on_end_user_clients``;
+    * granting a corpus scope to any other client fails
+      ``test_corpus_write_only_granted_to_admin_client``.
     """
 
     _EXPECTED_CORPUS_SCOPES: frozenset[str] = frozenset(
@@ -4344,6 +4349,16 @@ class TestCorpusScopeGovernance:
     )
 
     _END_USER_CLIENT_IDS: tuple[str, ...] = ("audittrace-opencode", "audittrace-webui")
+
+    #: Operator decision 2026-12-31: the device-flow client may ASK for these three,
+    #: and Keycloak grants them only to a holder of the realm role corpus-curator.
+    _ROLE_GATED_OPENCODE_OPTIONAL: frozenset[str] = frozenset(
+        {
+            "memory:corpus:decisions:read",
+            "memory:corpus:skills:read",
+            "memory:corpus:semantic:read",
+        }
+    )
 
     def test_realm_declares_all_corpus_scopes(self) -> None:
         """Chart-rendered realm (the file actually imported on a fresh
@@ -4400,33 +4415,37 @@ class TestCorpusScopeGovernance:
 
     @pytest.mark.parametrize("client_id", ["audittrace-opencode", "audittrace-webui"])
     def test_corpus_scopes_not_on_end_user_clients(self, client_id: str) -> None:
-        """WU-A3: end-user clients get NO corpus scope in EITHER set for
-        this governance-floor pass — the whole ``memory:corpus:*`` family
-        stays operator/curator-tier."""
+        """WU-A3, amended 2026-12-31: ``audittrace-webui`` gets NO corpus scope in
+        EITHER set; ``audittrace-opencode`` gets no default one and only the three
+        read scopes as optional."""
         realm = _rendered_realm_json(_render())
         for c in realm.get("clients", []) or []:
             if c.get("clientId") != client_id:
                 continue
-            both = set(c.get("defaultClientScopes") or []) | set(
-                c.get("optionalClientScopes") or []
+            default = set(c.get("defaultClientScopes") or [])
+            optional = set(c.get("optionalClientScopes") or [])
+            if client_id == "audittrace-opencode":
+                optional -= self._ROLE_GATED_OPENCODE_OPTIONAL
+            offenders = sorted(
+                s for s in default | optional if s.startswith("memory:corpus:")
             )
-            offenders = sorted(s for s in both if s.startswith("memory:corpus:"))
             assert not offenders, (
                 f"Drift: client {client_id!r} was granted corpus scope(s) "
                 f"{offenders} — WU-A3 (ADR-062 §4) requires corpus scopes "
-                "stay operator/curator-tier; end-user clients never get "
-                "them, in either scope set."
+                "stay operator/curator-tier for end-user clients, apart from "
+                "the optional read scopes of the 2026-12-31 decision."
             )
             return
         raise AssertionError(f"Client {client_id!r} not found in rendered realm")
 
     @pytest.mark.parametrize("webui_on", [False, True], ids=["webui-off", "webui-on"])
     def test_corpus_write_only_granted_to_admin_client(self, webui_on: bool) -> None:
-        """No client other than the operator-tier ``admin-client`` and, ONLY when the
-        hosted page is enabled, the dedicated ``audittrace-curator`` client may hold ANY
-        corpus scope (read or write). SPEC webui corpus curator R1 supersedes the
-        Phase-A "no Curator client yet" rule by addition: the curator client is the one
-        new holder, declared only with ``webui.enabled``."""
+        """No client other than the operator-tier ``admin-client``, the opencode client's
+        three optional read scopes (operator 2026-12-31) and, ONLY when the hosted page
+        is enabled, the dedicated ``audittrace-curator`` client may hold ANY corpus
+        scope. SPEC webui corpus curator R1 supersedes the Phase-A "no Curator client
+        yet" rule by addition: the curator client is declared only with
+        ``webui.enabled``."""
         extra = (
             [
                 "--set",
@@ -4447,10 +4466,13 @@ class TestCorpusScopeGovernance:
         holders: set[str] = set()
         for c in realm.get("clients", []) or []:
             client_id = c.get("clientId")
-            both = set(c.get("defaultClientScopes") or []) | set(
-                c.get("optionalClientScopes") or []
+            default = set(c.get("defaultClientScopes") or [])
+            optional = set(c.get("optionalClientScopes") or [])
+            if client_id == "audittrace-opencode":
+                optional -= self._ROLE_GATED_OPENCODE_OPTIONAL
+            granted = sorted(
+                s for s in default | optional if s.startswith("memory:corpus:")
             )
-            granted = sorted(s for s in both if s.startswith("memory:corpus:"))
             if granted:
                 holders.add(client_id)
             if granted and client_id not in allowed:

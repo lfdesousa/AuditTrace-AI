@@ -263,6 +263,14 @@ Services read/write **both** tiers and merge on recall:
   the existing least-privilege naming. Granularity lets a papers-ingester hold
   only `memory:corpus:semantic:write` while the Curator holds `decisions` +
   `skills` write.
+- **Amendment 2026-12-31 (operator decision): corpus READ on the device-flow
+  client.** `audittrace-opencode` offers
+  `memory:corpus:{decisions,skills,semantic}:read` as OPTIONAL client scopes (never
+  default). The `corpus-curator` realm role still gates them, so only a role holder
+  who asks for them receives them. No corpus write scope and no
+  `ai_research_papers` scope is offered there, and SC-09 holds none. Declared in
+  both realm files; an existing realm does not re-import, so the three client-scope
+  bindings are added by hand (the `ensure-memory-scopes` Job does not add them).
 - **Write is operator/curator-tier**: least privilege, client-allowlisted. The
   reserved SC-09 `audittrace-restricted` client is never granted any corpus
   write. Closes the coarse-master-key gap; the scope-drift guard must learn the

@@ -375,7 +375,7 @@ truth: `keycloak/realm-audittrace.json`):
 
 | Client | Flow | Default scopes |
 |---|---|---|
-| `audittrace-opencode` (ADR-032, humans) | Device Flow | `audittrace:query`, `:context`, `:audit`, all four `memory:*` |
+| `audittrace-opencode` (ADR-032, humans) | Device Flow | `audittrace:query`, `:context`, `:audit`, all four `memory:*`. Optional, asked for at login and `corpus-curator`-gated: `memory:corpus:{decisions,skills,semantic}:read` (operator 2026-12-31; no corpus write) |
 | `audittrace-dev` (dev tooling, `mint-dev-jwt.sh`) | client_credentials | READ-ONLY, EXPLICITLY REQUESTED (#370): `audittrace:query`, `:context`, `:audit`, plus `memory:{episodic,procedural,semantic}:read` and `memory:conversational:read-own`. **No write scope and no `audittrace:admin`.** The client's committed default set additionally includes `audittrace:index` (a write-triggering reindex scope), but `mint-dev-jwt.sh` deliberately does not request it — see the silent-admin-lock note below. |
 | `audittrace-restricted` (adversarial verification, SC-09) | Device Flow | `audittrace:query`, `:context`, `memory:conversational:read-own`. Holds **no audit or admin scope in either scope set** — deliberately, so its token cannot be widened by asking. |
 | `opencode-agent`, `continue-agent`, `roocode-agent` | client-JWT client_credentials | `audittrace:query` only (legacy, pre-ADR-032) |

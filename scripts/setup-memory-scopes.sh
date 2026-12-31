@@ -337,10 +337,10 @@ SCOPES=(
 # ADR-062 §4 — Layer 5 (Shared Corpus) granular scopes. Kept in a
 # separate array from SCOPES above because they are NOT bound with the
 # same CLIENT_KIND fan-out below: corpus scopes are operator/curator-tier
-# only (admin-client, optional) and must NEVER reach audittrace-opencode
-# or audittrace-webui in either scope set (WU-A3,
-# project_restricted_client_sc09_reserved). See the dedicated bind loop
-# after the SCOPES one.
+# only: this script binds them to admin-client, never to opencode or webui (WU-A3,
+# project_restricted_client_sc09_reserved). The realm files also offer the three
+# decisions/skills/semantic READ scopes as optional on audittrace-opencode
+# (2026-12-31; added by hand on a live realm). See the bind loop after SCOPES.
 CORPUS_SCOPES=(
   "memory:corpus:decisions:read"
   "memory:corpus:decisions:write"

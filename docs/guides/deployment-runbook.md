@@ -481,6 +481,15 @@ routes that need it. There is no login error.
 | `audittrace-admin` | `audittrace:admin` | the `admin-client` service account (given by the chart), plus whoever you add |
 | `corpus-curator` | the eight `memory:corpus:{decisions,skills,semantic,ai_research_papers}:{read,write}` scopes | the `admin-client` service account (given by the chart), plus whoever you add |
 
+**Corpus read scopes on the device-flow client.** The realm files offer
+`memory:corpus:{decisions,skills,semantic}:read` as OPTIONAL scopes of
+`audittrace-opencode`. A realm that already exists does not re-import and the hook
+Job does not add these bindings: add them by hand (Clients, `audittrace-opencode`,
+Client scopes, Add client scope, type Optional), before the upgrade that ships them,
+or `post-deploy-verify.sh` check 11 reports them as missing from live. A user needs
+the `corpus-curator` role to be granted them, and asks for them at login with
+`AUDITTRACE_EXTRA_SCOPES`.
+
 **Before the upgrade (one time, in the Keycloak admin console).** Create the realm
 role `audittrace-admin` and give it to your own user. The hook Job then finds the role
 and does not recreate it. If you skip this, your next login or refresh carries no
