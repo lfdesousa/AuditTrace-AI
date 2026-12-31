@@ -1,0 +1,40 @@
+meta {
+  name: POST /v1/chat/completions (a model that is not offered is 404)
+  type: http
+  seq: 32
+}
+
+post {
+  url: {{baseUrl}}/v1/chat/completions
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "model": "bruno-model-not-offered",
+    "messages": [ { "role": "user", "content": "Reply with a single word: bruno" } ],
+    "stream": false,
+    "max_tokens": 16
+  }
+}
+
+tests {
+  test("exactly 404", function() {
+    expect(res.getStatus()).to.equal(404);
+  });
+  test("OpenAI error form, model_not_found", function() {
+    expect(res.getBody().error.code).to.equal("model_not_found");
+    expect(res.getBody().error.param).to.equal("model");
+  });
+}
+
+docs {
+  Needs the model catalogue switched on (AUDITTRACE_MODEL_CATALOGUE_ENABLED). The
+  turn is refused before any upstream call and writes one failed audit row. With the
+  catalogue off the model name is forwarded to the provider and this request fails.
+}

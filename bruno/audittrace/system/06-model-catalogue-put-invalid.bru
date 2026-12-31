@@ -1,0 +1,40 @@
+meta {
+  name: PUT /system/models/catalogue - invalid document is refused (400)
+  type: http
+  seq: 6
+}
+
+put {
+  url: {{baseUrl}}/system/models/catalogue
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "version": 1,
+    "models": [
+      { "id": "bruno-a", "default": true },
+      { "id": "bruno-b", "default": true }
+    ]
+  }
+}
+
+tests {
+  test("exactly 400", function() {
+    expect(res.getStatus()).to.equal(400);
+  });
+  test("code is model_catalogue_invalid", function() {
+    expect(res.getBody().error.code).to.equal("model_catalogue_invalid");
+  });
+}
+
+docs {
+  Two defaults: refused, nothing stored; one failed `policy_change` row is written.
+  Read the catalogue again with `system/04`: its sha256 is unchanged.
+  Scope `audittrace:admin`.
+}

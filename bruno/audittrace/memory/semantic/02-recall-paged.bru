@@ -16,7 +16,7 @@ auth:bearer {
 
 body:json {
   {
-    "model": "audittrace-default",
+    "model": "{{chatModel}}",
     "messages": [
       { "role": "user", "content": "{{recallPagedPrompt}}" }
     ],

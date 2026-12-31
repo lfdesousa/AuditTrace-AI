@@ -16,7 +16,7 @@ auth:bearer {
 
 body:json {
   {
-    "model": "audittrace-default",
+    "model": "{{chatModel}}",
     "messages": [
       { "role": "user", "content": "{{chatPrompt}}" }
     ],
@@ -32,7 +32,7 @@ script:pre-request {
   // is rebuilt here so a prompt containing quotes cannot break the JSON.
   const prompt = bru.getEnvVar("chatPrompt");
   req.setBody({
-    model: "audittrace-default",
+    model: bru.getEnvVar("chatModel"),
     messages: [{ role: "user", content: prompt }],
     stream: false,
     max_tokens: 2048

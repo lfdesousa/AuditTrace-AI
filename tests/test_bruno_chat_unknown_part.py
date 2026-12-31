@@ -85,6 +85,7 @@ def test_posts_to_the_chat_route_with_the_access_token() -> None:
 def test_it_reads_and_sets_exactly_the_documented_variables() -> None:
     code = _code()
     assert set(re.findall(r'bru\.getEnvVar\("(\w+)"\)', code)) == {
+        "chatModel",
         "contentPartPrompt",
         "unknownPartCanary",
     }

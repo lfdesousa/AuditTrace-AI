@@ -1,0 +1,39 @@
+meta {
+  name: GET /system/models/catalogue - the catalogue in force
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/system/models/catalogue
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("exactly 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("names its outcome and source", function() {
+    const body = res.getBody();
+    expect(String(body.outcome)).to.match(/^.+$/);
+    expect(String(body.source)).to.match(/^(object|seed|seed_cold_start|none)$/);
+    const models = body.document ? body.document.models : [];
+    const enabled = models.filter(m => m.enabled !== false);
+    const ids = enabled.filter(m => m.default).concat(enabled.filter(m => !m.default)).map(m => m.id);
+    bru.setVar("catalogueEnabledIds", ids.join(","));
+  });
+}
+
+docs {
+  The model catalogue in force (I3): `document`, `sha256`, `outcome`, `source`
+  (`object`, `seed`, `seed_cold_start` or `none`; switched off: `none` with outcome
+  `off`). It stashes the enabled ids, default first, as the runtime variable
+  `catalogueEnabledIds`, which `chat/01-list-models.bru` pins in the same run.
+
+  Authorization: scope `audittrace:admin` (not in the default scope list).
+}

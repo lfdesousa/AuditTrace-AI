@@ -16,7 +16,7 @@ auth:bearer {
 
 body:json {
   {
-    "model": "audittrace-default",
+    "model": "{{chatModel}}",
     "messages": [
       { "role": "user", "content": "{{disconnectPrompt}}" }
     ],
@@ -54,7 +54,7 @@ script:pre-request {
         "X-Session-Id": sid
       },
       data: JSON.stringify({
-        model: "audittrace-default",
+        model: bru.getEnvVar("chatModel"),
         messages: [{ role: "user", content: bru.getEnvVar("disconnectPrompt") }],
         stream: true,
         max_tokens: 1024

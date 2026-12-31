@@ -1,0 +1,47 @@
+meta {
+  name: PUT /system/models/catalogue - change the offered models
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{baseUrl}}/system/models/catalogue
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {}
+}
+
+script:pre-request {
+  // The document comes from the variable only: there is no default, so a folder
+  // run can never change the offered models by accident.
+  const raw = bru.getEnvVar("catalogueDocument");
+  if (!raw) {
+    throw new Error("system/05: set catalogueDocument (JSON) to change the model catalogue; nothing sent");
+  }
+  req.setBody(JSON.parse(raw));
+}
+
+tests {
+  test("exactly 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("answers the sha256 of the stored document", function() {
+    expect(res.getBody().sha256).to.match(/^[0-9a-f]{64}$/);
+  });
+}
+
+docs {
+  CHANGES LIVE STATE: replaces the model catalogue (I3) with the JSON of the env var
+  `catalogueDocument`, for example
+  `{"version":1,"models":[{"id":"<id>","default":true}]}`
+  (`--env-var catalogueDocument='...'`). One `policy_change` audit row is written
+  before the object. In force on the answering replica at once, on the others within
+  60 s. Scope `audittrace:admin`.
+}

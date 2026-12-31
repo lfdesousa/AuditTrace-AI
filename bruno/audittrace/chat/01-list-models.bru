@@ -24,10 +24,19 @@ tests {
     expect(body.data).to.be.an("array");
     expect(body.data[0].id).to.be.a("string");
   });
+  test("the ids equal the enabled catalogue ids, default first", function() {
+    // Catalogue in force: system/04 ran in this run, or catalogueIds is set.
+    const pinned = bru.getVar("catalogueEnabledIds") || bru.getEnvVar("catalogueIds");
+    if (!pinned) return;
+    expect(res.getBody().data.map(m => m.id)).to.deep.equal(pinned.split(","));
+  });
 }
 
 docs {
   OpenAI-compatible model listing. Used by clients that want to
   enumerate available models before issuing a chat request. The
   `data[].id` is what clients pass as `model` in /chat/completions.
+
+  With the model catalogue on, the ids are the catalogue's enabled ids, default
+  first: pin them with `catalogueIds` (comma separated) or run `system/04` first.
 }

@@ -69,6 +69,8 @@ minimal.
 | `GET/POST/DELETE/PUT /memory/{layer}/{...}` | memory/{conversational,episodic,procedural,semantic}/01..05 |
 | `GET /system/trust-store` | system/01-trust-store-get.bru ← **NEW 2026-05-09** |
 | `POST /system/trust-store/refresh` | system/02-trust-store-refresh.bru ← **NEW 2026-05-09** |
+| `GET /system/models/catalogue` | system/04-model-catalogue-get.bru |
+| `PUT /system/models/catalogue` | system/05 (change, `catalogueDocument`), system/06 (invalid, 400), system/07 (without admin, 403) |
 | `POST /mcp` (JSON-RPC) | mcp/01-tools-list.bru, mcp/02-tools-call-read.bru, mcp/03-tools-call-write.bru, mcp/04-tools-call-broker-template.bru, mcp/05-no-auth-401.bru ← **NEW 2026-08-24 (ADR-063 Phase 2 Track C, folds read+write+broker+negative)** |
 
 ## Chat recall + TRACEPARENT-TRUST chain (BRUNO-CHAT-PARAM)
@@ -99,6 +101,7 @@ vacuously as separate runs) and F5 (no shipped request sends a
 | `chat/29-chat-measure-french-tasks.bru` | M9: five fixed French tasks chosen by `frenchTask` (1 to 5), invented material; scored by hand. |
 | `chat/30-chat-measure-web-search-tool.bru` | M8a, M12: streamed turn offering the console's `audittrace_web_search` definition; prompt from `webSearchPrompt`; forwarded tool names stashed. |
 | `chat/31-chat-measure-long-prompt.bru` | M7: the script builds a long prompt from `longPromptRepeats` with a marker as the last sentence; the answer names it and `prompt_tokens` reaches `longPromptMinTokens`. |
+| `chat/32-chat-model-not-offered.bru` | I3, catalogue on: a model that is not offered is 404 `model_not_found`, no upstream call. Every other chat request takes env `chatModel`. |
 | `images/01-generations-from-tool-call.bru` | F32 part 2, run in the SAME `bru run` after chat/25. `POST /v1/images/generations` with the stashed arguments (fallback env `imagesFallbackPrompt`). Env `imagesExpect`: `upstream-down` (default) asserts the exact 502 `images_upstream_error` error object, `ok` asserts 200 with a non-empty `data[0].b64_json`; `x-trace-id` stashed as `imagesTraceId`. |
 | `search/01..07` | B6 WU-L, the audited web search through the public API (`bru run search --env cluster`). `01` `POST /v1/web/search` (200, contract, row id stashed as `searchInteractionId`; needs `audittrace:web_search`, login with `AUDITTRACE_EXTRA_SCOPES="audittrace:web_search"`); `02` the restricted token slot `tokenUserA` gets exactly 403; `03` `PUT /system/web-search/read-policy` (admin, document from env `searchPolicyHosts`, default the listed set `en.wikipedia.org,fr.wikipedia.org` answering outcome `listed`; `--env-var searchPolicyHosts=*` is the explicit whole-web opt-in and answers `all`) 200; `04` an invalid document is exactly 400 `web_search_policy_invalid`; `05` `GET /evidence/interactions/{id}` of the search row, `integrity.recomputed` `match`; `06` the same PUT with an engine selection from env `searchPolicyEngines` (default `duckduckgo`, inside the chart ceiling) 200, which narrows the live selection (run `03` again afterwards: it restores every engine of the ceiling); `07` a selection naming `audittrace-no-such-engine` is exactly 400 `web_search_engine_not_supported`, `param` `engines`. Inputs `searchQuery`, `searchMaxResults`, `searchFetchPages`, `searchPolicyHosts`, `searchPolicyEngines`, `searchInteractionId` (env defaults). Pinned by `tests/test_bruno_search_folder.py`. |
 

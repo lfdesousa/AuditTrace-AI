@@ -178,7 +178,8 @@ def test_every_env_var_the_requests_read_is_one_of_the_three() -> None:
     code = DISCONNECT.read_text() + READBACK.read_text()
     read = set(re.findall(r'getEnvVar\("(\w+)"\)', code))
     # baseUrl / accessToken come from the environment + the collection's bridge
-    assert read - {"baseUrl", "accessToken"} == set(ENV_NAMES)
+    # and the route name every chat request takes (I3)
+    assert read - {"baseUrl", "accessToken"} == set(ENV_NAMES) | {"chatModel"}
 
 
 # --------------------------------------------------------------- behavioural
