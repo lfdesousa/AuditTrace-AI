@@ -26,6 +26,11 @@ one confidential client, one audit boundary, for both chat and memory:
 4. Proxies to the orchestrator with the minted token, streaming the
    response back byte-identical.
 
+**Model list — `GET /v1/models`:** the same token validation, scope
+pre-check and exchange as the chat path, then the memory server's answer
+relayed byte for byte (the caller's query string is not forwarded). A
+refusal is logged, never recorded as a refused turn.
+
 **Memory (Souvenirs panel) — `GET/POST/PUT/DELETE /memory/{path}`
 (M3-WU-D2-1):**
 

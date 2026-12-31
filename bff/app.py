@@ -27,7 +27,8 @@ own-agents-only v1, no naming collision on this side.
 ``GET/POST/DELETE /console/conversation-tags[/{path}]``, the
 console-conversation-tags proxy (Conversation-Tags domain, MongoDB-
 elimination EPIC) — own-tags-only v1, no naming collision on this side.
-``GET /health`` is the k8s-probe convenience every AuditTrace deployable
+``GET /v1/models`` (I3) relays the memory server's list of offered models
+with the chat route's validation and exchange. ``GET /health`` is the k8s-probe convenience every AuditTrace deployable
 carries.
 
 All proxy routes share one fail-closed shape (see the module
@@ -226,6 +227,7 @@ from bff.proxy import (
     ProxyError,
     proxy_chat_completions,
     proxy_images_generations,
+    proxy_models,
     proxy_web_search,
 )
 from bff.route_refusals import (
@@ -420,6 +422,64 @@ def create_app() -> FastAPI:
                     route="chat",
                 ),
                 request,
+            )
+
+    @app.get("/v1/models", response_model=None)
+    @route_last_resort("models")
+    async def models(
+        request: Request,
+        settings: Settings = Depends(get_settings),
+        http_client: httpx.AsyncClient = Depends(get_http_client),
+    ) -> StreamingResponse | JSONResponse:
+        """The models the console may offer: the chat route's inbound validation, scope
+        pre-check and exchange, then the memory server's answer unchanged. A listing is
+        not an interaction, so a refusal here is logged and never recorded."""
+        token = _extract_bearer_token(request.headers.get("authorization"))
+        try:
+            claims = await validate_inbound_token(token, settings, http_client)
+        except InboundTokenError as exc:
+            return refuse_route(
+                "models",
+                for_inbound_failure(exc.failure),
+                request.headers,
+                sub=None,
+                cause=exc,
+            )
+        assert token is not None  # validate_inbound_token raises for a falsy token
+        inbound_sub = claims["sub"]
+        request.state.verified_sub = inbound_sub
+        inbound_scopes = frozenset(str(claims.get("scope", "")).split())
+        missing = missing_chat_scopes(inbound_scopes)
+        if missing:
+            return insufficient_scope_response(inbound_sub, missing, route="chat")
+        try:
+            minted_token = await exchange_token(
+                token,
+                inbound_sub,
+                settings,
+                http_client,
+                requested_scope=CHAT_SCOPE_STRING,
+                audience=settings.chat_exchange_audience,
+                scope_ceiling=CHAT_SCOPE_CEILING
+                & (inbound_scopes | OIDC_PROTOCOL_SCOPES),
+            )
+        except TokenExchangeError as exc:
+            return refuse_route(
+                "models",
+                for_exchange_failure(exc.failure),
+                request.headers,
+                sub=inbound_sub,
+                cause=exc,
+            )
+        try:
+            return await proxy_models(minted_token, settings, http_client)
+        except ProxyError as exc:
+            return refuse_route(
+                "models",
+                UPSTREAM_UNAVAILABLE,
+                request.headers,
+                sub=inbound_sub,
+                cause=exc,
             )
 
     @app.post("/v1/images/generations", response_model=None)

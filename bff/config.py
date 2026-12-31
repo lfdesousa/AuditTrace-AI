@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     # profile, cloud rig) — never hardcode a second value in code.
     orchestrator_base_url: str = "http://localhost:8765"
     orchestrator_chat_path: str = "/v1/chat/completions"
+    # I3 model catalogue: the list the console fetches, proxied by ``GET /v1/models``.
+    orchestrator_models_path: str = "/v1/models"
     # IMAGES-AUDITED: the orchestrator's audited image route, proxied by
     # ``POST /v1/images/generations`` (same discipline as the chat path above).
     orchestrator_images_path: str = "/v1/images/generations"

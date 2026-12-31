@@ -161,6 +161,31 @@ async def _proxy_post(
         headers=headers,
         timeout=settings.orchestrator_timeout_seconds,
     )
+    return await _relay_response(request, http_client)
+
+
+async def proxy_models(
+    minted_token: str, settings: Settings, http_client: httpx.AsyncClient
+) -> StreamingResponse:
+    """``GET`` the orchestrator's ``/v1/models`` with the minted token and relay the answer
+    byte for byte. The caller's query string is not forwarded."""
+    url = settings.orchestrator_base_url.rstrip("/") + settings.orchestrator_models_path
+    request = http_client.build_request(
+        "GET",
+        url,
+        headers={
+            "Authorization": f"Bearer {minted_token}",
+            "X-Source": settings.proxy_source_label,
+        },
+        timeout=settings.orchestrator_timeout_seconds,
+    )
+    return await _relay_response(request, http_client)
+
+
+async def _relay_response(
+    request: httpx.Request, http_client: httpx.AsyncClient
+) -> StreamingResponse:
+    """Send ``request`` and relay the upstream's status, headers and bytes."""
     try:
         upstream = await http_client.send(request, stream=True)
     except httpx.HTTPError as exc:
