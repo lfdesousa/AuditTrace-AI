@@ -16,6 +16,8 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from audittrace.services.model_catalogue.ids import MAX_ENTRIES, is_model_id
+
 logger = logging.getLogger(__name__)
 
 
@@ -195,6 +197,22 @@ class Settings(BaseSettings):
                     _check_route_base_url(route)
                 except ValueError as exc:
                     raise ValueError(f"route {prefix!r}: {exc}") from None
+        return value
+
+    # I3 RUNTIME MODEL CATALOGUE: off (the default) is the behaviour without it. On,
+    # GET /v1/models and the chat route answer from the catalogue object
+    # (services/model_catalogue); model_catalogue_seed (first id = default) is in
+    # force while there is no object. The models themselves are NEVER settings.
+    model_catalogue_enabled: bool = False
+    model_catalogue_seed: list[str] = []
+
+    @field_validator("model_catalogue_seed")
+    @classmethod
+    def _check_catalogue_seed(cls, value: list[str]) -> list[str]:
+        if len(value) > MAX_ENTRIES or len(set(value)) != len(value):
+            raise ValueError(f"at most {MAX_ENTRIES} distinct model ids")
+        if not all(is_model_id(model) for model in value):
+            raise ValueError("each model id is trimmed, non-empty, at most 200 chars")
         return value
 
     # IMAGES-AUDITED: ``POST /v1/images/generations``. ``images_url`` empty (the default)

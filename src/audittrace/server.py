@@ -57,6 +57,7 @@ from audittrace.routes.console_tool_favorites import (
     router as console_tool_favorites_router,
 )
 from audittrace.routes.memory_upload import router as memory_upload_status_router
+from audittrace.services.model_catalogue.catalogue import CATALOGUE
 from audittrace.services.session_gc_janitor import SessionGCJanitor
 from audittrace.services.session_summarizer import SessionSummarizer
 from audittrace.trace_id_header import TRACE_ID_HEADER, TraceIdHeaderMiddleware
@@ -625,6 +626,11 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     # section 2), built here (not at import: it binds to the running loop) and closed
     # below. The timeout is set per request from ``images_upstream_timeout_s``.
     async with (
+        # I3 MODEL CATALOGUE: ONE task refreshes it every 60 s, with or without traffic;
+        # it is cancelled here at shutdown. Switched off: nothing is read.
+        CATALOGUE.running()
+        if settings.model_catalogue_enabled
+        else contextlib.nullcontext(),
         httpx.AsyncClient(follow_redirects=False) as images_client,
         # B6 WEB-SEARCH-AUDITED: the shared client of the search provider (and of in-process
         # page reads). It never follows a redirect: every hop is validated by the fetch path.

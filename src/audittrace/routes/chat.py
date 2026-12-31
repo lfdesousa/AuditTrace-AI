@@ -54,6 +54,7 @@ from audittrace.media import (
     redact_media_payloads,
 )
 from audittrace.media.payload_scrub import scrub_strings
+from audittrace.routes import _model_catalogue_check as catalogue_check
 from audittrace.routes import _upstream_errors as upstream_errors
 from audittrace.routes._llama_client import LLAMA_HTTPX_LIMITS, llama_auth_headers
 from audittrace.routes._memory_tool_loop import (
@@ -118,6 +119,8 @@ FAILURE_REQUEST_REFUSED = "request_refused"
 # the partial answer it was sent. Additive value of the closed set; no migration
 # (``interactions.failure_class`` is String(32)).
 FAILURE_CLIENT_DISCONNECTED = "client_disconnected"
+# The model catalogue cannot be read: no model may be used (String(32) column).
+FAILURE_MODEL_CATALOGUE_UNAVAILABLE = "model_catalogue_unavailable"
 
 
 def _openai_error_body(
@@ -1664,6 +1667,9 @@ async def list_models(
     Mistral upstream's models) — additive, defaults to the unrouted
     ``llama_url`` behaviour so existing callers are unaffected.
     """
+    catalogued = await catalogue_check.models_listing()
+    if catalogued is not None:
+        return catalogued
     settings = get_settings()
     try:
         chat_route = resolve_chat_route(
@@ -2389,6 +2395,20 @@ async def _chat_completions_impl(
             user_id=user.user_id,
             input_media=input_media,
         )
+
+    # MODEL CATALOGUE: the one model decision, after the media refusal (which wins)
+    # and before any route is resolved.
+    not_offered = await catalogue_check.check_chat_model(
+        payload,
+        project=payload["project"],
+        source=source,
+        question=query,
+        session_id=session_id,
+        user_id=user.user_id,
+        input_media=input_media,
+    )
+    if not_offered is not None:
+        return not_offered
 
     # PER-ROUTE UPSTREAM KEY: ONE resolution for both modes, here, so that a route
     # that is off or has no key is refused in the same audited branch, before any

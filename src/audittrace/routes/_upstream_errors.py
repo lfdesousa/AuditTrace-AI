@@ -557,3 +557,99 @@ async def refused_request_response(
         input_media=input_media,
     )
     return JSONResponse(status_code=400, content=refusal.body())
+
+
+#: error.code of a model the catalogue does not offer (operator ruling OQ-D).
+MODEL_NOT_FOUND_CODE = "model_not_found"
+
+
+async def model_not_offered_response(
+    model: str,
+    *,
+    project: str,
+    source: str,
+    question: str,
+    session_id: str,
+    user_id: str,
+    input_media: str | None,
+) -> JSONResponse:
+    """A model the catalogue does not offer: its ONE refused row, then the 404 in the
+    OpenAI error form. model is the cut text of what was asked."""
+    # Function-local import: same chat.py cycle as unsupported_content_error_body.
+    from audittrace.routes.chat import _openai_error_body
+
+    await _persist_refused_row(
+        MODEL_NOT_FOUND_CODE,
+        project=project,
+        source=source,
+        question=question,
+        session_id=session_id,
+        model=model,
+        user_id=user_id,
+        input_media=input_media,
+    )
+    body = _openai_error_body(
+        message=(
+            f"The model '{model}' is not offered by this service. "
+            "GET /v1/models lists the offered models."
+        ),
+        code=MODEL_NOT_FOUND_CODE,
+        type_="invalid_request_error",
+        param="model",
+        status=404,
+    )
+    return JSONResponse(status_code=404, content=body)
+
+
+def catalogue_unavailable_reply() -> JSONResponse:
+    """503: the list of offered models cannot be read, so none may be used."""
+    from audittrace.routes.chat import (
+        FAILURE_MODEL_CATALOGUE_UNAVAILABLE,
+        _openai_error_body,
+    )
+
+    body = _openai_error_body(
+        message=(
+            "The list of offered models cannot be read at the moment, so no model "
+            "can be used. Try again later."
+        ),
+        code=FAILURE_MODEL_CATALOGUE_UNAVAILABLE,
+        status=503,
+    )
+    return JSONResponse(status_code=503, content=body)
+
+
+async def catalogue_unavailable_response(
+    model: str,
+    *,
+    project: str,
+    source: str,
+    question: str,
+    session_id: str,
+    user_id: str,
+    input_media: str | None,
+) -> JSONResponse:
+    """A chat turn without a catalogue: its ONE failed row, then the 503."""
+    from audittrace.routes.chat import (
+        FAILURE_MODEL_CATALOGUE_UNAVAILABLE,
+        _persist_interaction,
+    )
+
+    await _persist_interaction(
+        project=project,
+        source=source,
+        question=question,
+        answer="",
+        prompt_tokens=0,
+        completion_tokens=0,
+        session_id=session_id,
+        model=model,
+        user_id=user_id,
+        status="failed",
+        failure_class=FAILURE_MODEL_CATALOGUE_UNAVAILABLE,
+        error_detail=FAILURE_MODEL_CATALOGUE_UNAVAILABLE,
+        duration_ms=0,
+        input_media=input_media,
+    )
+    logger.warning("chat request refused: the model catalogue is unavailable")
+    return catalogue_unavailable_reply()
