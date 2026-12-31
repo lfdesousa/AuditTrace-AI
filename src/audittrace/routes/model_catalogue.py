@@ -112,6 +112,8 @@ def _document_of(catalogue: Catalogue) -> dict[str, Any]:
             item["label"] = entry.label
         if entry.context_length is not None:
             item["context_length"] = entry.context_length
+        if entry.tool_call_dialect is not None:
+            item["tool_call_dialect"] = entry.tool_call_dialect
         models.append(item)
     return {"version": 1, "models": models}
 

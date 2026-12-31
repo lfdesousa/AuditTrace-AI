@@ -2,8 +2,9 @@
 
 Every rule of ADDENDUM-2 section 4 is refused as a ``SchemaError`` (the reader's
 ``invalid_schema``). The reserved ``upstream`` field is refused by name
-(:class:`UpstreamNotSupportedError`) so the write path can say so. There is no tool-call
-dialect key in version 1: unknown keys are refused.
+(:class:`UpstreamNotSupportedError`) so the write path can say so. An entry may name a
+``tool_call_dialect`` from the closed set of :mod:`.dialects`; absent means off.
+Unknown keys and unknown dialects are refused.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from audittrace.services.model_catalogue.dialects import DIALECTS
 from audittrace.services.model_catalogue.ids import (
     MAX_ENTRIES,
     MAX_ID_CHARS,
@@ -24,7 +26,15 @@ from audittrace.services.runtime_config.schema import ConfigSchema
 VERSION = 1
 _TOP_KEYS = frozenset({"version", "models"})
 _ENTRY_KEYS = frozenset(
-    {"id", "label", "enabled", "default", "context_length", "upstream"}
+    {
+        "id",
+        "label",
+        "enabled",
+        "default",
+        "context_length",
+        "upstream",
+        "tool_call_dialect",
+    }
 )
 
 
@@ -39,6 +49,7 @@ class Entry:
     enabled: bool = True
     default: bool = False
     context_length: int | None = None
+    tool_call_dialect: str | None = None
 
 
 @dataclass(frozen=True)
@@ -53,6 +64,17 @@ class Catalogue:
     @property
     def default_id(self) -> str:
         return next(entry.id for entry in self.entries if entry.default)
+
+    def dialect_of(self, model: str) -> str | None:
+        """The dialect of the ENABLED entry with exactly this id, or None."""
+        return next(
+            (
+                entry.tool_call_dialect
+                for entry in self.entries
+                if entry.id == model and entry.enabled
+            ),
+            None,
+        )
 
     def offers(self, model: str) -> bool:
         """Exact, case-sensitive match against an ENABLED entry."""
@@ -78,12 +100,18 @@ def _entry(raw: Any) -> Entry:
     context = raw.get("context_length")
     if context is not None and (type(context) is not int or context < 1):
         raise SchemaError("context_length")
+    dialect = raw.get("tool_call_dialect")
+    if "tool_call_dialect" in raw and not (
+        isinstance(dialect, str) and dialect in DIALECTS
+    ):
+        raise SchemaError("tool_call_dialect")
     return Entry(
         id=str(model_id),
         label=label,
         enabled=_flag(raw, "enabled", True),
         default=_flag(raw, "default", False),
         context_length=context,
+        tool_call_dialect=dialect,
     )
 
 

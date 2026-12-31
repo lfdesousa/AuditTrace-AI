@@ -201,6 +201,16 @@ class ModelCatalogue:
             and clock() - self._ok_at > MAX_STALE_S
         )
 
+    def dialect_of(self, model: str) -> str | None:
+        """The tool-call dialect of ``model`` in the held state; None when nothing may be
+        offered. Absent, null or "" is the default entry. No I/O."""
+        held = self._held
+        if held is None or held.catalogue is None or self._expired():
+            return None
+        if model is None or model == "":
+            model = held.catalogue.default_id
+        return held.catalogue.dialect_of(model)
+
     async def offer(self, model: object) -> Offer:
         """Absent, null or "" takes the default; an enabled id passes; all else is refused."""
         state = await self.view()

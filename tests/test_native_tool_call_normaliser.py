@@ -32,6 +32,7 @@ from audittrace.identity import UserContext
 from audittrace.logging_config import TraceContextFilter
 from audittrace.routes import _memory_tool_loop as mtl
 from audittrace.routes import chat
+from tests._model_catalogue_rig import catalogue_on, settings_env
 
 MODEL = "swiss-ai/Apertus-v1.5-70B"
 DIALECT = "apertus-native-v1"
@@ -1546,10 +1547,110 @@ def test_the_servers_own_memory_tools_and_prompt_hold_no_needle() -> None:
     assert offered and not _ntc().request_carries_marker([], offered)
 
 
+def _catalogue_document(*entries: dict[str, Any]) -> bytes:
+    return json.dumps({"version": 1, "models": list(entries)}).encode()
+
+
+NATIVE_ENTRY = {"id": MODEL, "default": True, "tool_call_dialect": DIALECT}
+PLAIN_ENTRY = {"id": "qwen"}
+
+
+async def _read_catalogue() -> None:
+    from audittrace.services.model_catalogue.catalogue import CATALOGUE
+
+    await CATALOGUE.check()
+
+
+def _capture_loops(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    got: dict[str, Any] = {}
+
+    async def fake_loop(**kw: Any) -> tuple[dict[str, Any], list[Any]]:
+        got["nonstream"] = kw.get("tool_call_dialect", "<absent>")
+        return json.loads(_json_reply({"content": ANSWER})[2]), []
+
+    async def fake_stream(**kw: Any) -> Any:
+        got["stream"] = kw.get("tool_call_dialect", "<absent>")
+        kw["result"].answer_text = ANSWER
+        yield chat._sse_content_frame("c1", 1, "mock", ANSWER)
+
+    monkeypatch.setattr(chat, "run_memory_tool_loop", fake_loop)
+    monkeypatch.setattr(chat, "_stream_memory_tool_loop", fake_stream)
+    return got
+
+
+def _ask(client: Any, stream: bool, **body: Any) -> None:
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "messages": [{"role": "user", "content": "q"}],
+            "project": "AuditTrace",
+            "stream": stream,
+            **body,
+        },
+    )
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["named", "absent-model-A6"])
+def test_catalogue_entry_dialect_reaches_both_loops(
+    named: bool, client: Any, tools_mode: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    got = _capture_loops(monkeypatch)
+    document = _catalogue_document(NATIVE_ENTRY, PLAIN_ENTRY)
+    with catalogue_on(monkeypatch, data=document):
+        for stream in (False, True):
+            _ask(client, stream, **({"model": MODEL} if named else {}))
+        assert got == {"nonstream": DIALECT, "stream": DIALECT}
+        got.clear()
+        for stream in (False, True):
+            _ask(client, stream, model="qwen")
+    assert got == {"nonstream": None, "stream": None}
+
+
+@pytest.mark.parametrize("absent", ["", None])
+def test_an_absent_model_takes_the_dialect_of_the_default_entry(
+    absent: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with catalogue_on(monkeypatch, data=_catalogue_document(NATIVE_ENTRY)):
+        asyncio.run(_read_catalogue())
+        assert _ntc().tool_call_dialect_for(absent) == DIALECT
+
+
 @pytest.mark.parametrize("model", ["", MODEL, "apertus", "qwen", DIALECT])
-def test_no_model_has_a_dialect_today(model: str) -> None:
-    """The feature is unreachable until the runtime catalogue carries the key."""
-    assert _ntc().tool_call_dialect_for(model) is None
+def test_catalogue_off_or_unavailable_gives_no_dialect(
+    model: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document = _catalogue_document(NATIVE_ENTRY)
+    with catalogue_on(monkeypatch, data=document):
+        assert _ntc().tool_call_dialect_for(model) is None  # nothing read yet
+        asyncio.run(_read_catalogue())
+        expected = DIALECT if model in ("", MODEL) else None
+        assert _ntc().tool_call_dialect_for(model) == expected  # the control
+        with settings_env(monkeypatch, AUDITTRACE_MODEL_CATALOGUE_ENABLED="false"):
+            assert _ntc().tool_call_dialect_for(model) is None  # switched off
+    with catalogue_on(monkeypatch, data=b"{"):
+        asyncio.run(_read_catalogue())
+        assert _ntc().tool_call_dialect_for(model) is None  # unavailable
+
+
+def test_an_entry_without_the_key_or_disabled_or_stale_has_no_dialect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from audittrace.services.model_catalogue import catalogue as catalogue_module
+
+    now = [1000.0]
+    monkeypatch.setattr(catalogue_module, "clock", lambda: now[0])
+    disabled = {"id": "off", "enabled": False, "tool_call_dialect": DIALECT}
+    document = _catalogue_document(NATIVE_ENTRY, PLAIN_ENTRY, disabled)
+    with catalogue_on(monkeypatch, data=document) as fake:
+        asyncio.run(_read_catalogue())
+        assert _ntc().tool_call_dialect_for(MODEL) == DIALECT
+        assert _ntc().tool_call_dialect_for("qwen") is None
+        assert _ntc().tool_call_dialect_for("off") is None
+        fake.data = ConnectionError("down")
+        now[0] += 3601
+        asyncio.run(_read_catalogue())
+        assert _ntc().tool_call_dialect_for(MODEL) is None
 
 
 def test_route_without_a_patch_leaves_the_markup_untouched(

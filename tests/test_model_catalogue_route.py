@@ -136,7 +136,7 @@ def test_change_row_old_names_outcome_and_source(
         {
             "version": 1,
             "models": [
-                {"id": "a", "default": True, "tool_call_dialect": "apertus-native-v1"}
+                {"id": "a", "default": True, "tool_call_dialect": "apertus-native-v9"}
             ],
         },
         b"{not json",
@@ -150,7 +150,7 @@ def test_change_row_old_names_outcome_and_source(
     ids=[
         "empty",
         "two-defaults",
-        "dialect-key",
+        "unknown-dialect",
         "not-json",
         "deep",
         "oversize-blank",
@@ -449,3 +449,21 @@ def test_a_valid_document_over_the_size_limit_is_400(
     assert writes.stored == []
     (row,) = rows()
     assert row.failure_class == "model_catalogue_invalid"
+
+
+def test_a_put_with_a_dialect_is_stored_and_answered_by_get(
+    world: tuple[TestClient, Writes],
+) -> None:
+    client, writes = world
+    body = {
+        "version": 1,
+        "models": [
+            {"id": "a", "default": True, "tool_call_dialect": "apertus-native-v1"},
+            {"id": "b"},
+        ],
+    }
+    assert put(client, body).status_code == 200
+    assert writes.stored == [canonical(body)]
+    got = get(client).json()["document"]["models"]
+    assert [m.get("tool_call_dialect") for m in got] == ["apertus-native-v1", None]
+    assert "tool_call_dialect" not in got[1]

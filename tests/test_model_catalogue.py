@@ -211,13 +211,6 @@ class TestTheSchema:
                 {"version": 1, "models": [entry("a", default=True, extra=1)]},
                 id="unknown-entry-key",
             ),
-            pytest.param(
-                {
-                    "version": 1,
-                    "models": [entry("a", default=True, tool_call_dialect="x")],
-                },
-                id="dialect-not-ratified",
-            ),
         ],
     )
     def test_each_rule_refuses(self, raw: Any) -> None:
@@ -249,6 +242,36 @@ class TestTheSchema:
             catalogue_module.COLD_WAIT_S,
         ) == ("policy/models/catalogue.json", 65536, 60, 3600, 5)
         assert catalogue_module.CATALOGUE.reader.key == catalogue_module.BUCKET_KEY
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["x", "", "APERTUS-NATIVE-V1", "apertus-native-v1 ", 1, True, None, [], {}],
+    ids=repr,
+)
+async def test_unknown_dialect_value_is_invalid_schema(
+    value: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The closed set is the normaliser's; anything else makes the WHOLE document invalid."""
+    bad = document(entry("a", default=True, tool_call_dialect=value))
+    with harness(monkeypatch, bad) as (cat, _fake, _clock):
+        await cat.check()
+        state = await cat.view()
+    assert (state.catalogue, state.outcome) == (None, "invalid_schema")
+
+
+def test_the_known_dialect_is_read_and_absent_means_off() -> None:
+    parsed = CatalogueSchema().parse(
+        json.loads(
+            document(
+                entry("a", default=True, tool_call_dialect="apertus-native-v1"),
+                entry("b"),
+            )
+        )
+    )
+    assert [e.tool_call_dialect for e in parsed.entries] == ["apertus-native-v1", None]
+    seeded = seed_catalogue(("a",))
+    assert seeded is not None and seeded.entries[0].tool_call_dialect is None
 
 
 # ──────────────────────────── the states ─────────────────────────────────
