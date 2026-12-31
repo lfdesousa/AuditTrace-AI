@@ -627,8 +627,9 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     # section 2), built here (not at import: it binds to the running loop) and closed
     # below. The timeout is set per request from ``images_upstream_timeout_s``.
     async with (
-        # I3 MODEL CATALOGUE: ONE task refreshes it every 60 s, with or without traffic;
-        # it is cancelled here at shutdown. Switched off: nothing is read.
+        # I3 MODEL CATALOGUE: ONE task refreshes it at the request-limits policy's
+        # model_catalogue_refresh_seconds, with or without traffic; it is cancelled here
+        # at shutdown. Switched off: the task does not run.
         CATALOGUE.running()
         if settings.model_catalogue_enabled
         else contextlib.nullcontext(),
