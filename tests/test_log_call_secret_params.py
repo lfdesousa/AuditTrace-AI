@@ -167,6 +167,7 @@ SECRET_NAMES = [
     "clientSecret",
     "apiKey",
     "APIKey",
+    "OIDCToken",  # only the acronym break splits this one
     "signingKey",
     "oauth2Token",
     # any letter case
