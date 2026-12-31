@@ -6336,7 +6336,7 @@ class TestServiceFailurePaths:
                 json={"filename": "ADR-fail.md", "content": "x"},
             )
         assert r.status_code == 502
-        assert "S3 write blocked" in r.json()["detail"]
+        assert r.json()["detail"] == "Memory-layer write failed"
 
     def test_episodic_update_502_on_service_runtime_error(
         self, client: TestClient

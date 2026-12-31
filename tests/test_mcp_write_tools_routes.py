@@ -42,6 +42,8 @@ Falsifiable acceptance criteria covered (spec Rule 1, Track A):
 from __future__ import annotations
 
 import importlib
+import json
+import logging
 import time
 from typing import Any
 
@@ -60,6 +62,12 @@ from audittrace.identity import UserContext, sentinel_user_context
 from audittrace.tools import mcp_write_handlers as write_handlers_mod
 from audittrace.tools import reset_registry_for_tests
 from audittrace.tools.mcp_write_registry import reset_mcp_write_registry_for_tests
+from tests.test_memory_exception_text import (
+    MARKER,
+    SQL_TABLE,
+    UNAUDITED,
+    database_error,
+)
 
 _READ_TOOL_NAMES = {
     "recall_decisions",
@@ -748,6 +756,53 @@ class TestHandlerFailurePaths:
 
         semantic = test_container._instances["semantic"]
         assert len(semantic._docs.get("decisions", [])) == 1
+
+    @pytest.mark.asyncio
+    async def test_memory_audit_write_failure_answer_holds_no_exception_text(
+        self,
+        client: TestClient,
+        test_container,
+        _real_auth_stack: None,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A real database error carries SQL text and bound values. The tool
+        answers one fixed sentence; the log keeps the exception."""
+        error = database_error()
+
+        async def _boom(*args: Any, **kwargs: Any) -> None:
+            raise error
+
+        monkeypatch.setattr(write_handlers_mod, "emit_memory_audit_event", _boom)
+        records: list[logging.LogRecord] = []
+        handler = logging.Handler()
+        handler.emit = records.append  # type: ignore[method-assign]
+        log = logging.getLogger("audittrace.tools.mcp_write_handlers")
+        log.addHandler(handler)
+        token = _make_real_jwt(
+            sub="curator-6", scope="memory:decisions:write", jti="jti-auditleak"
+        )
+        try:
+            r = client.post(
+                "/mcp",
+                json=_rpc(
+                    "tools/call",
+                    {
+                        "name": "write_decision",
+                        "arguments": {"document_id": "adr-600", "text": "x"},
+                    },
+                ),
+                headers=_bearer(token),
+            )
+        finally:
+            log.removeHandler(handler)
+
+        assert r.status_code == 200
+        assert r.json()["result"]["isError"] is True
+        content = r.json()["result"]["content"][0]["text"]
+        assert json.loads(content) == {"error": UNAUDITED}
+        for leak in (MARKER, SQL_TABLE, "INSERT", "sqlite"):
+            assert leak not in r.text
+        assert [rec for rec in records if rec.exc_info and rec.exc_info[1] is error]
 
 
 # ─────────────────── sentinel identity keeps existing behaviour ────────────

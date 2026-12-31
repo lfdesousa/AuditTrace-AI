@@ -13,6 +13,10 @@ from typing import Any
 from fastapi import HTTPException
 
 from audittrace.identity import UserContext
+from audittrace.routes.memory_backend_errors import (
+    DELETE_FAILED,
+    backend_failure,
+)
 from audittrace.routes.memory_semantic_writes import concurrent_write_409
 from audittrace.services.memory_chunk_ids import STAMP_FOLD, STAMP_TOTAL
 from audittrace.services.memory_manifest import (
@@ -228,7 +232,7 @@ async def purge_own_orphan_object(
     try:
         removed = await service.delete(user, key)
     except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise backend_failure(exc, DELETE_FAILED) from exc
     if not removed:
         raise HTTPException(
             status_code=404,

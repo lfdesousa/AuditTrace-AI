@@ -82,6 +82,11 @@ from audittrace.models import (
 from audittrace.routes import memory_pdf as _pdf  # noqa: E402
 from audittrace.routes import memory_scan as _scan  # noqa: E402
 from audittrace.routes._session_bind import bound_upload_session  # noqa: E402
+from audittrace.routes.memory_backend_errors import (
+    DELETE_FAILED,
+    WRITE_FAILED,
+    backend_failure,
+)
 from audittrace.routes.memory_chunking import chunk_document
 from audittrace.routes.memory_delete_cascade import (
     audit_source_folds,
@@ -1800,7 +1805,7 @@ async def create_episodic(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise backend_failure(exc, WRITE_FAILED) from exc
     entry = await record_layer_write(
         manifest, user, "episodic", filename, content, title=title, tier=tier
     )
@@ -2097,7 +2102,7 @@ async def update_episodic(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise backend_failure(exc, WRITE_FAILED) from exc
     copied_from = await _legacy_copy_forward_source(
         manifest, user, "episodic", filename
     )
@@ -2199,7 +2204,7 @@ async def delete_episodic(
         try:
             await service.delete(user, filename)
         except RuntimeError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise backend_failure(exc, DELETE_FAILED) from exc
     await emit_write_audit(
         user=user,
         op="delete",
@@ -2256,7 +2261,7 @@ async def create_procedural(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise backend_failure(exc, WRITE_FAILED) from exc
     entry = await record_layer_write(
         manifest, user, "procedural", filename, content, title=title, tier=tier
     )
@@ -2396,7 +2401,7 @@ async def update_procedural(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise backend_failure(exc, WRITE_FAILED) from exc
     copied_from = await _legacy_copy_forward_source(
         manifest, user, "procedural", filename
     )
@@ -2483,7 +2488,7 @@ async def delete_procedural(
         try:
             await service.delete(user, filename)
         except RuntimeError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise backend_failure(exc, DELETE_FAILED) from exc
     await emit_write_audit(
         user=user,
         op="delete",
@@ -2571,7 +2576,7 @@ async def create_semantic(
         except ChromaIdConflictError as exc:
             raise chroma_id_conflict_409(exc) from exc
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise backend_failure(exc, WRITE_FAILED) from exc
         copied_from = await _legacy_copy_forward_source(manifest, user, "semantic", key)
         try:
             entry: ManifestEntry = await manifest.record_create(
@@ -3149,7 +3154,7 @@ async def update_semantic(
         except ChromaIdConflictError as exc:
             raise chroma_id_conflict_409(exc) from exc
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise backend_failure(exc, WRITE_FAILED) from exc
         copied_from = await _legacy_copy_forward_source(manifest, user, "semantic", key)
         try:
             entry: ManifestEntry = await manifest.record_update(
@@ -3239,7 +3244,7 @@ async def delete_semantic(
         try:
             await service.delete_document(user, collection, document_id)
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise backend_failure(exc, DELETE_FAILED) from exc
     await emit_write_audit(
         user=user,
         op="delete",

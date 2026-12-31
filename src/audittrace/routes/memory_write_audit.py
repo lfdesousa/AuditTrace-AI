@@ -10,9 +10,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import HTTPException
-
 from audittrace.identity import UserContext
+from audittrace.routes.memory_backend_errors import (
+    MUTATION_UNAUDITED,
+    backend_failure,
+)
 from audittrace.services.memory_audit import MemoryOp, emit_memory_audit_event
 
 
@@ -66,7 +68,8 @@ async def emit_write_audit(
 
     See ``services/memory_audit.py``'s module docstring for the full
     read=fail-open / write=fail-closed rationale. This wrapper converts an
-    audit-store failure into an explicit ``HTTPException(500)`` rather than
+    audit-store failure into an explicit ``HTTPException(500)`` (a fixed
+    sentence; the exception goes to the log) rather than
     letting a bare exception fall through to the app-wide catch-all
     handler — the caller gets a precise, on-brand error (matching the
     other 5xx the memory routes raise) instead of a generic unhandled-exception
@@ -88,9 +91,4 @@ async def emit_write_audit(
             detail_extra=detail_extra,
         )
     except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=(
-                f"memory audit-write failed — mutation not confirmed audited: {exc}"
-            ),
-        ) from exc
+        raise backend_failure(exc, MUTATION_UNAUDITED, status_code=500) from exc

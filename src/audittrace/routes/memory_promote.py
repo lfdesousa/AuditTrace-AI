@@ -57,6 +57,11 @@ from audittrace.dependencies import (
     get_session_memory_service,
 )
 from audittrace.identity import UserContext
+from audittrace.routes.memory_backend_errors import (
+    PROMOTE_UNAUDITED,
+    WRITE_FAILED,
+    backend_failure,
+)
 from audittrace.routes.memory_semantic_writes import (
     chroma_id_conflict_409,
     drop_copied_forward_chunk,
@@ -254,12 +259,7 @@ async def _emit_promote_audit(
             detail_extra=detail_extra,
         )
     except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=(
-                f"memory audit-write failed — promote not confirmed audited: {exc}"
-            ),
-        ) from exc
+        raise backend_failure(exc, PROMOTE_UNAUDITED, status_code=500) from exc
 
 
 def _raise_manifest_authorization_as_403(
@@ -306,8 +306,7 @@ async def _promote_to_episodic(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        logger.error("promote-to-episodic write failed: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise backend_failure(exc, WRITE_FAILED) from exc
     # Lazy import: routes.memory._corpus_write_authorized decides whether
     # THIS caller may claim shared-write authorship on record_create —
     # same lazy-import discipline authorize_write() itself already uses
@@ -415,7 +414,7 @@ async def _promote_to_semantic(
         except ChromaIdConflictError as exc:
             raise chroma_id_conflict_409(exc) from exc
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise backend_failure(exc, WRITE_FAILED) from exc
         from audittrace.routes.memory import (  # noqa: PLC0415
             _corpus_write_authorized,
             _legacy_copy_forward_source,
