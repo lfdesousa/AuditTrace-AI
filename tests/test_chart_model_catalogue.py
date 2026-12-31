@@ -113,40 +113,46 @@ def test_catalogue_only_renders_policy_grant_and_deny() -> None:
     assert "mc version enable" in job
 
 
-@pytest.mark.parametrize(
-    ("args", "named"),
-    [
-        (
-            ("--set", "console.librechat.modelsFetch=true"),
-            "memoryServer.modelCatalogue.enabled",
-        ),
-        (
-            ("--set", "memoryServer.modelCatalogue.enabled=true"),
-            "memoryServer.modelCatalogue.seed",
-        ),
-        (
-            (
-                *CATALOGUE_ON,
-                "--set",
-                "objectStorage.backend=aws",
-                "--set",
-                "objectStorage.aws.bucket=b",
-                "--set",
-                "objectStorage.aws.region=eu-central-2",
-                "--set",
-                "objectStorage.aws.privateBucket=p",
-            ),
-            "memoryServer.modelCatalogue.policyPrefixGranted",
-        ),
-    ],
-    ids=["fetch-without-catalogue", "catalogue-without-seed", "external-without-ack"],
+_EXTERNAL_STORE = (
+    "--set",
+    "objectStorage.backend=aws",
+    "--set",
+    "objectStorage.aws.bucket=b",
+    "--set",
+    "objectStorage.aws.region=eu-central-2",
+    "--set",
+    "objectStorage.aws.privateBucket=p",
 )
-def test_contradictory_values_fail_the_render(
-    args: tuple[str, ...], named: str
-) -> None:
+
+
+def _refused(named: str, *args: str) -> None:
     result = _template(*args)
     assert result.returncode != 0
     assert named in result.stderr
+
+
+def test_fetch_without_catalogue_fails_render() -> None:
+    _refused(
+        "memoryServer.modelCatalogue.enabled",
+        "--set",
+        "console.librechat.modelsFetch=true",
+    )
+
+
+def test_catalogue_without_seed_fails_render() -> None:
+    _refused(
+        "memoryServer.modelCatalogue.seed",
+        "--set",
+        "memoryServer.modelCatalogue.enabled=true",
+    )
+
+
+def test_catalogue_external_store_without_ack_fails_render() -> None:
+    _refused(
+        "memoryServer.modelCatalogue.policyPrefixGranted",
+        *CATALOGUE_ON,
+        *_EXTERNAL_STORE,
+    )
 
 
 @pytest.mark.parametrize(
@@ -171,15 +177,5 @@ def test_contradictory_values_fail_the_render(
     ids=["acknowledged", "web-search-on"],
 )
 def test_an_external_store_with_the_grant_renders(extra: tuple[str, ...]) -> None:
-    aws = (
-        "--set",
-        "objectStorage.backend=aws",
-        "--set",
-        "objectStorage.aws.bucket=b",
-        "--set",
-        "objectStorage.aws.region=eu-central-2",
-        "--set",
-        "objectStorage.aws.privateBucket=p",
-    )
-    result = _template(*CATALOGUE_ON, *aws, *extra)
+    result = _template(*CATALOGUE_ON, *_EXTERNAL_STORE, *extra)
     assert result.returncode == 0, result.stderr

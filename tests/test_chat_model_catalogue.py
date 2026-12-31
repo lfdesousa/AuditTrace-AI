@@ -179,7 +179,7 @@ def test_chat_without_model_uses_default_in_payload_and_row(
     assert (row.status, row.model) == ("success", "qwen")
 
 
-def test_chat_unavailable_is_503_one_failed_row_no_upstream(down: TestClient) -> None:
+def test_unavailable_is_503_one_failed_row_no_upstream(down: TestClient) -> None:
     fake = _FakeAsyncClient(post_json=ANSWER)
     with _patch_async_client(fake):
         response = down.post("/v1/chat/completions", json=_request("qwen"))
@@ -364,3 +364,37 @@ def test_the_defaults_are_off_with_an_empty_seed(
         False,
         [],
     )
+
+
+# The off state with a document present in the store: it takes no part.
+
+
+def test_catalogue_off_models_is_upstream_passthrough(
+    monkeypatch: pytest.MonkeyPatch, app: Any
+) -> None:
+    upstream = {"object": "list", "data": [{"id": "off-model"}, {"id": "other"}]}
+    with (
+        catalogue_on(monkeypatch),
+        settings_env(monkeypatch, AUDITTRACE_MODEL_CATALOGUE_ENABLED="false"),
+        TestClient(app) as client,
+        _patch_async_client(_FakeAsyncClient(get_json=upstream)),
+    ):
+        response = client.get("/v1/models")
+    assert response.status_code == 200
+    assert response.json() == upstream
+
+
+@pytest.mark.parametrize("model", ["off-model", "mystery"])
+def test_catalogue_off_chat_forwards_any_model(
+    monkeypatch: pytest.MonkeyPatch, app: Any, model: str
+) -> None:
+    fake = _FakeAsyncClient(post_json=ANSWER)
+    with (
+        catalogue_on(monkeypatch),
+        settings_env(monkeypatch, AUDITTRACE_MODEL_CATALOGUE_ENABLED="false"),
+        TestClient(app) as client,
+        _patch_async_client(fake),
+    ):
+        response = client.post("/v1/chat/completions", json=_request(model))
+    assert response.status_code == 200
+    assert fake.last_post_json["model"] == model
