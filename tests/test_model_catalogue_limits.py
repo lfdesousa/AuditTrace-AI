@@ -41,6 +41,9 @@ COLD = "model_catalogue_cold_wait_seconds"
 #: The numbers WU-C1 held as constants, typed here as the contract, and the closed bounds.
 OLD = {SIZE: 65536, REFRESH: 60, STALE: 3600, COLD: 5}
 CLOSED = {SIZE: (1, 65536), REFRESH: (1, 3600), STALE: (1, 3600), COLD: (1, 60)}
+#: What the cross rule (stale at least twice the refresh) leaves of each range.
+REACHABLE = {SIZE: (1, 65536), REFRESH: (1, 1800), STALE: (2, 3600), COLD: (1, 60)}
+TOO_SHORT = f"{STALE} is below twice {REFRESH}"
 
 
 def test_the_defaults_and_bounds_of_the_four_fields() -> None:
@@ -51,15 +54,29 @@ def test_the_defaults_and_bounds_of_the_four_fields() -> None:
 @pytest.mark.parametrize("name", list(CLOSED))
 def test_each_end_of_the_bounds_is_accepted_and_one_past_is_refused(name: str) -> None:
     least, most = CLOSED[name]
-    # keep the cross rule (refresh not above stale) satisfied at both ends
+    # keep the cross rule (stale at least twice the refresh) satisfied at both ends
     others = {STALE: {REFRESH: 1}, REFRESH: {STALE: 3600}}.get(name, {})
-    for good in (least, most):
+    for good in REACHABLE[name]:
         body = json.loads(limits_document(**{**others, name: good}))
         assert getattr(RequestLimitsSchema().parse(body), name) == good
     for bad in (least - 1, most + 1, True, "5"):
         body = json.loads(limits_document(**{**others, name: bad}))
         with pytest.raises(SchemaError):
             RequestLimitsSchema().parse(body)
+
+
+@pytest.mark.parametrize(
+    ("refresh", "stale"), [(60, 3600), (1800, 3600), (60, 120), (1, 2)]
+)
+def test_a_stale_limit_of_at_least_two_refreshes_is_valid(
+    refresh: int, stale: int
+) -> None:
+    body = json.loads(limits_document(**{REFRESH: refresh, STALE: stale}))
+    parsed = RequestLimitsSchema().parse(body)
+    assert (
+        parsed.model_catalogue_refresh_seconds,
+        parsed.model_catalogue_max_stale_seconds,
+    ) == (refresh, stale)
 
 
 # ──────────────────────────── the refresh loop ───────────────────────────
@@ -119,7 +136,7 @@ async def test_the_stale_limit_of_the_policy_applies(
     limit: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with harness(monkeypatch, DOC) as (cat, fake, clock):
-        fake.limits = limits_document(**{STALE: limit})
+        fake.limits = limits_document(**{STALE: limit, REFRESH: 50})
         await cat.check()
         fake.data = ConnectionError("down")
         clock.now += limit
@@ -160,7 +177,7 @@ async def test_the_cold_wait_of_the_policy_is_when_a_check_counts_as_hanging(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with harness(monkeypatch, DOC) as (cat, fake, clock):
-        fake.limits = limits_document(**{COLD: 40, STALE: 60, REFRESH: 60})
+        fake.limits = limits_document(**{COLD: 40, STALE: 60, REFRESH: 30})
         await cat.check()
         clock.now += 61  # older than the stale limit, and nothing has failed
         fake.hang = True
@@ -254,10 +271,10 @@ REFUSED = {
     "cold_zero": ({COLD: 0}, f"{COLD} is between 1 and 60"),
     "cold_over": ({COLD: 61}, f"{COLD} is between 1 and 60"),
     "cold_not_int": ({COLD: 1.5}, f"{COLD} is an integer"),
-    "refresh_above_stale": (
-        {REFRESH: 101, STALE: 100},
-        f"{REFRESH} is above {STALE}",
-    ),
+    "refresh_above_stale": ({REFRESH: 101, STALE: 100}, TOO_SHORT),
+    "refresh_equals_stale": ({REFRESH: 3600, STALE: 3600}, TOO_SHORT),
+    "one_past_half": ({REFRESH: 1801, STALE: 3600}, TOO_SHORT),
+    "stale_one_short": ({REFRESH: 60, STALE: 119}, TOO_SHORT),
 }
 
 

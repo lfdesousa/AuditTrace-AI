@@ -215,10 +215,10 @@ INVALID: dict[str, Any] = {
         "console_files_max_body_bytes": 1001,
     },
     "parts_below_files": {**DOCUMENT, "image_max_parts": 19},
-    "catalogue_refresh_above_stale": {
+    "catalogue_stale_below_two_refreshes": {
         **DOCUMENT,
         "model_catalogue_refresh_seconds": 101,
-        "model_catalogue_max_stale_seconds": 100,
+        "model_catalogue_max_stale_seconds": 201,
     },
     # nothing above what was measured
     **{
@@ -272,9 +272,9 @@ CONTROLS = {
     },
     "discard_at_request": {"console_discard_max_bytes": 51_048_576},
     "parts_at_files": {"image_max_parts": 20},
-    "catalogue_refresh_at_stale": {
+    "catalogue_stale_at_two_refreshes": {
         "model_catalogue_refresh_seconds": 100,
-        "model_catalogue_max_stale_seconds": 100,
+        "model_catalogue_max_stale_seconds": 200,
     },
     "deadlines_raised": {
         "body_idle_timeout_seconds": 3600,
