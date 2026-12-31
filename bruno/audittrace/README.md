@@ -12,6 +12,7 @@ bruno/audittrace/
 ├── context/        — /context (memory bundle for a query)
 ├── environments/   — cluster + local
 ├── health/         — /health, /metrics, /openapi.json
+├── images-ingest/  - POST/GET /memory/images (IR-1)
 ├── mcp/            — POST /mcp (JSON-RPC, ADR-063 Phase 1+2 A/B/C)
 ├── memory/         — per-layer CRUD + index/upload (5 ops × 4 layers)
 │   ├── conversational/
@@ -19,7 +20,7 @@ bruno/audittrace/
 │   ├── procedural/
 │   └── semantic/
 ├── session/        — /session/save, /session/summary
-└── system/         — /system/trust-store (GET + POST refresh, ADR-052)
+└── system/         - /system/trust-store (ADR-052), /system/image-ingest/policy (IR-1)
 ```
 
 ## Getting started
@@ -147,6 +148,40 @@ For the M5 off-LAN rehearsal (HARD 2026-05-15) the recommended Bruno run order:
 7. `memory/episodic/01-list.bru` — confirm signature_status flipped correctly.
 8. `chat/02-chat-completions.bru` — exercise the augmented chat path.
 9. `audit/01-list-interactions.bru` — show the audit row appeared.
+
+## Image ingest (IR-1)
+
+Corpus tier, run with the operator's `accessToken`. The corpus image scopes are optional scopes of
+`audittrace-opencode` that Keycloak grants only to a holder of the realm role `corpus-curator`;
+give yourself the role once, then log in asking for them:
+
+    AUDITTRACE_EXTRA_SCOPES="memory:corpus:images:read memory:corpus:images:write memory:episodic:write audittrace:admin" scripts/audittrace-login
+    scripts/audittrace-login --env-key tokenUserA     # a user WITHOUT corpus-curator and audittrace-admin
+
+The input files are generated, never committed: the commands are in the docs of
+`images-ingest/01-precondition-disabled-503.bru`. Run in this order, with `--env cluster`:
+
+| # | Request | Expect |
+|---|---|---|
+| 1 | `images-ingest/01-precondition-disabled-503` | 503 `image_ingest_disabled` (before the policy) |
+| 2 | `system/05-image-ingest-policy-put-enable`, then `system/04-image-ingest-policy-get` | 200, 200 |
+| 3 | `images-ingest/02-corpus-upload-one-202` and `03-status-until-stored` in ONE `bru run` | 202, then stored |
+| 4 | `images-ingest/04-corpus-bulk-mixed-202` | one accepted, `image_svg_not_supported`, `image_too_large` |
+| 5 | `images-ingest/05-eicar-refused-at-intake-422` | 422 `image_format_not_supported` |
+| 6 | `images-ingest/06-corpus-upload-without-write-scope-403` | 403 naming `memory:corpus:images:write` |
+| 7 | `images-ingest/08-pdf-route-image-400` | 400 naming `/memory/images` |
+| 8 | `system/06-image-ingest-policy-put-corpus-cap`, `images-ingest/07-cap-reached-limit-reached` | 200, `image_limit_reached` |
+| 9 | `system/07-image-ingest-policy-put-restore` | 200, caps back to 100 |
+
+The private tier has no request here (it needs a console client token) and is covered by the unit
+tests. `rejected_malware` cannot be produced through the public API with EICAR: see the docs of
+`05`. The refusal requests `images-ingest/20`, `20a`, `21`, `21a` and `23` are run by name (see the
+docs of `20`); a run of the whole folder also runs `01` to `08`, which depend on the order above.
+
+Two body refusals have no request here and are proven by the unit tests only: 400 (broken multipart
+framing), because Bruno CLI rebuilds any body sent with a multipart content type into its own valid
+form, so the server never sees the broken framing (it answers 422); and 408 (slow body), which Bruno
+cannot send.
 
 ## Multiple identities and paging
 

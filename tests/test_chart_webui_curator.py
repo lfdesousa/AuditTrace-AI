@@ -34,8 +34,9 @@ ON = [
 ]
 OFF = ["--set", "console.enabled=true"]
 COLLECTIONS = ("decisions", "skills", "semantic", "ai_research_papers")
-CORPUS_WRITE = {f"memory:corpus:{c}:write" for c in COLLECTIONS}
-CORPUS_READ = {f"memory:corpus:{c}:read" for c in COLLECTIONS}
+# IR-1: the image library is not a document collection but holds the same scope pair.
+CORPUS_WRITE = {f"memory:corpus:{c}:write" for c in (*COLLECTIONS, "images")}
+CORPUS_READ = {f"memory:corpus:{c}:read" for c in (*COLLECTIONS, "images")}
 ADMIN_SCOPE, ADMIN_ROLE, CURATOR_ROLE = (
     "audittrace:admin",
     "audittrace-admin",
@@ -252,9 +253,19 @@ def test_compose_realm_webui_client_has_no_dead_https_redirect() -> None:
 
 
 def test_corpus_write_holders_are_exactly_these_clients(on: str, off: str) -> None:
-    """Equality pin: never the console clients, never audittrace-restricted, never audittrace-webui."""
-    assert _corpus_write_holders(_realm(on)) == {"admin-client", "audittrace-curator"}
-    assert _corpus_write_holders(_realm(off)) == {"admin-client"}
+    """Equality pin: never the console clients, never audittrace-restricted, never audittrace-webui.
+    audittrace-opencode holds ONE corpus write, the role-gated image one (ruling 2026-12-29)."""
+    device = "audittrace-opencode"
+    assert _corpus_write_holders(_realm(on)) == {
+        "admin-client",
+        "audittrace-curator",
+        device,
+    }
+    assert _corpus_write_holders(_realm(off)) == {"admin-client", device}
+    for rendered in (on, off):
+        client = _client(_realm(rendered), device)
+        held = set(client["defaultClientScopes"] + client["optionalClientScopes"])
+        assert held & CORPUS_WRITE == {"memory:corpus:images:write"}
 
 
 def test_hook_gates_the_scopes_by_role(on: str) -> None:

@@ -1,0 +1,66 @@
+meta {
+  name: 03 GET /memory/images/{id}: stored, with fingerprints
+  type: http
+  seq: 13
+}
+
+get {
+  url: {{baseUrl}}/memory/images/{{imageItemId}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  // never let an earlier request's trace id stand in for this one
+  bru.setEnvVar("traceId", "");
+}
+
+script:post-response {
+  bru.setEnvVar("traceId", res.getHeader("x-trace-id") || "");
+}
+
+tests {
+  test("answers 200 with a trace id", function() {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("x-trace-id")).to.match(/^[0-9a-f]{32}$/);
+  });
+  test("the state is terminal (still pending_scan: run this request again)", function() {
+    expect([
+      "stored", "refused", "rejected_malware", "scan_failed",
+      "scan_unrecoverable", "failed"
+    ].indexOf(res.getBody().state) >= 0).to.equal(true);
+  });
+  test("the image is stored in the corpus with its fingerprints", function() {
+    const b = res.getBody();
+    expect(b.state).to.equal("stored");
+    expect(b.tier).to.equal("corpus");
+    expect(b.image_id).to.equal(bru.getVar("imageItemId") || bru.getEnvVar("imageItemId"));
+    expect(b.refusal_code).to.equal(null);
+    expect(b.sha256_original).to.match(/^[0-9a-f]{64}$/);
+    expect(b.sha256_clean).to.match(/^[0-9a-f]{64}$/);
+    expect(b.sha256_thumbnail).to.match(/^[0-9a-f]{64}$/);
+    expect(b.phash).to.match(/^[0-9a-f]+$/);
+  });
+  test("the row carries the trace of its intake", function() {
+    expect(res.getBody().trace_id).to.match(/^[0-9a-f]{32}$/);
+    expect(res.getBody().trace_id).to.equal(
+      bru.getVar("imageItemTraceId") || bru.getEnvVar("imageItemTraceId")
+    );
+  });
+}
+
+docs {
+  IR-1 live check L2, on the corpus tier. Only the uploader may read the row.
+  The pipeline is asynchronous: when the state test fails with
+  `pending_scan`, wait and run it again, passing the two values of `02`:
+
+    bru run images-ingest/03-status-until-stored.bru --env cluster --env-var imageItemId=<id> --env-var imageItemTraceId=<trace id>
+
+  The answer does not carry `policy_sha256` or `source_name`: those are
+  columns of the row only. The policy identity in force is the `sha256` of
+  `system/04-image-ingest-policy-get`.
+}

@@ -478,6 +478,9 @@ class TestBootstrapScanPipeline:
         settings = SimpleNamespace(
             scan_request_exchange="audittrace.scan",
             scan_request_routing_key="scan.requested",
+            # IR-1: the image staging janitor's two settings.
+            image_ingest_staging_grace_seconds=3600,
+            scan_janitor_interval_seconds=60,
         )
 
         stack = await _bootstrap_scan_pipeline(app, settings)  # must NOT raise

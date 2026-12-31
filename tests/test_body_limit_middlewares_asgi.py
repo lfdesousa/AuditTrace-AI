@@ -16,6 +16,7 @@ its answer is decided by the middleware, so it is driven here with small apps:
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from collections.abc import Awaitable, Callable, Iterator
 from typing import Any
@@ -25,6 +26,7 @@ import pytest
 from audittrace.config import get_settings as get_server_settings
 from audittrace.memory_body_limit_middleware import MemoryBodyLimitMiddleware
 from audittrace.memory_request_too_large_error import MemoryRequestTooLargeError
+from bff import request_limits
 from bff.body_limit_middleware import BodyLimitMiddleware
 from bff.body_limit_refusal import request_too_large_body
 from bff.config import get_settings as get_bff_settings
@@ -42,7 +44,11 @@ CHUNK = b"x" * 600_000  # two of them pass the memory ceiling, one does not
 
 @pytest.fixture(autouse=True)
 def _small_ceilings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setenv("AUDITTRACE_BFF_MAX_REQUEST_BODY_BYTES", str(BFF_CEILING))
+    # the BFF's ceiling is a field of the runtime policy (IR-1 ADDENDUM-5)
+    request_limits.adopt(
+        dataclasses.replace(request_limits.DEFAULTS, json_max_body_bytes=BFF_CEILING),
+        "a" * 64,
+    )
     monkeypatch.setenv(
         "AUDITTRACE_BFF_EXCHANGE_CLIENT_SECRET", "test-secret-never-real"
     )
@@ -50,6 +56,7 @@ def _small_ceilings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_bff_settings.cache_clear()
     get_server_settings.cache_clear()
     yield
+    request_limits.reset_for_tests()
     get_bff_settings.cache_clear()
     get_server_settings.cache_clear()
 

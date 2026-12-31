@@ -580,33 +580,31 @@ class TestHttpClientDependency:
             app_module._http_client = None
 
 
+@pytest.mark.limit_fetch
 class TestLifespanTlsTrust:
-    """The M3-WU-3 CA-mount guard: the lifespan-created pooled client
-    must pass ``Settings.ca_bundle_path`` straight through as httpx's
-    ``verify=`` argument — a mounted local-CA PEM when set, else
-    httpx's normal certifi trust (``True``). Neuter the ``verify=``
-    plumbing in ``bff/app.py::lifespan`` (e.g. hardcode ``verify=True``)
-    and both assertions below go RED."""
+    """The M3-WU-3 CA-mount guard, on what now carries the trust: EVERY upstream transport the
+    lifespan builds (user traffic and the policy refresh) gets ``verify`` from
+    ``Settings.ca_bundle_path``: the mounted local-CA PEM when set, else httpx's default trust.
+    Hardcode ``verify=True`` on either transport and the second test goes RED."""
 
-    def _run_lifespan_and_capture_verify(
+    def _verify_of_every_transport(
         self, monkeypatch: pytest.MonkeyPatch
-    ) -> object:
-        captured: dict[str, object] = {}
+    ) -> list[object]:
+        seen: list[object] = []
 
-        class _CapturingAsyncClient(httpx.AsyncClient):
-            def __init__(self, *args: object, **kwargs: object) -> None:
-                captured["verify"] = kwargs.get("verify")
+        class _Capturing(httpx.AsyncHTTPTransport):
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                seen.append(kwargs.get("verify", "NOT PASSED"))
                 super().__init__(*args, **kwargs)
 
-        monkeypatch.setattr(app_module.httpx, "AsyncClient", _CapturingAsyncClient)
+        monkeypatch.setattr(app_module.httpx, "AsyncHTTPTransport", _Capturing)
 
-        async def _drive() -> None:
-            fastapi_app = FastAPI()
-            async with lifespan(fastapi_app):
+        async def drive() -> None:
+            async with lifespan(FastAPI()):
                 pass
 
-        asyncio.run(_drive())
-        return captured["verify"]
+        asyncio.run(drive())
+        return seen
 
     def test_empty_ca_bundle_path_verifies_with_default_trust(
         self, monkeypatch: pytest.MonkeyPatch
@@ -614,31 +612,44 @@ class TestLifespanTlsTrust:
         monkeypatch.setenv("AUDITTRACE_BFF_EXCHANGE_CLIENT_SECRET", "s3cr3t")
         monkeypatch.delenv("AUDITTRACE_BFF_CA_BUNDLE_PATH", raising=False)
         get_settings.cache_clear()
-        try:
-            verify = self._run_lifespan_and_capture_verify(monkeypatch)
-            assert verify is True
-        finally:
-            get_settings.cache_clear()
+        assert self._verify_of_every_transport(monkeypatch) == [True, True]
 
     def test_set_ca_bundle_path_is_passed_as_verify(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
     ) -> None:
-        # A real (self-signed, arbitrary) PEM on disk — httpx builds a
-        # real ``ssl.SSLContext`` at client construction, so the path
-        # must exist and be a loadable cert bundle for the lifespan to
-        # succeed; a nonexistent path (e.g. a stray literal) would raise
-        # ``FileNotFoundError`` right here, which is itself proof the
-        # value flows all the way to httpx's ``verify=``.
         ca_file = tmp_path / "ca.crt"
         ca_file.write_text(_SELF_SIGNED_TEST_PEM)
         monkeypatch.setenv("AUDITTRACE_BFF_EXCHANGE_CLIENT_SECRET", "s3cr3t")
         monkeypatch.setenv("AUDITTRACE_BFF_CA_BUNDLE_PATH", str(ca_file))
         get_settings.cache_clear()
-        try:
-            verify = self._run_lifespan_and_capture_verify(monkeypatch)
-            assert verify == str(ca_file)
-        finally:
-            get_settings.cache_clear()
+        assert self._verify_of_every_transport(monkeypatch) == [
+            str(ca_file),
+            str(ca_file),
+        ]
+
+    def test_the_user_client_has_no_trust_of_its_own(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Breaks if a client is built WITHOUT a transport (so with httpx's own default trust)."""
+        built: list[dict[str, Any]] = []
+
+        class _Client(httpx.AsyncClient):
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                built.append(kwargs)
+                super().__init__(*args, **kwargs)
+
+        monkeypatch.setattr(app_module.httpx, "AsyncClient", _Client)
+
+        async def drive() -> None:
+            async with lifespan(FastAPI()):
+                pass
+
+        asyncio.run(drive())
+        assert len(built) == 2 and all(
+            isinstance(k.get("transport"), httpx.AsyncBaseTransport)
+            and "verify" not in k
+            for k in built
+        )
 
 
 # ---------------------------------------------------------------------------

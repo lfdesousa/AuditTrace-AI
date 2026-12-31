@@ -75,6 +75,7 @@ from typing import Any
 
 from audittrace.dependencies import get_memory_manifest_service, get_semantic_service
 from audittrace.identity import UserContext
+from audittrace.routes.memory_backend_errors import MUTATION_UNAUDITED
 from audittrace.routes.memory_semantic_writes import drop_copied_forward_chunk
 from audittrace.services.memory_audit import emit_memory_audit_event
 from audittrace.services.memory_document_too_large_error import (
@@ -258,7 +259,7 @@ async def _write_semantic_document(
                 tier=entry.tier,
                 detail_extra={"reason": "copy_forward"},
             )
-    except Exception as exc:
+    except Exception:
         # Fail-closed like routes/memory_write_audit.py::emit_write_audit — the
         # mutation above already landed (same known limitation that
         # wrapper accepts: the audit-write failure is reported, not the
@@ -269,11 +270,7 @@ async def _write_semantic_document(
             collection,
             document_id,
         )
-        return {
-            "error": (
-                f"memory audit-write failed — mutation not confirmed audited: {exc}"
-            )
-        }
+        return {"error": MUTATION_UNAUDITED}
 
     return {
         "document_id": document_id,

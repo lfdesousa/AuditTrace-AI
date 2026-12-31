@@ -926,9 +926,11 @@ def test_g3_require_user_span_redacts_the_bearer(monkeypatch, _g3_env):
     otel_trace.get_tracer_provider().add_span_processor(SimpleSpanProcessor(exporter))
 
     app = FastAPI()
+    registered: list[tuple[str, ...]] = []
 
     @app.get("/whoami")
     async def whoami(user: UserContext = Depends(auth_mod.require_user)):
+        registered.append(request_secrets())
         return {"user_id": user.user_id}
 
     token = _mint_jwt()
@@ -961,6 +963,8 @@ def test_g3_require_user_span_redacts_the_bearer(monkeypatch, _g3_env):
     assert debug_records, "expected a DEBUG INPUT record"
     formatted = StructuredFormatter().format(debug_records[-1])
     assert token not in formatted
+    # the marker above is the by-value registry's: the token was registered
+    assert registered and token in registered[0]
 
     telemetry._reset_for_tests()
     telemetry.init_telemetry(
@@ -3110,6 +3114,10 @@ def _find_tracer_escape_sites_in_tests() -> list[tuple[str, str, str]]:
 # ``_find_tracer_escape_sites_in_tests()`` and update BY HAND whenever a
 # legitimate new site is added — never programmatically.
 _FROZEN_TRACER_ESCAPE_SITES_IN_TESTS: tuple[tuple[str, str, str], ...] = (
+    # IR-1 (widened BY HAND): the two image-ingest no-leak rigs install a recording
+    # tracer on the module and restore it (monkeypatch).
+    ("tests/_image_ingest_rig.py", "leak_rig", "setattr(telemetry,_tracer)"),
+    ("tests/_image_ingest_rig_a1.py", "leak_rig_a1", "setattr(telemetry,_tracer)"),
     (
         "tests/console_store/test_base_stamping.py",
         "test_trace_id_is_none_when_no_span_is_active_during_the_write",

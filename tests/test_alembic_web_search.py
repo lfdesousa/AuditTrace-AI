@@ -62,7 +62,9 @@ def test_the_revision_id_is_the_documented_sha256_prefix() -> None:
 
 def test_043_is_the_single_head_on_042() -> None:
     script = ScriptDirectory.from_config(_cfg())
-    assert script.get_heads() == [REVISION]
+    assert script.get_heads() == ["2c76397a4a7d"]  # 044 (IR-1), on 043
+    images = script.get_revision("2c76397a4a7d")
+    assert images is not None and images.down_revision == REVISION
     module = importlib.import_module(MODULE)
     assert (module.revision, module.down_revision) == (REVISION, REV_042)
 
@@ -85,7 +87,7 @@ def test_downgrade_refuses_while_a_row_records_a_search(engine: Engine) -> None:
         conn.execute(INSERT, {"record": RECORD})
     before = _columns(engine)
     with pytest.raises(RuntimeError, match=r"web_search.*\b1 row"):
-        _migrate(engine, "-1")
+        _migrate(engine, REV_042)
     assert _columns(engine) == before and "web_search" in before
 
 
@@ -95,7 +97,7 @@ def test_downgrade_drops_the_column_when_no_row_records_a_search(
     _migrate(engine, "head")
     with engine.begin() as conn:
         conn.execute(INSERT, {"record": None})
-    _migrate(engine, "-1")
+    _migrate(engine, REV_042)
     assert "web_search" not in _columns(engine)
     with engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM interactions")).scalar_one() == 1

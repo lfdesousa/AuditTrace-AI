@@ -350,6 +350,8 @@ CORPUS_SCOPES=(
   "memory:corpus:semantic:write"
   "memory:corpus:ai_research_papers:read"
   "memory:corpus:ai_research_papers:write"
+  "memory:corpus:images:read"
+  "memory:corpus:images:write"
 )
 
 # M3-WU-D2-1 (2026-08-30) — the Souvenirs panel's memory-proxy write
@@ -366,6 +368,12 @@ MEMORY_CONSOLE_WRITE_SCOPES=(
   "memory:episodic:write"
   "memory:procedural:write"
   "memory:semantic:write"
+)
+
+# IR-1 — image upload from the console (POST /console/images). Bound ONLY as
+# OPTIONAL to audittrace-librechat: the BFF exchange requests it by name.
+MEMORY_UPLOAD_WRITE_SCOPES=(
+  "memory:upload:write"
 )
 
 # WU-1 (Sovereign-Attach EPIC, 2026-09-03) — the ephemeral chat-upload
@@ -548,10 +556,20 @@ SRCH_OPENCODE_OPTIONAL_SCOPES=(
   "audittrace:web_search"
 )
 
+# IR-1 (operator ruling 2026-12-29): the corpus image scopes are ALSO bound OPTIONAL to
+# the device-flow client audittrace-opencode, so a terminal login can drive the corpus
+# image tier. The gate is the realm role corpus-curator mapped onto the scopes (Step 5b):
+# without the role Keycloak issues the token WITHOUT them. Own array and bind loop, bound
+# only after that gate; never the other corpus scopes, never audittrace-restricted (SC-09).
+CORPUS_IMAGE_OPENCODE_OPTIONAL_SCOPES=(
+  "memory:corpus:images:read"
+  "memory:corpus:images:write"
+)
+
 # ----- Ensure each scope exists -----
 declare -A SCOPE_ID
 ACL_E2E_STAGE="scope-ensure"
-for SCOPE in "${SCOPES[@]}" "${CORPUS_SCOPES[@]}" "${MEMORY_SESSION_WRITE_SCOPES[@]}" "${MEMORY_SESSION_READ_SCOPES[@]}" "${MEMORY_CONVERSATIONS_WRITE_SCOPES[@]}" "${MEMORY_CONVERSATIONS_READ_SCOPES[@]}" "${MEMORY_PRESETS_WRITE_SCOPES[@]}" "${MEMORY_PRESETS_READ_SCOPES[@]}" "${MEMORY_PROMPTS_WRITE_SCOPES[@]}" "${MEMORY_PROMPTS_READ_SCOPES[@]}" "${MEMORY_CHAT_PROJECTS_WRITE_SCOPES[@]}" "${MEMORY_CHAT_PROJECTS_READ_SCOPES[@]}" "${MEMORY_FILES_WRITE_SCOPES[@]}" "${MEMORY_FILES_READ_SCOPES[@]}" "${MEMORY_AGENTS_WRITE_SCOPES[@]}" "${MEMORY_AGENTS_READ_SCOPES[@]}" "${MEMORY_CONVERSATION_TAGS_WRITE_SCOPES[@]}" "${MEMORY_CONVERSATION_TAGS_READ_SCOPES[@]}" "${MEMORY_TOOL_FAVORITES_WRITE_SCOPES[@]}" "${MEMORY_TOOL_FAVORITES_READ_SCOPES[@]}" "${MEMORY_ACL_READ_SCOPES[@]}" "${MEMORY_ACL_WRITE_SCOPES[@]}" "${SRCH_SCOPES[@]}"; do
+for SCOPE in "${SCOPES[@]}" "${CORPUS_SCOPES[@]}" "${MEMORY_UPLOAD_WRITE_SCOPES[@]}" "${MEMORY_SESSION_WRITE_SCOPES[@]}" "${MEMORY_SESSION_READ_SCOPES[@]}" "${MEMORY_CONVERSATIONS_WRITE_SCOPES[@]}" "${MEMORY_CONVERSATIONS_READ_SCOPES[@]}" "${MEMORY_PRESETS_WRITE_SCOPES[@]}" "${MEMORY_PRESETS_READ_SCOPES[@]}" "${MEMORY_PROMPTS_WRITE_SCOPES[@]}" "${MEMORY_PROMPTS_READ_SCOPES[@]}" "${MEMORY_CHAT_PROJECTS_WRITE_SCOPES[@]}" "${MEMORY_CHAT_PROJECTS_READ_SCOPES[@]}" "${MEMORY_FILES_WRITE_SCOPES[@]}" "${MEMORY_FILES_READ_SCOPES[@]}" "${MEMORY_AGENTS_WRITE_SCOPES[@]}" "${MEMORY_AGENTS_READ_SCOPES[@]}" "${MEMORY_CONVERSATION_TAGS_WRITE_SCOPES[@]}" "${MEMORY_CONVERSATION_TAGS_READ_SCOPES[@]}" "${MEMORY_TOOL_FAVORITES_WRITE_SCOPES[@]}" "${MEMORY_TOOL_FAVORITES_READ_SCOPES[@]}" "${MEMORY_ACL_READ_SCOPES[@]}" "${MEMORY_ACL_WRITE_SCOPES[@]}" "${SRCH_SCOPES[@]}"; do
   EXISTING=$(acl_e2e_kc get client-scopes -r "${REALM}" \
                --fields id,name --format csv --noquotes 2>/dev/null \
              | awk -F, -v n="${SCOPE}" '$2 == n {print $1; exit}')
@@ -637,6 +655,10 @@ done
 # audittrace-librechat only, as OPTIONAL. Never audittrace:admin.
 echo "▶ binding memory-proxy write scopes to client audittrace-librechat (optional)..."
 for SCOPE in "${MEMORY_CONSOLE_WRITE_SCOPES[@]}"; do
+  bind_scope "audittrace-librechat" "${SCOPE}" "optional"
+done
+
+for SCOPE in "${MEMORY_UPLOAD_WRITE_SCOPES[@]}"; do
   bind_scope "audittrace-librechat" "${SCOPE}" "optional"
 done
 
@@ -2324,6 +2346,7 @@ CURATOR_DEFAULT_SCOPES=(
   "memory:corpus:skills:read"
   "memory:corpus:semantic:read"
   "memory:corpus:ai_research_papers:read"
+  "memory:corpus:images:read"
 )
 CURATOR_OPTIONAL_SCOPES=(
   "memory:episodic:write"
@@ -2333,6 +2356,7 @@ CURATOR_OPTIONAL_SCOPES=(
   "memory:corpus:skills:write"
   "memory:corpus:semantic:write"
   "memory:corpus:ai_research_papers:write"
+  "memory:corpus:images:write"
 )
 
 # The id of a client scope by name (the ensure loop above already resolved most of them).
@@ -2516,5 +2540,13 @@ acl_e2e_kc update "clients/${WEBUI_CLIENT_UUID}" -r "${REALM}" \
   || acl_e2e_fail reconcile-failed "cannot set the redirect URIs"
 echo "  ✓ audittrace-webui redirectUris=${WEBUI_REDIRECT_URIS_JSON}"
 # curator-gate-end
+
+# ----- IR-1: corpus image scopes for the device-flow client, AFTER the role gate -----
+# audittrace-opencode only, as OPTIONAL. `set -e` stops the script before this line when
+# the role gate above did not apply, so the scopes are never offered ungated by this run.
+echo "▶ binding role-gated corpus image scopes to client audittrace-opencode (optional)..."
+for SCOPE in "${CORPUS_IMAGE_OPENCODE_OPTIONAL_SCOPES[@]}"; do
+  bind_scope "audittrace-opencode" "${SCOPE}" "optional"
+done
 
 echo "✅ memory-scopes provisioning complete."

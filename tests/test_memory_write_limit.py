@@ -42,7 +42,12 @@ SEMANTIC_CASES = {
     "post-semantic": ("POST /memory/semantic",),
     "put-semantic": ("PUT /memory/semantic/{collection}/{document_id}",),
 }
-ROUTES_NOT_CARRYING_A_DOCUMENT = {"POST /memory/index", "POST /memory/promote"}
+# ``POST /memory/images`` carries image bytes, bounded by its own ceilings (IR-1).
+ROUTES_NOT_CARRYING_A_DOCUMENT = {
+    "POST /memory/index",
+    "POST /memory/promote",
+    "POST /memory/images",
+}
 
 
 @pytest.fixture

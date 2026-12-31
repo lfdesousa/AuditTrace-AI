@@ -143,6 +143,10 @@ def _port(docs: list[dict[str, Any]]) -> int:
     return int(ports[0]["port"])
 
 
+#: IR-1 ADDENDUM-6 C3: the other path with no user JWT that only the BFF may reach.
+LIMITS_PATH = "/system/request-limits/effective"
+
+
 def test_the_gateway_is_kept_off_the_refusal_path(
     console: list[dict[str, Any]],
 ) -> None:
@@ -156,7 +160,7 @@ def test_the_gateway_is_kept_off_the_refusal_path(
     assert with_gateway
     for rule in with_gateway:
         for op in rule["to"]:
-            assert op["operation"].get("notPaths") == [REFUSAL_PATH]
+            assert op["operation"].get("notPaths") == [REFUSAL_PATH, LIMITS_PATH]
 
 
 def _peer_authentication_modes(docs: list[dict[str, Any]]) -> list[str]:

@@ -32,6 +32,10 @@ from typing import Any
 from fastapi import HTTPException
 
 from audittrace.identity import UserContext
+from audittrace.routes.memory_backend_errors import (
+    AUDIT_FAILED_PREFIX,
+    backend_failure,
+)
 from audittrace.routes.memory_write_support import semantic_key
 from audittrace.services.memory_audit import (
     MEMORY_AUDIT_STATUS_PENDING,
@@ -129,9 +133,8 @@ class StaleTail:
                 },
             )
         except Exception as exc:
-            raise HTTPException(
-                status_code=500,
-                detail=f"memory audit-write failed — {failure}: {exc}",
+            raise backend_failure(
+                exc, AUDIT_FAILED_PREFIX + failure, status_code=500
             ) from exc
 
     async def drop(

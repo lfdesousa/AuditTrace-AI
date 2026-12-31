@@ -40,7 +40,7 @@ BEGIN, END = "# curator-gate-begin", "# curator-gate-end"
 ORIGIN = "https://front.example.test"
 CORPUS = [
     f"memory:corpus:{c}:{m}"
-    for c in ("decisions", "skills", "semantic", "ai_research_papers")
+    for c in ("decisions", "skills", "semantic", "ai_research_papers", "images")
     for m in ("read", "write")
 ]
 DEFAULTS = [
@@ -51,6 +51,7 @@ DEFAULTS = [
     "memory:corpus:skills:read",
     "memory:corpus:semantic:read",
     "memory:corpus:ai_research_papers:read",
+    "memory:corpus:images:read",
 ]
 OPTIONALS = [
     "memory:episodic:write",
@@ -60,6 +61,7 @@ OPTIONALS = [
     "memory:corpus:skills:write",
     "memory:corpus:semantic:write",
     "memory:corpus:ai_research_papers:write",
+    "memory:corpus:images:write",
 ]
 ALL_SCOPES = sorted({"audittrace:admin", *CORPUS, *DEFAULTS, *OPTIONALS})
 

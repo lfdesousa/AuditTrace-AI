@@ -10,8 +10,11 @@ BFF test file uses to build inbound/minted tokens — same technique as
 
 from __future__ import annotations
 
+import contextlib
 import os
 import time
+from collections.abc import AsyncIterator, Iterator
+from types import SimpleNamespace
 
 os.environ["AUDITTRACE_BFF_ENV"] = "test"
 os.environ.setdefault("AUDITTRACE_BFF_EXCHANGE_CLIENT_SECRET", "test-secret-never-real")
@@ -21,8 +24,9 @@ from cryptography.hazmat.primitives import serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: E402
 from jose import jwk, jwt  # noqa: E402
 
+import bff.app as bff_app  # noqa: E402
 from bff import auth as bff_auth  # noqa: E402
-from bff import refusal_record  # noqa: E402
+from bff import image_uploads, refusal_record, request_limits  # noqa: E402
 from bff.config import get_settings  # noqa: E402
 
 # ── Test RSA key pair (BFF's own realm; independent of test_auth.py's) ──────
@@ -91,3 +95,37 @@ def _reset_bff_state():
     get_settings.cache_clear()
     bff_auth.reset_jwks_state_for_tests()
     refusal_record.reset_rate_state_for_tests()
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """The BFF's own mark, registered here: the repo's pytest options are a frozen
+    golden (tests/test_ci_make_test_parity.py)."""
+    config.addinivalue_line(
+        "markers",
+        "limit_fetch: a BFF test that drives the real request-limits fetch in the "
+        "lifespan (every other BFF test runs on the built-in limits).",
+    )
+
+
+@pytest.fixture(autouse=True)
+def _built_in_limits(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """Every BFF test starts on the built-in request limits, and the lifespan asks no
+    memory server for them (ADDENDUM-5 B5: there is none here, and the failed fetch
+    would add a warning to tests that pin exactly one). A test of the fetch itself
+    carries ``@pytest.mark.limit_fetch``."""
+    request_limits.reset_for_tests()
+    image_uploads.reset_for_tests()
+    if request.node.get_closest_marker("limit_fetch") is None:
+
+        @contextlib.asynccontextmanager
+        async def no_fetch(_settings: object) -> AsyncIterator[None]:
+            yield
+
+        monkeypatch.setattr(
+            bff_app, "request_limits_refresh", SimpleNamespace(refreshing=no_fetch)
+        )
+    yield
+    request_limits.reset_for_tests()
+    image_uploads.reset_for_tests()

@@ -82,6 +82,11 @@ from audittrace.models import (
 from audittrace.routes import memory_pdf as _pdf  # noqa: E402
 from audittrace.routes import memory_scan as _scan  # noqa: E402
 from audittrace.routes._session_bind import bound_upload_session  # noqa: E402
+from audittrace.routes.memory_backend_errors import (
+    DELETE_FAILED,
+    WRITE_FAILED,
+    backend_failure,
+)
 from audittrace.routes.memory_chunking import chunk_document
 from audittrace.routes.memory_delete_cascade import (
     audit_source_folds,
@@ -140,6 +145,7 @@ from audittrace.routes.memory_write_support import (
 )
 from audittrace.services.embedder import embed_via_nomic
 from audittrace.services.episodic import EpisodicService
+from audittrace.services.image_ingest.formats import sniff
 from audittrace.services.index_routing import collection_for_key
 from audittrace.services.layer_listing import list_layer_objects
 from audittrace.services.memory_audit import (
@@ -308,6 +314,10 @@ def _chroma_ids(user: UserContext, tier: str, ids: list[str]) -> list[str]:
     if tier == "corpus":
         return list(ids)
     return [private_physical_id(user, i) for i in ids]
+
+
+#: Raster kinds that belong to the image intake, never to the text upload.
+_IMAGE_UPLOAD_KINDS = frozenset({"jpeg", "png", "webp", "gif", "tiff", "heic", "avif"})
 
 
 def _get_minio_client() -> Any:
@@ -583,10 +593,7 @@ async def _write_layer_private(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        logger.error("Memory-layer write failed (layer=%s): %s", layer.value, exc)
-        raise HTTPException(
-            status_code=502, detail="Memory-layer write failed"
-        ) from exc
+        raise backend_failure(exc, WRITE_FAILED) from exc
 
 
 @router.post("/upload")
@@ -730,6 +737,12 @@ async def upload_memory_file(
         )
         response.status_code = 202
         return body
+
+    if sniff(content[:4096]) in _IMAGE_UPLOAD_KINDS:
+        raise HTTPException(
+            status_code=400,
+            detail="images are not text documents: upload them to POST /memory/images",
+        )
 
     # ── Legacy synchronous path (markdown, etc.) ────────────────
     # ADR-062 Phase B (WU-B5): defaults to the caller's PRIVATE tier.
@@ -1789,7 +1802,7 @@ async def create_episodic(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise backend_failure(exc, WRITE_FAILED) from exc
     entry = await record_layer_write(
         manifest, user, "episodic", filename, content, title=title, tier=tier
     )
@@ -2086,7 +2099,7 @@ async def update_episodic(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise backend_failure(exc, WRITE_FAILED) from exc
     copied_from = await _legacy_copy_forward_source(
         manifest, user, "episodic", filename
     )
@@ -2188,7 +2201,7 @@ async def delete_episodic(
         try:
             await service.delete(user, filename)
         except RuntimeError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise backend_failure(exc, DELETE_FAILED) from exc
     await emit_write_audit(
         user=user,
         op="delete",
@@ -2245,7 +2258,7 @@ async def create_procedural(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise backend_failure(exc, WRITE_FAILED) from exc
     entry = await record_layer_write(
         manifest, user, "procedural", filename, content, title=title, tier=tier
     )
@@ -2385,7 +2398,7 @@ async def update_procedural(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise backend_failure(exc, WRITE_FAILED) from exc
     copied_from = await _legacy_copy_forward_source(
         manifest, user, "procedural", filename
     )
@@ -2472,7 +2485,7 @@ async def delete_procedural(
         try:
             await service.delete(user, filename)
         except RuntimeError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise backend_failure(exc, DELETE_FAILED) from exc
     await emit_write_audit(
         user=user,
         op="delete",
@@ -2560,7 +2573,7 @@ async def create_semantic(
         except ChromaIdConflictError as exc:
             raise chroma_id_conflict_409(exc) from exc
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise backend_failure(exc, WRITE_FAILED) from exc
         copied_from = await _legacy_copy_forward_source(manifest, user, "semantic", key)
         try:
             entry: ManifestEntry = await manifest.record_create(
@@ -3138,7 +3151,7 @@ async def update_semantic(
         except ChromaIdConflictError as exc:
             raise chroma_id_conflict_409(exc) from exc
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise backend_failure(exc, WRITE_FAILED) from exc
         copied_from = await _legacy_copy_forward_source(manifest, user, "semantic", key)
         try:
             entry: ManifestEntry = await manifest.record_update(
@@ -3228,7 +3241,7 @@ async def delete_semantic(
         try:
             await service.delete_document(user, collection, document_id)
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise backend_failure(exc, DELETE_FAILED) from exc
     await emit_write_audit(
         user=user,
         op="delete",

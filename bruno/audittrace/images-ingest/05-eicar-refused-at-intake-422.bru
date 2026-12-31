@@ -1,0 +1,57 @@
+meta {
+  name: 05 POST /memory/images: the EICAR test file is refused at intake, 422
+  type: http
+  seq: 15
+}
+
+post {
+  url: {{baseUrl}}/memory/images?tier=corpus
+  body: multipartForm
+  auth: bearer
+}
+
+params:query {
+  tier: corpus
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:multipart-form {
+  files: @file({{imageEicarPath}})
+}
+
+script:pre-request {
+  // never let an earlier request's trace id stand in for this one
+  bru.setEnvVar("traceId", "");
+}
+
+script:post-response {
+  bru.setEnvVar("traceId", res.getHeader("x-trace-id") || "");
+}
+
+tests {
+  test("answers 422 with a trace id", function() {
+    expect(res.getStatus()).to.equal(422);
+    expect(res.getHeader("x-trace-id")).to.match(/^[0-9a-f]{32}$/);
+  });
+  test("refuses the file before it is stored", function() {
+    const items = res.getBody().items;
+    expect(items.length).to.equal(1);
+    expect(items[0].status).to.equal("refused");
+    expect(items[0].code).to.equal("image_format_not_supported");
+  });
+}
+
+docs {
+  IR-1 live check L9, as far as the public API reaches. The intake looks at
+  the leading bytes first, so the plain EICAR test file is refused
+  `image_format_not_supported` and never reaches the scanner. The state
+  `rejected_malware` cannot be produced through this route with EICAR: the
+  test signature only matches at the start of a file, where an image needs
+  its own magic bytes (spec F1 measured that EICAR hidden inside a JPEG or
+  PNG is not found). `rejected_malware` stays proven by the unit tests.
+
+  Make the file at run time (see the docs of `01`); never commit it.
+}

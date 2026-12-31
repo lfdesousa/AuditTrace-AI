@@ -1,0 +1,59 @@
+meta {
+  name: PUT /system/image-ingest/policy: corpus cap from imageCorpusCapLow
+  type: http
+  seq: 6
+}
+
+put {
+  url: {{baseUrl}}/system/image-ingest/policy
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "version": 1,
+    "enabled": true,
+    "accepted_formats": ["gif", "jpeg", "png", "tiff", "webp"],
+    "keep_original": false,
+    "corpus_max_items": {{imageCorpusCapLow}},
+    "private_max_items_per_owner": 100
+  }
+}
+
+script:pre-request {
+  // never let an earlier request's trace id stand in for this one
+  bru.setEnvVar("traceId", "");
+}
+
+script:post-response {
+  bru.setEnvVar("traceId", res.getHeader("x-trace-id") || "");
+}
+
+tests {
+  test("answers 200 with a trace id", function() {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("x-trace-id")).to.match(/^[0-9a-f]{32}$/);
+  });
+  test("answers the stored policy identity", function() {
+    const b = res.getBody();
+    expect(Object.keys(b).sort()).to.deep.equal(
+      ["etag", "outcome", "previous_sha256", "sha256"]
+    );
+    expect(b.outcome).to.equal("valid");
+    expect(b.sha256).to.match(/^[0-9a-f]{64}$/);
+  });
+}
+
+docs {
+  IR-1 live check L10. Sets `corpus_max_items` to `imageCorpusCapLow`
+  (default 1; the private cap stays 100). The count is the corpus images in
+  state `pending_scan` or `stored`, so after one stored corpus image a cap
+  of 1 refuses the next upload. Then run
+  `images-ingest/07-cap-reached-limit-reached` and restore with
+  `system/07-image-ingest-policy-put-restore`.
+}

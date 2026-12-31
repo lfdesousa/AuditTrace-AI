@@ -1420,3 +1420,63 @@ def user_context() -> UserContext:
     """Admin sentinel UserContext — used by every service test as the
     default identity when the test is not exercising per-user isolation."""
     return sentinel_user_context()
+
+
+_IMAGE_TEST_MODULES = ("test_image_ingest", "test_image_store", "test_image_sources")
+
+
+def _is_image_module(request: pytest.FixtureRequest) -> bool:
+    return request.module.__name__.rsplit(".", 1)[-1].startswith(_IMAGE_TEST_MODULES)
+
+
+@pytest.fixture(autouse=True)
+def _image_ingest_pilot_seams(request: pytest.FixtureRequest) -> None:
+    """IR-1 gate C-S5: the image tests run with the pilot policy installed and one
+    consumer on the image queue. Two seams only; a test that patches them again wins."""
+    if not _is_image_module(request):
+        return
+    try:
+        from audittrace.services.image_ingest import policy, readiness
+    except ImportError:  # pragma: no cover - the package is what the tests demand
+        return
+    from audittrace.services.runtime_config.snapshot import ConfigSnapshot
+
+    pilot = policy.ImageIngestPolicySchema().parse(
+        {
+            "version": 1,
+            "enabled": True,
+            "accepted_formats": ["gif", "jpeg", "png", "tiff", "webp"],
+            "keep_original": False,
+            "corpus_max_items": 100,
+            "private_max_items_per_owner": 100,
+        }
+    )
+    in_force = policy.effective(ConfigSnapshot("valid", pilot, "0" * 64, None, False))
+
+    async def current(*, fresh: bool = False) -> object:
+        return in_force
+
+    async def consumers() -> int:
+        return 1
+
+    # taken only here: in the signature it would be set up first for EVERY test
+    # and so change the teardown order of the whole suite
+    monkeypatch = request.getfixturevalue("monkeypatch")
+    monkeypatch.setattr(policy, "current", current)
+    monkeypatch.setattr(readiness, "image_queue_consumers", consumers)
+
+
+@pytest.fixture(autouse=True)
+def _image_ingest_object_storage(request: pytest.FixtureRequest) -> None:
+    """The kept image tests that expect 202 need somewhere to put the original: an
+    in-memory object-storage provider (the unit run has no MinIO). Named in the
+    build record as the one further stub."""
+    if not _is_image_module(request):
+        return
+    from audittrace import dependencies
+    from tests._image_store_families import DictProvider
+
+    provider = DictProvider()
+    request.getfixturevalue("monkeypatch").setattr(
+        dependencies, "_create_object_storage_provider", lambda settings: provider
+    )

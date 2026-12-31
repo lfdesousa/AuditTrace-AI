@@ -2682,6 +2682,9 @@ components:
               from the per-user memory:semantic:read.
             memory:corpus:decisions:write: Create/update/delete documents in the shared-corpus ``decisions`` collection (Layer
               5, ADR-062 §4). Operator/curator-tier; never granted by default.
+            memory:corpus:images:read: Read the shared-corpus images. Declared now; first enforced by a later work unit.
+            memory:corpus:images:write: 'Upload images into the shared corpus (POST /memory/images?tier=corpus). Curator-tier:
+              never granted to end-user clients or audittrace-restricted.'
             memory:corpus:semantic:read: Read the shared-corpus ``semantic`` collection (Layer 5, ADR-062 §4) — distinct from
               the per-user memory:semantic:read.
             memory:corpus:semantic:write: Create/update/delete documents in the shared-corpus ``semantic`` collection (Layer
@@ -4911,11 +4914,11 @@ paths:
             is a separate ''success'' or ''failed'' row.'
           title: Status
       - description: 'Filter by event_class: ''interaction'' | ''security'' | ''assessment'' | ''memory_access'' | ''acl_authz''
-          | ''image_gen'' | ''web_search'' | ''policy_change'' (ADR-048 / ADR-058 / ADR-062 §5 / the Sovereign Authorization
-          Layer EPIC). Pull a whole recorded self-assessment with event_class=assessment & session_id=<assessment_id>; pull
-          every /memory/* access with event_class=memory_access; pull every sovereign ACL write attempt (granted or denied)
+          | ''image_gen'' | ''web_search'' | ''policy_change'' | ''image_ingest'' (ADR-048 / ADR-058 / ADR-062 §5 / the Sovereign
+          Authorization Layer EPIC). Pull a whole recorded self-assessment with event_class=assessment & session_id=<assessment_id>;
+          pull every /memory/* access with event_class=memory_access; pull every sovereign ACL write attempt (granted or denied)
           with event_class=acl_authz; pull every image-generation call with event_class=image_gen; pull every web search with
-          event_class=web_search.'
+          event_class=web_search; pull every image intake and verdict with event_class=image_ingest.'
         in: query
         name: event_class
         required: false
@@ -4924,11 +4927,11 @@ paths:
           - type: string
           - type: 'null'
           description: 'Filter by event_class: ''interaction'' | ''security'' | ''assessment'' | ''memory_access'' | ''acl_authz''
-            | ''image_gen'' | ''web_search'' | ''policy_change'' (ADR-048 / ADR-058 / ADR-062 §5 / the Sovereign Authorization
-            Layer EPIC). Pull a whole recorded self-assessment with event_class=assessment & session_id=<assessment_id>; pull
-            every /memory/* access with event_class=memory_access; pull every sovereign ACL write attempt (granted or denied)
-            with event_class=acl_authz; pull every image-generation call with event_class=image_gen; pull every web search
-            with event_class=web_search.'
+            | ''image_gen'' | ''web_search'' | ''policy_change'' | ''image_ingest'' (ADR-048 / ADR-058 / ADR-062 §5 / the
+            Sovereign Authorization Layer EPIC). Pull a whole recorded self-assessment with event_class=assessment & session_id=<assessment_id>;
+            pull every /memory/* access with event_class=memory_access; pull every sovereign ACL write attempt (granted or
+            denied) with event_class=acl_authz; pull every image-generation call with event_class=image_gen; pull every web
+            search with event_class=web_search; pull every image intake and verdict with event_class=image_ingest.'
           title: Event Class
       - description: Filter by OpenTelemetry trace_id (32 lowercase hex). Narrows *within* the caller's own RLS-scoped rows;
           composes with every other filter.
@@ -5599,6 +5602,89 @@ paths:
       - audittrace-oauth2:
         - memory:episodic:write
       summary: Update Episodic
+      tags:
+      - memory
+  /memory/images:
+    post:
+      description: 'Accept images for scanning. 202 ``{items:[...]}`` when at least one file is
+
+        accepted, 422 with the same body when every file is refused, 403 naming the
+
+        scope of the tier, 413 above the file count, 503 when the intake is not enabled
+
+        or no scanner takes image work. No file name is stored or echoed.'
+      operationId: upload_images_memory_images_post
+      parameters:
+      - description: '''private'' (default) or ''corpus'''
+        in: query
+        name: tier
+        required: false
+        schema:
+          default: private
+          description: '''private'' (default) or ''corpus'''
+          title: Tier
+          type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              properties:
+                files:
+                  description: 1 to 20 image files
+                  items:
+                    contentMediaType: application/octet-stream
+                    type: string
+                  title: Files
+                  type: array
+              required:
+              - files
+              type: object
+        required: true
+      responses:
+        '202':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+      - audittrace-oauth2: []
+      summary: Upload Images
+      tags:
+      - memory
+  /memory/images/{image_id}:
+    get:
+      description: 'The row of one of the caller''s own images. Anyone else, and an unknown id,
+
+        get the same 404. No object location is served.'
+      operationId: get_image_memory_images__image_id__get
+      parameters:
+      - in: path
+        name: image_id
+        required: true
+        schema:
+          title: Image Id
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      security:
+      - audittrace-oauth2: []
+      summary: Get Image
       tags:
       - memory
   /memory/index:
@@ -6771,6 +6857,82 @@ paths:
       summary: List Sessions
       tags:
       - audit
+  /system/image-ingest/policy:
+    get:
+      description: 'The policy in force: ``{outcome, sha256, enabled, accepted_formats,
+
+        keep_original, corpus_max_items, private_max_items_per_owner}``.'
+      operationId: get_image_ingest_policy_system_image_ingest_policy_get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+      security:
+      - audittrace-oauth2:
+        - audittrace:admin
+      summary: Get Image Ingest Policy
+      tags:
+      - system
+    put:
+      description: 'Replace the policy. 200 ``{outcome, sha256, etag, previous_sha256}``; 400 for a
+
+        document that is not valid (nothing is stored); 403 without ``audittrace:admin``;
+
+        503 when the change could not be recorded (nothing is applied) or the store did
+
+        not confirm it.'
+      operationId: put_image_ingest_policy_system_image_ingest_policy_put
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+      security:
+      - audittrace-oauth2:
+        - audittrace:admin
+      summary: Put Image Ingest Policy
+      tags:
+      - system
+  /system/request-limits/policy:
+    get:
+      description: '``{outcome, sha256, limits}``. Unless ``valid``: lower of last valid and default.'
+      operationId: get_request_limits_policy_system_request_limits_policy_get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+      security:
+      - audittrace-oauth2:
+        - audittrace:admin
+      summary: Get Request Limits Policy
+      tags:
+      - system
+    put:
+      description: 'Replace the policy. 200 ``{outcome, sha256, etag, previous_sha256}``; 400 for a
+
+        document that is not valid (nothing is stored); 403 without ``audittrace:admin``; 503
+
+        when the change could not be recorded (nothing is applied) or the store did not
+
+        confirm it.'
+      operationId: put_request_limits_policy_system_request_limits_policy_put
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+      security:
+      - audittrace-oauth2:
+        - audittrace:admin
+      summary: Put Request Limits Policy
+      tags:
+      - system
   /system/trust-store:
     get:
       description: 'Return the metadata of the currently-stored bundle, or 404 if

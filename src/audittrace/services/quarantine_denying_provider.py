@@ -32,6 +32,7 @@ from audittrace_object_storage import (
     ObjectReader,
     ObjectStorageError,
     S3ObjectStorageProvider,
+    StagedObject,
 )
 
 logger = logging.getLogger(__name__)
@@ -140,6 +141,12 @@ class QuarantineDenyingObjectStorageClient(S3ObjectStorageProvider):
         content_type: str | None = None,
     ) -> None:
         self._inner.put_object(bucket, key, data, length, content_type=content_type)
+
+    def staged_put(
+        self, bucket: str, key: str, content_type: str | None = None
+    ) -> StagedObject:
+        # A write: nothing of the quarantine prefix is read by it.
+        return self._inner.staged_put(bucket, key, content_type=content_type)
 
     def stat_object(self, bucket: str, key: str) -> ObjectMetadata:
         return self._inner.stat_object(bucket, key)

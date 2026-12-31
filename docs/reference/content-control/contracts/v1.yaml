@@ -263,6 +263,29 @@ components:
         scan_ts:
           type: string
           format: date-time
+        image:
+          $ref: "#/components/schemas/ImageBlock"
+    ImageBlock:
+      type: object
+      description: "Present only for an image request whose scan was clean."
+      required: [outcome, user_id]
+      properties:
+        outcome: { type: string, enum: [sanitised, refused] }
+        code:
+          type: ["string", "null"]
+          enum: [null, image_empty, image_too_large, image_format_not_accepted, image_heic_not_enabled, image_too_many_pixels, image_decode_failed, image_decode_timeout, image_pipeline_unavailable]
+        detected_format: { type: string }
+        clean_format: { type: string }
+        width: { type: integer, minimum: 0 }
+        height: { type: integer, minimum: 0 }
+        sha256_original: { type: string }
+        sha256_clean: { type: string }
+        sha256_thumbnail: { type: string }
+        phash: { type: string }
+        clean_uri: { type: string }
+        thumbnail_uri: { type: string }
+        warnings: { type: array, items: { type: string } }
+        user_id: { type: string, description: "Echo, forensic only" }
     Threat:
       type: object
       required: [name]
@@ -345,9 +368,18 @@ components:
         - traceparent
       properties:
         scan_id: { type: string, format: uuid }
+        pipeline:
+          type: string
+          enum: [document, image]
+          default: document
+          description: "An unknown value is refused (dead-lettered), never guessed."
+        keep_original:
+          type: boolean
+          default: false
+          description: "Image requests only: keep the original under quarantine."
         object_uri:
           type: string
-          description: "s3://memory-shared/quarantine/<user_id>/<scan_id>/<filename>"
+          description: "s3://memory-shared/quarantine/<user_id>/<scan_id>/<filename>; an image request's leaf is the fixed name 'original'"
         object_sha256:
           type: string
           pattern: "^[0-9a-f]{64}$"
@@ -412,6 +444,8 @@ components:
           items:
             $ref: "#/components/schemas/Threat"
           description: "Empty when kind=clean; one or more entries when kind=rejected"
+        image:
+          $ref: "#/components/schemas/ImageBlock"
     AuditStreamEntry:
       # NESTED `object` block — diverges from ScanRequest /
       # Verdict because this serialises the SecurityAuditRow Pydantic

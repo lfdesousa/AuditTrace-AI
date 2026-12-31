@@ -88,6 +88,9 @@ EVENT_CLASS_IMAGE_GEN = "image_gen"
 # Named constants, imported by both routes; the literals are written here only.
 EVENT_CLASS_WEB_SEARCH = "web_search"
 EVENT_CLASS_POLICY_CHANGE = "policy_change"
+# "image_ingest" — IR-1: one row per accepted or refused file at intake and one per
+# image verdict (``services/image_ingest/audit_row.py``).
+EVENT_CLASS_IMAGE_INGEST = "image_ingest"
 
 _EVENT_CLASS_VALUES: frozenset[str] = frozenset(
     {
@@ -98,6 +101,7 @@ _EVENT_CLASS_VALUES: frozenset[str] = frozenset(
         EVENT_CLASS_ACL_AUTHZ,
         EVENT_CLASS_IMAGE_GEN,
         EVENT_CLASS_WEB_SEARCH,
+        EVENT_CLASS_IMAGE_INGEST,
         EVENT_CLASS_POLICY_CHANGE,
     }
 )

@@ -28,6 +28,8 @@ from datetime import UTC, datetime
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self
 
+from audittrace.services.image_ingest.scan_route import routing_key_for
+
 if TYPE_CHECKING:
     from audittrace.config import Settings
 
@@ -206,7 +208,9 @@ class ScanAmqpClient:
         assert self._exchange is not None
         await self._exchange.publish(
             message,
-            routing_key=self._settings.scan_request_routing_key,
+            routing_key=routing_key_for(
+                str(payload.get("pipeline", "document")), self._settings
+            ),
         )
         logger.info(
             "scan_amqp.published",

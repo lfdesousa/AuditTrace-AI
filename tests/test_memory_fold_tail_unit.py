@@ -90,9 +90,7 @@ class TestStaleTailUnit:
             asyncio.run(run())
 
         assert raised.value.status_code == 500
-        assert raised.value.detail == (
-            "memory audit-write failed — nothing was removed: audit store down"
-        )
+        assert raised.value.detail == "memory audit-write failed — nothing was removed"
         collection.delete.assert_not_awaited()
 
     def test_a_legacy_row_that_is_not_the_callers_own_private_row_is_not_in_the_tail(

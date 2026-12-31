@@ -28,7 +28,9 @@ spec:
             # BFF-CHAT-ROUTE-ERRORS ADDENDUM-2: the refused-turn record has no
             # JWT of its writer. The gateway (and so every outside caller) is
             # kept off its path here; the rule below admits the BFF alone.
-            notPaths: ["/interactions/refusals"]
+            # IR-1 ADDENDUM-6: the same for the request limits in force. They are read
+            # with no user token, so no outside caller may reach the path at all.
+            notPaths: ["/interactions/refusals", "/system/request-limits/effective"]
             {{- end }}
     {{- if .Values.console.enabled }}
     - from:
@@ -40,5 +42,14 @@ spec:
             ports: ["{{ .Values.memoryServer.port }}"]
             methods: ["POST"]
             paths: ["/interactions/refusals"]
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/{{ .Release.Namespace }}/sa/{{ .Values.console.bff.serviceAccount.name }}"
+      to:
+        - operation:
+            ports: ["{{ .Values.memoryServer.port }}"]
+            methods: ["GET"]
+            paths: ["/system/request-limits/effective"]
     {{- end }}
 {{- end }}

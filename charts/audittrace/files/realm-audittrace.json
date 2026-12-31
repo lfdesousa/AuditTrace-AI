@@ -180,6 +180,20 @@
       }
     },
     {
+      "name": "memory:corpus:images:read",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
+      "name": "memory:corpus:images:write",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
       "name": "memory:upload:write",
       "protocol": "openid-connect",
       "attributes": {
@@ -498,7 +512,9 @@
         "memory:corpus:semantic:read",
         "memory:corpus:semantic:write",
         "memory:corpus:ai_research_papers:read",
-        "memory:corpus:ai_research_papers:write"
+        "memory:corpus:ai_research_papers:write",
+        "memory:corpus:images:read",
+        "memory:corpus:images:write"
       ]
     },
     {
@@ -663,7 +679,9 @@
         "memory:decisions:write",
         "memory:skills:write",
         "audittrace:admin",
-        "audittrace:assessment:ingest"
+        "audittrace:assessment:ingest",
+        "memory:corpus:images:read",
+        "memory:corpus:images:write"
       ],
       "protocolMappers": [
         {
@@ -905,7 +923,8 @@
         "memory:agents:write",
         "memory:conversation_tags:write",
         "memory:tool_favorites:write",
-        "memory:acl:write"
+        "memory:acl:write",
+        "memory:upload:write"
       ],
       "protocolMappers": [
         {
@@ -1178,7 +1197,8 @@
         "memory:corpus:decisions:read",
         "memory:corpus:skills:read",
         "memory:corpus:semantic:read",
-        "memory:corpus:ai_research_papers:read"
+        "memory:corpus:ai_research_papers:read",
+        "memory:corpus:images:read"
       ],
       "optionalClientScopes": [
         "memory:episodic:write",
@@ -1187,7 +1207,8 @@
         "memory:corpus:decisions:write",
         "memory:corpus:skills:write",
         "memory:corpus:semantic:write",
-        "memory:corpus:ai_research_papers:write"
+        "memory:corpus:ai_research_papers:write",
+        "memory:corpus:images:write"
       ],
       "protocolMappers": [
         {
@@ -1295,6 +1316,18 @@
     },
     {
       "clientScope": "memory:corpus:ai_research_papers:write",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:images:read",
+      "roles": [
+        "corpus-curator"
+      ]
+    },
+    {
+      "clientScope": "memory:corpus:images:write",
       "roles": [
         "corpus-curator"
       ]

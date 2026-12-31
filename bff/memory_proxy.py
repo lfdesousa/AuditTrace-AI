@@ -39,6 +39,7 @@ import httpx
 from starlette.responses import StreamingResponse
 
 from bff.config import Settings
+from bff.forwarded_body import length_header
 
 logger = logging.getLogger(__name__)
 
@@ -56,17 +57,41 @@ class MemoryProxyError(Exception):
     MUST map this to HTTP 502 — same discipline as ``bff.proxy.ProxyError``."""
 
 
+def upstream_url(path_suffix: str, settings: Settings) -> str:
+    """The memory-server URL of ``/memory/<path_suffix>``, without the query."""
+    return (
+        settings.orchestrator_base_url.rstrip("/")
+        + settings.orchestrator_memory_path_prefix
+        + "/"
+        + path_suffix.lstrip("/")
+    )
+
+
+def is_image_upload(method: str, path_suffix: str, settings: Settings) -> bool:
+    """Whether this request is ``POST /memory/images`` as the memory server will see it.
+
+    Read from the URL the request is sent to, not from the text the caller sent: a
+    ``?``, a ``#``, a repeated or trailing slash or a second percent-encoding must not
+    take an upload past the per-user image number."""
+    return (
+        method == "POST"
+        and httpx.URL(upstream_url(path_suffix, settings)).path.rstrip("/")
+        == httpx.URL(upstream_url("images", settings)).path
+    )
+
+
 async def proxy_memory_request(
     method: str,
     path_suffix: str,
     query_string: str,
-    raw_body: bytes,
+    raw_body: bytes | AsyncIterator[bytes] | None,
     content_type: str | None,
     minted_token: str,
     settings: Settings,
     http_client: httpx.AsyncClient,
     *,
     session_id: str | None = None,
+    content_length: str | None = None,
 ) -> StreamingResponse:
     """Forward a ``/memory/<path_suffix>`` request to the orchestrator,
     byte-identical, and stream the response back byte-identical
@@ -85,13 +110,15 @@ async def proxy_memory_request(
     The BFF applies no shape regex; the server's ``header_session_id`` owns
     the accepted shape. Only ``console_files`` passes it, so every other
     ``/memory/*`` proxy stays byte-identical.
+
+    ``raw_body`` is the whole body, or an async iterator of its pieces, which
+    is forwarded as it arrives and never joined (``console_images``, so that the
+    BFF's memory does not grow with the size of an upload).
+    ``content_length`` (keyword-only) is the length the caller declared for a
+    streamed body. It is sent only when it is ASCII digits; without it the body
+    goes on chunked. Bytes callers do not pass it.
     """
-    url = (
-        settings.orchestrator_base_url.rstrip("/")
-        + settings.orchestrator_memory_path_prefix
-        + "/"
-        + path_suffix.lstrip("/")
-    )
+    url = upstream_url(path_suffix, settings)
     if query_string:
         url = f"{url}?{query_string}"
     headers = {
@@ -102,6 +129,7 @@ async def proxy_memory_request(
         headers["Content-Type"] = content_type
     if session_id is not None and session_id.strip():
         headers["X-Session-Id"] = session_id.strip()
+    headers.update(length_header(content_length))
     request = http_client.build_request(
         method,
         url,

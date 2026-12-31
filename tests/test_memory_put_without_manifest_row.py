@@ -273,7 +273,7 @@ class TestOwnerHardDeleteRemovesAnOwnOrphan:
         ):
             gone = client.delete(URL[layer], params={"hard": "true"})
         assert gone.status_code == 502
-        assert gone.json()["detail"] == "down"
+        assert gone.json() == {"detail": "Memory-layer delete failed"}
         assert stored(layer, USER) == ("orphan-v1", "private")
         assert audit_rows(KEY[layer]) == []
 

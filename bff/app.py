@@ -119,10 +119,11 @@ structural, not just an if-check.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 
 import httpx
 from fastapi import Depends, FastAPI, Request
@@ -130,7 +131,12 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import StreamingResponse
 
-from bff import refusal_record
+from bff import (
+    console_image_limits,
+    image_uploads,
+    refusal_record,
+    request_limits_refresh,
+)
 from bff.auth import InboundTokenError, validate_inbound_token
 from bff.body_limit_middleware import BodyLimitMiddleware
 from bff.chat_caller_scope import insufficient_scope_response, missing_chat_scopes
@@ -188,6 +194,7 @@ from bff.console_file_records_proxy import (
 )
 from bff.console_file_records_scopes import CONSOLE_FILE_RECORDS_SCOPE_STRING
 from bff.console_files_scopes import INGEST_SCOPE_STRING
+from bff.console_images_scopes import IMAGE_INGEST_SCOPE_STRING
 from bff.console_presets_proxy import (
     ConsolePresetsProxyError,
     proxy_console_presets_request,
@@ -205,8 +212,13 @@ from bff.console_tool_favorites_proxy import (
 )
 from bff.console_tool_favorites_scopes import CONSOLE_TOOL_FAVORITES_SCOPE_STRING
 from bff.exchange import TokenExchangeError, exchange_token
+from bff.forwarded_body import claim_body_place, forwarded_body
 from bff.logging_setup import configure_logging
-from bff.memory_proxy import MemoryProxyError, proxy_memory_request
+from bff.memory_proxy import (
+    MemoryProxyError,
+    is_image_upload,
+    proxy_memory_request,
+)
 from bff.memory_scopes import MEMORY_SCOPE_STRING
 from bff.message_id import is_valid_message_id
 from bff.path_guard import PathGuard
@@ -223,6 +235,8 @@ from bff.route_refusals import (
     respond,
     route_last_resort,
 )
+from bff.upstream_gate import GatedTransport, UpstreamGate
+from bff.upstream_trust import trust
 from bff.web_search_caller_scope import (
     missing_web_search_scopes,
     web_search_insufficient_scope_response,
@@ -257,9 +271,19 @@ def get_http_client() -> httpx.AsyncClient:
     return _http_client
 
 
+@contextmanager
+def _published(client: httpx.AsyncClient) -> Iterator[None]:
+    """Make ``client`` the one the dependency hands out, for the block only."""
+    global _http_client
+    _http_client = client
+    try:
+        yield
+    finally:
+        _http_client = None
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    global _http_client
     # Fail fast at container startup, not on the first request, if a
     # required setting (e.g. ``exchange_client_secret``) is unset —
     # pydantic-settings raises ``ValidationError`` from the constructor.
@@ -268,12 +292,19 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # door's self-signed cert); ``verify=True`` (empty setting) keeps
     # httpx's normal certifi trust store (cloud rig's real cert). See
     # ``bff/config.py::Settings.ca_bundle_path``.
-    _http_client = httpx.AsyncClient(verify=settings.ca_bundle_path or True)
-    try:
-        yield
-    finally:
-        await _http_client.aclose()
-        _http_client = None
+    # The number of upstream requests at once is the gate's (a runtime limit), so the
+    # transport's own pool is left unbounded: one bound, read at every request.
+    transport = GatedTransport(
+        httpx.AsyncHTTPTransport(
+            verify=trust(settings),
+            limits=httpx.Limits(max_connections=None),
+        ),
+        UpstreamGate(),
+    )
+    async with httpx.AsyncClient(transport=transport) as client:
+        with _published(client):
+            async with request_limits_refresh.refreshing(settings):
+                yield
 
 
 def create_app() -> FastAPI:
@@ -366,7 +397,7 @@ def create_app() -> FastAPI:
                 request,
             )
 
-        raw_body = await request.body()
+        raw_body, content_length = forwarded_body(request, inbound_sub)
         content_type = request.headers.get("content-type", "application/json")
         try:
             return await proxy_chat_completions(
@@ -377,6 +408,7 @@ def create_app() -> FastAPI:
                 http_client,
                 session_id=request.headers.get("x-session-id"),
                 message_id=request.headers.get("x-audittrace-message-id"),
+                content_length=content_length,
             )
         except ProxyError as exc:
             return refusal_record.attach(
@@ -452,7 +484,7 @@ def create_app() -> FastAPI:
                 request,
             )
 
-        raw_body = await request.body()
+        raw_body, content_length = forwarded_body(request, inbound_sub)
         content_type = request.headers.get("content-type", "application/json")
         try:
             return await proxy_images_generations(
@@ -463,6 +495,7 @@ def create_app() -> FastAPI:
                 http_client,
                 session_id=request.headers.get("x-session-id"),
                 message_id=request.headers.get("x-audittrace-message-id"),
+                content_length=content_length,
             )
         except ProxyError as exc:
             return refusal_record.attach(
@@ -538,7 +571,7 @@ def create_app() -> FastAPI:
                 request,
             )
 
-        raw_body = await request.body()
+        raw_body, content_length = forwarded_body(request, inbound_sub)
         content_type = request.headers.get("content-type", "application/json")
         try:
             return await proxy_web_search(
@@ -549,6 +582,7 @@ def create_app() -> FastAPI:
                 http_client,
                 session_id=request.headers.get("x-session-id"),
                 message_id=request.headers.get("x-audittrace-message-id"),
+                content_length=content_length,
             )
         except ProxyError as exc:
             return refusal_record.attach(
@@ -608,27 +642,35 @@ def create_app() -> FastAPI:
                 cause=exc,
             )
 
-        raw_body = await request.body()
+        raw_body, content_length = forwarded_body(request, inbound_sub)
         content_type = request.headers.get("content-type")
-        try:
-            return await proxy_memory_request(
-                request.method,
-                path,
-                request.url.query,
-                raw_body,
-                content_type,
-                minted_token,
-                settings,
-                http_client,
-            )
-        except MemoryProxyError as exc:
-            return refuse_route(
-                "memory",
-                UPSTREAM_UNAVAILABLE,
-                request.headers,
-                sub=inbound_sub,
-                cause=exc,
-            )
+        # an image upload counts against the same per-user number as /console/images
+        image_place = (
+            image_uploads.place(request, inbound_sub)
+            if is_image_upload(request.method, path, settings)
+            else contextlib.nullcontext()
+        )
+        with image_place:
+            try:
+                return await proxy_memory_request(
+                    request.method,
+                    path,
+                    request.url.query,
+                    raw_body,
+                    content_type,
+                    minted_token,
+                    settings,
+                    http_client,
+                    content_length=content_length,
+                )
+            except MemoryProxyError as exc:
+                return refuse_route(
+                    "memory",
+                    UPSTREAM_UNAVAILABLE,
+                    request.headers,
+                    sub=inbound_sub,
+                    cause=exc,
+                )
 
     @app.post("/console/files", response_model=None)
     @route_last_resort("console_files")
@@ -681,7 +723,7 @@ def create_app() -> FastAPI:
                 cause=exc,
             )
 
-        raw_body = await request.body()
+        raw_body, content_length = forwarded_body(request, inbound_sub)
         content_type = request.headers.get("content-type")
         # Forced server-side, NOT read from request.url.query — the
         # console cannot target any layer other than the configured
@@ -702,6 +744,7 @@ def create_app() -> FastAPI:
                 # exactly as the chat route does (bff/app.py chat handler);
                 # absent / blank -> no header (proxy_memory_request strips).
                 session_id=request.headers.get("x-session-id"),
+                content_length=content_length,
             )
         except MemoryProxyError as exc:
             return refuse_route(
@@ -711,6 +754,98 @@ def create_app() -> FastAPI:
                 sub=inbound_sub,
                 cause=exc,
             )
+
+    @app.post("/console/images", response_model=None)
+    @route_last_resort("console_images")
+    async def console_images(
+        request: Request,
+        settings: Settings = Depends(get_settings),
+        http_client: httpx.AsyncClient = Depends(get_http_client),
+    ) -> StreamingResponse | JSONResponse:
+        """The console's image upload (IR-1). Exchanges for ONLY
+        ``memory:upload:write`` and proxies the multipart upload byte-faithful to
+        ``/memory/images`` with NO query string: the private tier, whatever the
+        caller's own query says. Same fail-closed shape as ``console_files``.
+        """
+        token = _extract_bearer_token(request.headers.get("authorization"))
+        try:
+            claims = await validate_inbound_token(token, settings, http_client)
+        except InboundTokenError as exc:
+            return refuse_route(
+                "console_images",
+                for_inbound_failure(exc.failure),
+                request.headers,
+                sub=None,
+                cause=exc,
+            )
+
+        assert token is not None
+        inbound_sub = claims["sub"]
+        request.state.verified_sub = inbound_sub
+        try:
+            minted_token = await exchange_token(
+                token,
+                inbound_sub,
+                settings,
+                http_client,
+                requested_scope=IMAGE_INGEST_SCOPE_STRING,
+            )
+        except TokenExchangeError as exc:
+            return refuse_route(
+                "console_images",
+                for_exchange_failure(exc.failure),
+                request.headers,
+                sub=inbound_sub,
+                cause=exc,
+            )
+
+        claim_body_place(request, inbound_sub)
+        with image_uploads.place(request, inbound_sub):
+            try:
+                return await proxy_memory_request(
+                    "POST",
+                    "images",
+                    "",
+                    # Streamed, never held whole: the BFF's memory must not depend
+                    # on the size of an upload (IR-1 console upload, ADDENDUM-1 B1).
+                    request.stream(),
+                    request.headers.get("content-type"),
+                    minted_token,
+                    settings,
+                    http_client,
+                    content_length=request.headers.get("content-length"),
+                )
+            except MemoryProxyError as exc:
+                return refuse_route(
+                    "console_images",
+                    UPSTREAM_UNAVAILABLE,
+                    request.headers,
+                    sub=inbound_sub,
+                    cause=exc,
+                )
+
+    @app.get("/console/images/limits", response_model=None)
+    @route_last_resort("console_images")
+    async def console_image_limits_route(
+        *,
+        request: Request,
+        settings: Settings = Depends(get_settings),
+        http_client: httpx.AsyncClient = Depends(get_http_client),
+    ) -> JSONResponse:
+        """What the console enforces before it forwards an upload (ADDENDUM-6 B4).
+        Any signed-in caller; answered from the limits in force, no upstream call."""
+        token = _extract_bearer_token(request.headers.get("authorization"))
+        try:
+            await validate_inbound_token(token, settings, http_client)
+        except InboundTokenError as exc:
+            return refuse_route(
+                "console_images",
+                for_inbound_failure(exc.failure),
+                request.headers,
+                sub=None,
+                cause=exc,
+            )
+        return JSONResponse(console_image_limits.answer())
 
     @app.post("/console/files/{filename}/promote", response_model=None)
     @route_last_resort("console_files_promote")
@@ -845,7 +980,7 @@ def create_app() -> FastAPI:
                 cause=exc,
             )
 
-        raw_body = await request.body()
+        raw_body, content_length = forwarded_body(request, inbound_sub)
         content_type = request.headers.get("content-type")
         try:
             return await proxy_console_conversations_request(
@@ -857,6 +992,7 @@ def create_app() -> FastAPI:
                 minted_token,
                 settings,
                 http_client,
+                content_length=content_length,
             )
         except ConsoleConversationsProxyError as exc:
             return refuse_route(
@@ -952,7 +1088,7 @@ def create_app() -> FastAPI:
                 cause=exc,
             )
 
-        raw_body = await request.body()
+        raw_body, content_length = forwarded_body(request, inbound_sub)
         content_type = request.headers.get("content-type")
         try:
             return await proxy_console_presets_request(
@@ -964,6 +1100,7 @@ def create_app() -> FastAPI:
                 minted_token,
                 settings,
                 http_client,
+                content_length=content_length,
             )
         except ConsolePresetsProxyError as exc:
             return refuse_route(
@@ -1053,7 +1190,7 @@ def create_app() -> FastAPI:
                 cause=exc,
             )
 
-        raw_body = await request.body()
+        raw_body, content_length = forwarded_body(request, inbound_sub)
         content_type = request.headers.get("content-type")
         try:
             return await proxy_console_prompts_request(
@@ -1065,6 +1202,7 @@ def create_app() -> FastAPI:
                 minted_token,
                 settings,
                 http_client,
+                content_length=content_length,
             )
         except ConsolePromptsProxyError as exc:
             return refuse_route(
@@ -1155,7 +1293,7 @@ def create_app() -> FastAPI:
                 cause=exc,
             )
 
-        raw_body = await request.body()
+        raw_body, content_length = forwarded_body(request, inbound_sub)
         content_type = request.headers.get("content-type")
         try:
             return await proxy_console_chat_projects_request(
@@ -1167,6 +1305,7 @@ def create_app() -> FastAPI:
                 minted_token,
                 settings,
                 http_client,
+                content_length=content_length,
             )
         except ConsoleChatProjectsProxyError as exc:
             return refuse_route(
@@ -1263,7 +1402,7 @@ def create_app() -> FastAPI:
                 cause=exc,
             )
 
-        raw_body = await request.body()
+        raw_body, content_length = forwarded_body(request, inbound_sub)
         content_type = request.headers.get("content-type")
         try:
             return await proxy_console_file_records_request(
@@ -1275,6 +1414,7 @@ def create_app() -> FastAPI:
                 minted_token,
                 settings,
                 http_client,
+                content_length=content_length,
             )
         except ConsoleFileRecordsProxyError as exc:
             return refuse_route(
@@ -1369,7 +1509,7 @@ def create_app() -> FastAPI:
                 cause=exc,
             )
 
-        raw_body = await request.body()
+        raw_body, content_length = forwarded_body(request, inbound_sub)
         content_type = request.headers.get("content-type")
         try:
             return await proxy_console_agents_request(
@@ -1381,6 +1521,7 @@ def create_app() -> FastAPI:
                 minted_token,
                 settings,
                 http_client,
+                content_length=content_length,
             )
         except ConsoleAgentsProxyError as exc:
             return refuse_route(
@@ -1470,7 +1611,7 @@ def create_app() -> FastAPI:
                 cause=exc,
             )
 
-        raw_body = await request.body()
+        raw_body, content_length = forwarded_body(request, inbound_sub)
         content_type = request.headers.get("content-type")
         try:
             return await proxy_console_conversation_tags_request(
@@ -1482,6 +1623,7 @@ def create_app() -> FastAPI:
                 minted_token,
                 settings,
                 http_client,
+                content_length=content_length,
             )
         except ConsoleConversationTagsProxyError as exc:
             return refuse_route(
@@ -1577,7 +1719,7 @@ def create_app() -> FastAPI:
                 cause=exc,
             )
 
-        raw_body = await request.body()
+        raw_body, content_length = forwarded_body(request, inbound_sub)
         content_type = request.headers.get("content-type")
         try:
             return await proxy_console_tool_favorites_request(
@@ -1589,6 +1731,7 @@ def create_app() -> FastAPI:
                 minted_token,
                 settings,
                 http_client,
+                content_length=content_length,
             )
         except ConsoleToolFavoritesProxyError as exc:
             return refuse_route(

@@ -49,7 +49,7 @@ version: 1.37.0
 # for runtime observability + k8s labels + OTEL service.version).
 # v1.3.0 ships the ADR-006 objectStorage backend selector
 # (`objectStorage.backend` ∈ {minio, aws}) + the Python refactor
-# behind the shared audittrace-object-storage@v0.1.1 ABC. When
+# behind the shared audittrace-object-storage ABC (pin: pyproject.toml). When
 # objectStorage.backend=minio (default), behaviour is byte-identical
 # to v1.2.1; backend=aws activates the IRSA-native boto3 path.
 appVersion: "1.37.0"

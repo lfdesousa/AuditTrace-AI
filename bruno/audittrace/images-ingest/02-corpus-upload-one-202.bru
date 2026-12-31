@@ -1,0 +1,66 @@
+meta {
+  name: 02 POST /memory/images: one JPEG to the corpus, 202
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/memory/images?tier=corpus
+  body: multipartForm
+  auth: bearer
+}
+
+params:query {
+  tier: corpus
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:multipart-form {
+  files: @file({{imageGoodPath}})
+}
+
+script:pre-request {
+  // never let an earlier request's trace id stand in for this one
+  bru.setEnvVar("traceId", "");
+}
+
+script:post-response {
+  bru.setEnvVar("traceId", res.getHeader("x-trace-id") || "");
+  bru.setVar("imageItemId", "");
+  bru.setVar("imageItemTraceId", "");
+  if (res.getStatus() === 202) {
+    bru.setVar("imageItemId", res.getBody().items[0].image_id);
+    bru.setVar("imageItemTraceId", res.getHeader("x-trace-id") || "");
+  }
+}
+
+tests {
+  test("answers 202 with a trace id", function() {
+    expect(res.getStatus()).to.equal(202);
+    expect(res.getHeader("x-trace-id")).to.match(/^[0-9a-f]{32}$/);
+  });
+  test("answers one corpus item pending its scan", function() {
+    const items = res.getBody().items;
+    expect(items.length).to.equal(1);
+    expect(items[0].status).to.equal("pending_scan");
+    expect(items[0].tier).to.equal("corpus");
+    expect(items[0].code).to.equal(null);
+    expect(items[0].sha256_original).to.match(/^[0-9a-f]{64}$/);
+    expect(items[0].image_id).to.match(/^[0-9a-f-]{36}$/);
+  });
+}
+
+docs {
+  IR-1 live check L6. Stores the item id in the runtime variable
+  `imageItemId` and this request's trace id in `imageItemTraceId` for
+  `03-status-until-stored`. Runtime variables live for one `bru run`, so run
+  both together:
+
+    bru run images-ingest/02-corpus-upload-one-202.bru images-ingest/03-status-until-stored.bru --env cluster
+
+  Capture the 202 body and the trace id (the intake audit row is found by
+  that trace id).
+}

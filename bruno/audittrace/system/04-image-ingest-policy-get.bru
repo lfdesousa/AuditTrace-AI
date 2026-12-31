@@ -1,0 +1,43 @@
+meta {
+  name: GET /system/image-ingest/policy: the policy in force
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/system/image-ingest/policy
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  // never let an earlier request's trace id stand in for this one
+  bru.setEnvVar("traceId", "");
+}
+
+script:post-response {
+  bru.setEnvVar("traceId", res.getHeader("x-trace-id") || "");
+}
+
+tests {
+  test("answers 200 with a trace id", function() {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("x-trace-id")).to.match(/^[0-9a-f]{32}$/);
+  });
+  test("answers the seven policy keys", function() {
+    expect(Object.keys(res.getBody()).sort()).to.deep.equal([
+      "accepted_formats", "corpus_max_items", "enabled", "keep_original",
+      "outcome", "private_max_items_per_owner", "sha256"
+    ]);
+  });
+}
+
+docs {
+  IR-1 (ADDENDUM-2 3.6). Needs `audittrace:admin` (the operator token).
+  Before the first PUT the answer has `enabled: false`. After a PUT the
+  `sha256` equals the one that PUT returned: capture both.
+}
