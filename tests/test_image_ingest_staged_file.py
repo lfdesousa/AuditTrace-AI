@@ -7,18 +7,20 @@ in memory. No wall-clock assertion: concurrency is driven by events.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
+import functools
 import gc
 import logging
 import threading
 import weakref
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
 import pytest
 from audittrace_object_storage import StagedObject
 
-from audittrace.services.image_ingest.in_thread import in_thread
+from audittrace.services.image_ingest.in_thread import _Call, in_thread
 from audittrace.services.image_ingest.staged_file import StagedFile
 from tests.fakes.staged import MemoryStagedObject
 
@@ -343,9 +345,39 @@ def no_collector() -> Iterator[None]:
         yield
 
 
+@pytest.fixture
+async def lingering_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncIterator[threading.Event]:
+    """Keep every worker thread where it has just published its outcome.
+
+    The loop can resume the waiter while the worker has not moved on yet, and until it
+    does, it holds what it ran, returned and raised. Left to chance this happens a few
+    times in a thousand; here it happens every time. The event is set once a worker is
+    parked there (the positive control); all are let go when the test ends. An async
+    fixture: it ends before the loop closes, which joins the worker threads.
+    """
+    parked, leave = threading.Event(), threading.Event()
+
+    def park[**P](publish: Callable[P, None]) -> Callable[P, None]:
+        def published(*args: P.args, **kwargs: P.kwargs) -> None:
+            publish(*args, **kwargs)
+            parked.set()
+            leave.wait(30)  # bounded: a broken run must end
+
+        return published
+
+    with contextlib.ExitStack() as restoring:
+        restoring.callback(leave.set)
+        for name in ("set_result", "set_exception"):
+            publish = getattr(concurrent.futures.Future, name)
+            monkeypatch.setattr(concurrent.futures.Future, name, park(publish))
+        yield parked
+
+
 @pytest.mark.parametrize("cancel", [False, True], ids=["raises", "cancelled_too"])
 async def test_a_refused_call_holds_nothing_once_its_error_is_gone(
-    cancel: bool, no_collector: None
+    cancel: bool, no_collector: None, lingering_worker: threading.Event
 ) -> None:
     """Breaks if a reference cycle keeps the frames of the failed call (and the part)."""
     refs: list[weakref.ref[Held]] = []
@@ -369,11 +401,25 @@ async def test_a_refused_call_holds_nothing_once_its_error_is_gone(
             await asyncio.sleep(0)
         gate.set()
         await task
-    assert len(refs) == 1 and refs[0]() is None
+        assert len(refs) == 1 and refs[0]() is None
+        assert lingering_worker.wait(30), "no worker was held: nothing was forced"
 
 
+def _accept(made: Held) -> None:
+    """An ``orphaned`` that drops what it is given."""
+
+
+def _refuse(made: Held) -> None:
+    raise OSError("abort refused")  # its traceback holds ``made``
+
+
+@pytest.mark.parametrize(
+    "orphaned", [None, _accept, _refuse], ids=["no_owner", "orphaned", "drop_refused"]
+)
 async def test_a_cancelled_call_holds_no_result_once_its_error_is_gone(
+    orphaned: Callable[[Held], None] | None,
     no_collector: None,
+    lingering_worker: threading.Event,
 ) -> None:
     """The success side of the cancelled path: the result nobody receives is freed."""
     refs: list[weakref.ref[Held]] = []
@@ -387,11 +433,13 @@ async def test_a_cancelled_call_holds_no_result_once_its_error_is_gone(
 
     async def body() -> None:
         try:
-            await in_thread(call, orphaned=lambda made: None)
+            await in_thread(call, orphaned=orphaned)
         except asyncio.CancelledError:
             pass
 
+    logging.disable(logging.CRITICAL)  # a kept log record would hold the error
     with contextlib.ExitStack() as leaving:
+        leaving.callback(logging.disable, logging.NOTSET)
         leaving.callback(gate.set)
         task = asyncio.ensure_future(body())
         for _ in range(5):
@@ -400,7 +448,42 @@ async def test_a_cancelled_call_holds_no_result_once_its_error_is_gone(
         await asyncio.sleep(0)
         gate.set()
         await task
-    assert len(refs) == 1 and refs[0]() is None
+        assert len(refs) == 1 and refs[0]() is None
+        assert lingering_worker.wait(30), "no worker was held: nothing was forced"
+
+
+@pytest.mark.parametrize("returned", [False, True], ids=["given", "returned"])
+async def test_a_finished_call_holds_nothing_it_was_given_or_made(
+    returned: bool, no_collector: None, lingering_worker: threading.Event
+) -> None:
+    """The success path every write takes: what was handed to the call, or made by it,
+    is let go when the caller drops it, not when the worker thread next moves on."""
+    part = Held()
+    seen = weakref.ref(part)
+    if returned:
+        part = await in_thread(functools.partial(lambda held: held, part))
+    else:
+        await in_thread(functools.partial(isinstance, part, Held))
+    del part
+    assert seen() is None
+    assert lingering_worker.wait(30), "no worker was held: nothing was forced"
+
+
+def test_a_call_whose_outcome_nobody_takes_leaves_no_cycle(no_collector: None) -> None:
+    """A waiter torn down with its loop never takes the outcome: the box, the error and
+    the frames it holds must still go by reference count."""
+    refs: list[weakref.ref[Held]] = []
+
+    def refused() -> None:
+        part = Held()
+        refs.append(weakref.ref(part))
+        raise OSError("refused")
+
+    made = _Call(refused)
+    made.run()
+    assert isinstance(made.error, OSError) and refs[0]() is not None  # the control
+    del made
+    assert refs[0]() is None
 
 
 @pytest.mark.parametrize("orphaned_fails", [False, True])
