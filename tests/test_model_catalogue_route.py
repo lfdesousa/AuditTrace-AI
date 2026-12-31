@@ -17,10 +17,16 @@ from audittrace.identity import UserContext
 from audittrace.integrity import verify_content_hash
 from audittrace.routes import model_catalogue as route_module
 from audittrace.services.model_catalogue import catalogue as catalogue_module
+from audittrace.services.request_limits.policy import POLICY_KEY
 from audittrace.services.request_limits.value import DEFAULTS
 from audittrace.services.runtime_config import store
 from tests._evidence_rig import all_rows, bearer, identity
-from tests._model_catalogue_rig import DOC, catalogue_on, settings_env
+from tests._model_catalogue_rig import (
+    DOC,
+    catalogue_on,
+    forget_limits,
+    settings_env,
+)
 from tests._web_search_rig import FakePolicyObject, sha256
 
 PATH = "/system/models/catalogue"
@@ -396,6 +402,7 @@ def test_switched_off_the_admin_get_reads_nothing_and_a_put_is_stored(
     writes = Writes(fake)
     monkeypatch.setattr(store, "write_object", writes)
     catalogue_module.CATALOGUE.reset()
+    forget_limits()  # this process has read no limits: the PUT below must ask
     with (
         settings_env(monkeypatch, AUDITTRACE_MODEL_CATALOGUE_ENABLED="false"),
         TestClient(app) as client,
@@ -407,7 +414,8 @@ def test_switched_off_the_admin_get_reads_nothing_and_a_put_is_stored(
             "source": "none",
         }
         assert put(client, NEW).status_code == 200
-    assert reads == [] and writes.stored == [canonical(NEW)]
+    # the catalogue object is never read while off; the PUT asks for its size cap only
+    assert reads == [POLICY_KEY] and writes.stored == [canonical(NEW)]
     (row,) = rows()
     assert json.loads(row.answer)["old"] == {
         "outcome": "off",
@@ -415,6 +423,7 @@ def test_switched_off_the_admin_get_reads_nothing_and_a_put_is_stored(
         "source": "none",
     }
     catalogue_module.CATALOGUE.reset()
+    forget_limits()
 
 
 def _wide_document() -> dict[str, Any]:
