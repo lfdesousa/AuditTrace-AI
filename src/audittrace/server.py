@@ -33,6 +33,7 @@ from audittrace.routes import (
     mcp,
     memory,
     memory_images,
+    model_catalogue,
     refusals,
     request_limits_policy,
     session,
@@ -998,6 +999,7 @@ def create_app() -> FastAPI:
     # operator-admin endpoints.
     app.include_router(admin.router, prefix="/system", tags=["system"])
     app.include_router(web_search_policy.router, prefix="/system", tags=["system"])
+    app.include_router(model_catalogue.router, prefix="/system", tags=["system"])
     app.include_router(health.router, tags=["health"])
     # ADR-063 Phase 1 — additive MCP entry-interface. Owns its own path
     # (POST /mcp) alongside /v1/chat/completions, never inside it

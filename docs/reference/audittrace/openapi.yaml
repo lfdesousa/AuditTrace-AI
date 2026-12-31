@@ -6896,6 +6896,53 @@ paths:
       summary: Put Image Ingest Policy
       tags:
       - system
+  /system/models/catalogue:
+    get:
+      description: 'The catalogue in force: 200 ``{document, sha256, outcome, source}``. ``source`` is
+
+        ``object``, ``seed``, ``seed_cold_start`` or ``none`` (with ``document`` null);
+
+        switched off it is ``none`` with outcome ``off``. 401 without a bearer token; 403
+
+        without ``audittrace:admin``.'
+      operationId: get_model_catalogue_system_models_catalogue_get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+      security:
+      - audittrace-oauth2:
+        - audittrace:admin
+      summary: Get Model Catalogue
+      tags:
+      - system
+    put:
+      description: 'Replace the model catalogue. 200 ``{sha256, etag, previous_sha256}``; 400
+
+        ``model_catalogue_invalid`` or ``model_upstream_not_supported`` (a failed row,
+
+        nothing stored); 401 without a bearer token; 403 without ``audittrace:admin``; 503
+
+        ``model_catalogue_not_recorded`` (nothing applied) or
+
+        ``model_catalogue_store_failed``. The ``policy_change`` row is written BEFORE the
+
+        object and records the request.'
+      operationId: put_model_catalogue_system_models_catalogue_put
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {}
+          description: Successful Response
+      security:
+      - audittrace-oauth2:
+        - audittrace:admin
+      summary: Put Model Catalogue
+      tags:
+      - system
   /system/request-limits/policy:
     get:
       description: '``{outcome, sha256, limits}``. Unless ``valid``: lower of last valid and default.'
