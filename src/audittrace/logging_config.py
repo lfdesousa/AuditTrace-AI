@@ -1425,7 +1425,8 @@ def log_call(
             is redacted for telemetry by name (a positional argument has no key the
             renderer could see): non-object messages replaced, message keys outside the
             OpenAI schema and request fields outside it become markers.
-            A secret-shaped name (``secret_params``) replaces the whole value."""
+            A secret-shaped name (``secret_params``) replaces the whole value: this is
+            what keeps ``require_user``'s ``token`` out of both emissions."""
             if value is not None and is_secret_param(name):
                 return SECRET_MARKER
             if name == "messages" and isinstance(value, list):

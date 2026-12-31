@@ -892,9 +892,10 @@ def _g3_env(monkeypatch):
     monkeypatch.setattr(identity_mod, "_redis_client", None)
 
 
-def test_g3_require_user_registers_the_bearer_and_logs_no_input(monkeypatch, _g3_env):
-    """``require_user``'s input is the bearer token: its span has no
-    ``input.value`` and there is no DEBUG INPUT record. The token is still
+def test_g3_require_user_span_redacts_the_bearer(monkeypatch, _g3_env):
+    """The exported `require_user` span's input.value + Langfuse mirror show
+    the token as the secret-parameter marker and hold no >=16-char substring
+    of the minted token; the DEBUG INPUT record likewise. The token is also
     REGISTERED for the request, so later emissions scrub it by value."""
     from unittest.mock import AsyncMock
 
@@ -950,17 +951,20 @@ def test_g3_require_user_registers_the_bearer_and_logs_no_input(monkeypatch, _g3
     spans = [s for s in exporter.get_finished_spans() if "require_user" in s.name]
     assert spans, "expected a require_user span"
     span = spans[-1]
-    assert "input.value" not in span.attributes
-    assert "langfuse.observation.input" not in span.attributes
+    input_val = span.attributes.get("input.value", "")
+    mirror_val = span.attributes.get("langfuse.observation.input", "")
+    assert "[REDACTED:secret-param]" in input_val
+    assert "[REDACTED:secret-param]" in mirror_val
     for value in span.attributes.values():
         for n in (16, 32, 64):
             for i in range(0, len(token) - n, 7):
                 assert token[i : i + n] not in str(value)
 
-    formatted = [StructuredFormatter().format(r) for r in caplog_records]
-    assert any("OUTPUT" in line for line in formatted), "the call was not logged"
-    assert not [r for r in caplog_records if r.getMessage().startswith("INPUT")]
-    assert all(token not in line for line in formatted)
+    debug_records = [r for r in caplog_records if r.getMessage().startswith("INPUT")]
+    assert debug_records, "expected a DEBUG INPUT record"
+    formatted = StructuredFormatter().format(debug_records[-1])
+    assert "[REDACTED:secret-param]" in formatted
+    assert token not in formatted
     assert registered and token in registered[0]
 
     telemetry._reset_for_tests()

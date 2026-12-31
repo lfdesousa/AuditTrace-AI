@@ -4,7 +4,7 @@ Two emissions carry a decorated function's inputs: the DEBUG ``INPUT`` record
 (``call_args`` / ``call_kwargs``) and the span's ``input.value``. A parameter
 with a secret-shaped name is replaced by one marker in both, whether the value
 arrived positionally or by keyword; a pydantic secret is masked wherever it
-sits; ``require_user`` (its input is the bearer token) logs no input at all.
+sits; ``require_user``'s ``token`` (the raw bearer) is one of those names.
 
 The secret values here are deliberately NOT token-shaped and never registered,
 so the older value scrubber cannot remove them: only the rule under test can.
@@ -285,11 +285,11 @@ def test_a_secret_str_argument_is_masked_in_both_emissions(how: str) -> None:
     assert MARKER in emitted.log_input()
 
 
-# ── require_user: its input is the bearer token ──────────────────────────────
+# ── require_user: its ``token`` parameter is the raw bearer ──────────────────
 
 
 @pytest.mark.parametrize("how", ["positional", "keyword"])
-def test_require_user_logs_no_input_at_all(how: str) -> None:
+def test_require_user_shows_the_request_and_never_the_token(how: str) -> None:
     secret = value()
     request = Request(
         {"type": "http", "method": "GET", "path": "/whoami", "headers": []}
@@ -301,7 +301,5 @@ def test_require_user_logs_no_input_at_all(how: str) -> None:
             asyncio.run(require_user(request=request, token=secret))
 
     assert secret not in emitted.everything()
-    assert not [r for r in emitted.records if r.getMessage().startswith("INPUT ")]
-    assert not [a for a in emitted.span if "input.value" in a]
-    # the decorated call itself was observed: its output is still recorded
-    assert [a for a in emitted.span if "output.value" in a]
+    assert MARKER in emitted.span_input()
+    assert MARKER in emitted.log_input()
