@@ -8,7 +8,10 @@ with the previous chart is measured in the build record, not by this test.
 
 from __future__ import annotations
 
+import fnmatch
 import functools
+import json
+import re
 import shutil
 import subprocess
 from typing import Any
@@ -89,6 +92,92 @@ def _bucket_job(docs: list[dict[str, Any]]) -> str:
     return str(job["spec"]["template"]["spec"]["containers"][0]["command"])
 
 
+SHARED = "memory-shared"
+GET, PUT = "s3:GetObject", "s3:PutObject"
+CATALOGUE_OBJECT = "policy/models/catalogue.json"
+SOURCES_OBJECT = "policy/image-sources/sources.json"
+WEB_SEARCH_ON = (
+    "--set",
+    "webSearch.enabled=true",
+    "--set",
+    "webSearch.provider=searxng",
+    "--set",
+    "webSearch.searxng.enabled=true",
+    "--set-json",
+    'webSearch.searxng.engineHosts=["duckduckgo.com"]',
+    "--set-json",
+    'webSearch.searxng.engines=[{"name":"duckduckgo","hosts":["duckduckgo.com"]}]',
+    "--set",
+    "vault.enabled=true",
+)
+
+
+def _allowed(extra: tuple[str, ...], who: str, action: str, key: str) -> bool:
+    """What the RENDERED MinIO policy of ``who`` answers for one object action."""
+    (job,) = [
+        d
+        for d in _docs(*extra)
+        if d["kind"] == "Job" and d["metadata"]["name"].endswith("minio-bucket-init")
+    ]
+    script = job["spec"]["template"]["spec"]["containers"][0]["command"][-1]
+    found = re.search(
+        rf"cat >/tmp/{who}\.json <<JSON\n(.*?)\n[ \t]*JSON\n", script, re.S
+    )
+    assert found, f"no {who} policy in the rendered bucket-init Job"
+    policy = json.loads(
+        found.group(1)
+        .replace("${SHARED_BUCKET}", SHARED)
+        .replace("${PRIVATE_BUCKET}", "p")
+    )
+    effects = set()
+    for statement in policy["Statement"]:
+        if any(fnmatch.fnmatchcase(action, a) for a in statement["Action"]) and any(
+            fnmatch.fnmatchcase(f"arn:aws:s3:::{SHARED}/{key}", r)
+            for r in statement["Resource"]
+        ):
+            effects.add(statement["Effect"])
+    return effects == {"Allow"}
+
+
+@pytest.mark.parametrize(
+    ("action", "key", "expected"),
+    [
+        (GET, CATALOGUE_OBJECT, True),
+        (PUT, CATALOGUE_OBJECT, True),
+        (GET, SOURCES_OBJECT, True),
+        (PUT, SOURCES_OBJECT, False),
+        (PUT, "policy/web-search/policy.json", False),
+        (PUT, "policy/anything-else.json", False),
+    ],
+)
+def test_the_catalogue_switch_grants_the_catalogue_prefix_only(
+    action: str, key: str, expected: bool
+) -> None:
+    assert _allowed(CATALOGUE_ON, "audittrace_app", action, key) is expected
+
+
+def test_without_the_catalogue_the_server_cannot_touch_the_catalogue_object() -> None:
+    assert _allowed((), "audittrace_app", PUT, CATALOGUE_OBJECT) is False
+    assert _allowed((), "audittrace_app", GET, CATALOGUE_OBJECT) is False
+
+
+@pytest.mark.parametrize("extra", [WEB_SEARCH_ON, (*WEB_SEARCH_ON, *CATALOGUE_ON)])
+def test_web_search_keeps_its_own_grant_on_the_whole_policy_prefix(
+    extra: tuple[str, ...],
+) -> None:
+    assert _allowed(extra, "audittrace_app", PUT, "policy/web-search/policy.json")
+    assert _allowed(extra, "audittrace_app", PUT, CATALOGUE_OBJECT)
+
+
+def test_content_control_reads_no_catalogue_object() -> None:
+    assert _allowed(CATALOGUE_ON, "content_control", GET, CATALOGUE_OBJECT) is False
+
+
+def test_the_external_store_refusal_names_the_catalogue_prefix() -> None:
+    result = _template(*CATALOGUE_ON, *_EXTERNAL_STORE)
+    assert "GET and PUT on policy/models/*" in result.stderr
+
+
 def test_defaults_render_byte_identical() -> None:
     docs = _docs()
     env = _env_of_memory_server(docs)
@@ -109,7 +198,8 @@ def test_catalogue_values_render_env_and_fetch_true() -> None:
 
 def test_catalogue_only_renders_policy_grant_and_deny() -> None:
     job = _bucket_job(_docs(*CATALOGUE_ON))
-    assert job.count("/policy/*") == 2  # the app grant and the content_control deny
+    assert job.count("/policy/models/*") == 1  # the app grant
+    assert job.count("/policy/*") == 1  # the content_control deny
     assert "mc version enable" in job
 
 

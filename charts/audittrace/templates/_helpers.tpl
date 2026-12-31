@@ -905,7 +905,7 @@ I3 model catalogue: values that contradict each other fail the render, each nami
 {{- fail "memoryServer.modelCatalogue.enabled=true needs a non-empty memoryServer.modelCatalogue.seed (first id = default): without an object every chat would be refused" -}}
 {{- end -}}
 {{- if and (ne (include "audittrace.objectStorageBackend" .) "minio") (not .Values.webSearch.enabled) (not $c.policyPrefixGranted) -}}
-{{- fail "memoryServer.modelCatalogue.enabled=true on an external object store needs memoryServer.modelCatalogue.policyPrefixGranted=true once GET and PUT on policy/* are granted to the memory server there" -}}
+{{- fail "memoryServer.modelCatalogue.enabled=true on an external object store needs memoryServer.modelCatalogue.policyPrefixGranted=true once GET and PUT on policy/models/* are granted to the memory server there" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

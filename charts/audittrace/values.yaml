@@ -55,9 +55,9 @@ memoryServer:
   # server behaves as without it. enabled=true: GET /v1/models and the chat route
   # offer the models of the object policy/models/catalogue.json (changed at runtime by
   # PUT /system/models/catalogue, audittrace:admin); the MinIO backend renders the
-  # policy/* grant. seed: the ids offered while there is no object (first = default,
-  # required). policyPrefixGranted: on an external object store with web search off,
-  # your acknowledgement that the memory server may GET and PUT policy/* there.
+  # policy/models/* grant (web search on grants policy/* by itself). seed: the ids
+  # offered while there is no object (first = default, required). policyPrefixGranted: on an external object store with web search off,
+  # your acknowledgement that the memory server may GET and PUT policy/models/* there.
   modelCatalogue:
     enabled: false
     seed: []

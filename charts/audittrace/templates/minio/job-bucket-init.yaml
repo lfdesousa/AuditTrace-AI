@@ -333,11 +333,16 @@ spec:
                     "Effect": "Allow",
                     "Action": ["s3:GetObject"],
                     "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/policy/image-sources/*"]
-                  }{{ if or .Values.webSearch.enabled .Values.memoryServer.modelCatalogue.enabled }},
+                  }{{ if .Values.webSearch.enabled }},
                   {
                     "Effect": "Allow",
                     "Action": ["s3:GetObject", "s3:PutObject"],
                     "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/policy/*"]
+                  }{{ else if .Values.memoryServer.modelCatalogue.enabled }},
+                  {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject", "s3:PutObject"],
+                    "Resource": ["arn:aws:s3:::${SHARED_BUCKET}/policy/models/*"]
                   }{{ end }}
                 ]
               }
