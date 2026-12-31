@@ -3107,10 +3107,10 @@ def _find_tracer_escape_sites_in_tests() -> list[tuple[str, str, str]]:
 
 # FROZEN — the complete, enumerated set of ``telemetry._tracer``/
 # ``set_tracer_provider`` escape sites across the ENTIRE tests/ tree, as
-# measured against this commit (20: 17 ``setattr`` + 3
-# ``set_tracer_provider`` — ADDENDUM A fact A6 measured 14+3=17 at the
-# pre-fix base; this build's OWN G5/G5b/G7 tests legitimately added 3
-# more ``setattr`` sites). Regenerate with
+# measured against this commit (26: 23 ``setattr`` + 3
+# ``set_tracer_provider``). History: ADDENDUM A fact A6 measured 14+3=17
+# at the pre-fix base; that build's OWN G5/G5b/G7 tests added 3 more
+# ``setattr`` sites; later items widened it by hand. Regenerate with
 # ``_find_tracer_escape_sites_in_tests()`` and update BY HAND whenever a
 # legitimate new site is added — never programmatically.
 _FROZEN_TRACER_ESCAPE_SITES_IN_TESTS: tuple[tuple[str, str, str], ...] = (
