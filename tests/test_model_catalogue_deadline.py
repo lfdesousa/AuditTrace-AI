@@ -22,6 +22,7 @@ import urllib3
 from botocore.exceptions import ReadTimeoutError as BotoReadTimeoutError
 from opentelemetry.sdk.trace import TracerProvider
 
+from audittrace import telemetry
 from audittrace.services.model_catalogue import catalogue as catalogue_module
 from audittrace.services.request_limits import policy as request_limits
 from audittrace.services.request_limits.schema import RequestLimitsSchema
@@ -112,9 +113,7 @@ async def test_a_check_of_a_silent_store_ends_at_half_the_refresh_and_is_failed(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     provider = TracerProvider()
-    monkeypatch.setattr(
-        catalogue_module, "tracer", provider.get_tracer("t"), raising=False
-    )
+    monkeypatch.setattr(telemetry, "_tracer", provider.get_tracer("t"))
     with rig(monkeypatch, **{REFRESH: refresh, STALE: 3600}) as (cat, fake, virtual):
         await cat.check()  # the policy is read: the interval is in force
         start = virtual.clock.now

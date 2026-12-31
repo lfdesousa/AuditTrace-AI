@@ -3186,6 +3186,13 @@ _FROZEN_TRACER_ESCAPE_SITES_IN_TESTS: tuple[tuple[str, str, str], ...] = (
         "test_propagates_active_traceparent",
         "set_tracer_provider",
     ),
+    # I3 (widened BY HAND): the deadline log line of a refresh must carry the
+    # trace id of the span the aspect opens (monkeypatch, restored).
+    (
+        "tests/test_model_catalogue_deadline.py",
+        "test_a_check_of_a_silent_store_ends_at_half_the_refresh_and_is_failed",
+        "setattr(telemetry,_tracer)",
+    ),
     (
         "tests/test_observability.py",
         "test_log_call_emits_input_for_self_only_methods",

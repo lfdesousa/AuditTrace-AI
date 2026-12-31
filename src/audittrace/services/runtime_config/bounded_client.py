@@ -9,68 +9,11 @@ Only the client differs from the shared provider: same backend, settings and err
 from __future__ import annotations
 
 import functools
-import os
 
-import boto3
-import certifi
-import urllib3
 from audittrace_object_storage import ObjectStorageConfig, S3ObjectStorageProvider
-from audittrace_object_storage.aws_backend import AWSObjectStorageProvider
-from audittrace_object_storage.minio_backend import MinIOObjectStorageProvider
-from botocore.config import Config
-from minio import Minio
 
-
-class _BoundedMinIO(MinIOObjectStorageProvider):
-    def __init__(self, config: ObjectStorageConfig, timeout_s: float) -> None:
-        assert config.endpoint and config.access_key and config.secret_key
-        super().__init__(
-            config.endpoint, config.access_key, config.secret_key, config.secure
-        )
-        # minio's own pool, but for the timeout and the retries
-        self._client = Minio(
-            config.endpoint,
-            access_key=config.access_key,
-            secret_key=config.secret_key,
-            secure=config.secure,
-            http_client=urllib3.PoolManager(
-                timeout=urllib3.Timeout(connect=timeout_s, read=timeout_s),
-                retries=False,
-                cert_reqs="CERT_REQUIRED",
-                ca_certs=os.environ.get("SSL_CERT_FILE") or certifi.where(),
-            ),
-        )
-
-
-class _BoundedS3(AWSObjectStorageProvider):
-    def __init__(self, config: ObjectStorageConfig, timeout_s: float) -> None:
-        assert config.region
-        super().__init__(
-            config.region,
-            config.use_irsa,
-            config.endpoint_url,
-            config.access_key_id,
-            config.secret_access_key,
-        )
-        keys = (
-            {}
-            if config.use_irsa
-            else {
-                "aws_access_key_id": config.access_key_id,
-                "aws_secret_access_key": config.secret_access_key,
-            }
-        )
-        self._client = boto3.client(
-            "s3",
-            region_name=config.region,
-            endpoint_url=config.endpoint_url,
-            config=Config(
-                connect_timeout=timeout_s,
-                read_timeout=timeout_s,
-                retries={"total_max_attempts": 1},
-            ),
-            **keys,
-        )
+from audittrace.services.runtime_config.bounded_minio import BoundedMinIOProvider
+from audittrace.services.runtime_config.bounded_s3 import BoundedS3Provider
 
 
 @functools.lru_cache(maxsize=1)
@@ -80,5 +23,5 @@ def bounded_provider(
     """The provider of ``config`` with ``timeout_s`` per socket operation, kept until
     the timeout or the config changes."""
     if config.backend == "minio":
-        return _BoundedMinIO(config, timeout_s)
-    return _BoundedS3(config, timeout_s)
+        return BoundedMinIOProvider(config, timeout_s)
+    return BoundedS3Provider(config, timeout_s)

@@ -39,10 +39,9 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 
-from opentelemetry import trace
-
 from audittrace import telemetry
 from audittrace.config import get_settings
+from audittrace.logging_config import log_call
 from audittrace.services.model_catalogue.ids import MAX_ID_CHARS, is_text
 from audittrace.services.model_catalogue.schema import (
     SCHEMA,
@@ -56,8 +55,6 @@ from audittrace.services.runtime_config.reader import RuntimeConfigReader
 from audittrace.services.runtime_config.snapshot import ConfigSnapshot
 
 logger = logging.getLogger(__name__)
-#: The check runs outside any request: its span gives its log lines a trace id.
-tracer = trace.get_tracer(__name__)
 
 BUCKET_KEY = "policy/models/catalogue.json"
 #: The most a stored document may be: the upper bound of the policy's write cap. The reader
@@ -190,16 +187,17 @@ class ModelCatalogue:
         cancels the check."""
         await asyncio.wait({self._start_check()})
 
+    # outside any request: the aspect's span gives the log lines of a check a trace id
+    @log_call(logger=logger)
     async def _check_once(self) -> None:
-        with tracer.start_as_current_span("model_catalogue.check"):
-            generation = self._generation
-            seconds = _deadline_s()
-            # side by side: a silent policy object never takes the catalogue's time
-            _, snapshot = await asyncio.gather(
-                _read_limits(seconds),
-                self._read(self.reader.current, seconds),
-            )
-            self._record(generation, snapshot)
+        generation = self._generation
+        seconds = _deadline_s()
+        # side by side: a silent policy object never takes the catalogue's time
+        _, snapshot = await asyncio.gather(
+            _read_limits(seconds),
+            self._read(self.reader.current, seconds),
+        )
+        self._record(generation, snapshot)
 
     async def _read(
         self,
