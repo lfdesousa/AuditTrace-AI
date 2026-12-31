@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 from collections.abc import Iterator
 from typing import Any
 
@@ -23,6 +24,7 @@ from audittrace.services.runtime_config import store
 from tests._evidence_rig import all_rows, bearer, identity
 from tests._model_catalogue_rig import (
     DOC,
+    CatalogueObject,
     catalogue_on,
     forget_limits,
     settings_env,
@@ -130,6 +132,55 @@ def test_change_row_old_names_outcome_and_source(
     }
     assert row.web_search is None
     assert verify_content_hash(row)
+
+
+# the audit row names what the STORE holds, not this replica's held state (operator
+# 2026-12-30: fresh read on every admin policy PUT)
+
+OTHER = canonical({"version": 1, "models": [{"id": "from-b", "default": True}]})
+
+
+def previous(response: Any) -> tuple[Any, dict[str, Any]]:
+    """``previous_sha256`` of the answer and ``old`` of the one change row."""
+    assert response.status_code == 200, response.text
+    (row,) = rows()
+    return response.json()["previous_sha256"], json.loads(row.answer)["old"]
+
+
+def test_the_change_row_names_the_document_another_replica_wrote(
+    world: tuple[TestClient, Writes],
+) -> None:
+    client, writes = world
+    assert ids(client) == ["qwen", "apertus"]  # this replica holds DOC
+    writes.fake.data = OTHER  # written elsewhere, not yet refreshed here
+    assert previous(put(client, NEW)) == (
+        sha256(OTHER),
+        {"outcome": "valid", "sha256": sha256(OTHER), "source": "object"},
+    )
+
+
+def test_the_change_row_says_unreadable_when_the_store_does_not_answer(
+    world: tuple[TestClient, Writes],
+) -> None:
+    client, writes = world
+    assert ids(client) == ["qwen", "apertus"]  # a document is held
+    writes.fake.data = ConnectionError("down")
+    assert previous(put(client, NEW)) == (
+        None,
+        {"outcome": "unreadable", "sha256": None, "source": "none"},
+    )
+
+
+def test_the_change_row_says_missing_and_seed_when_the_object_was_deleted(
+    world: tuple[TestClient, Writes],
+) -> None:
+    client, writes = world
+    assert ids(client) == ["qwen", "apertus"]
+    writes.fake.data = None
+    assert previous(put(client, NEW)) == (
+        None,
+        {"outcome": "missing", "sha256": None, "source": "seed"},
+    )
 
 
 @pytest.mark.parametrize(
@@ -341,6 +392,21 @@ def test_put_works_while_unavailable(monkeypatch: pytest.MonkeyPatch, app: Any) 
         assert ids(client) == ["new-model"]
 
 
+def test_a_put_after_a_stale_outage_is_served_at_once(
+    world: tuple[TestClient, Writes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, writes = world
+    passed = [0.0]
+    monkeypatch.setattr(catalogue_module, "clock", lambda: time.monotonic() + passed[0])
+    assert ids(client) == ["qwen", "apertus"]
+    writes.fake.data = ConnectionError("down")
+    client.portal.call(catalogue_module.CATALOGUE.check)  # type: ignore[union-attr]
+    passed[0] = DEFAULTS.model_catalogue_max_stale_seconds + 1
+    assert client.get("/v1/models").status_code == 503
+    assert put(client, NEW).status_code == 200
+    assert ids(client) == ["new-model"]  # no check has run since the outage
+
+
 def test_put_resets_reader(
     world: tuple[TestClient, Writes], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -388,23 +454,40 @@ async def test_a_check_begun_before_a_write_is_dropped(
     assert (state.sha256, state.catalogue) == ("written-sha", written)
 
 
-def test_switched_off_the_admin_get_reads_nothing_and_a_put_is_stored(
-    monkeypatch: pytest.MonkeyPatch, app: Any
+@pytest.mark.parametrize(
+    ("stored", "old"),
+    [
+        (DOC, {"outcome": "valid", "sha256": sha256(DOC), "source": "object"}),
+        (None, {"outcome": "missing", "sha256": None, "source": "none"}),
+    ],
+    ids=["a-document-is-stored", "nothing-stored"],
+)
+def test_switched_off_the_admin_get_reads_nothing_and_a_put_names_what_it_replaces(
+    stored: bytes | None,
+    old: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    app: Any,
 ) -> None:
-    fake = FakePolicyObject(DOC)
+    fake = CatalogueObject(stored)
     reads: list[str] = []
 
-    def counted(key: str, *_args: Any) -> Any:
+    def counted(key: str) -> str | None:
         reads.append(key)
         return fake.stat_object(key)
 
     monkeypatch.setattr(store, "stat_object", counted)
+    monkeypatch.setattr(store, "read_object", fake.read_object)
     writes = Writes(fake)
     monkeypatch.setattr(store, "write_object", writes)
     catalogue_module.CATALOGUE.reset()
     forget_limits()  # this process has read no limits: the PUT below must ask
     with (
-        settings_env(monkeypatch, AUDITTRACE_MODEL_CATALOGUE_ENABLED="false"),
+        settings_env(
+            monkeypatch,
+            AUDITTRACE_MODEL_CATALOGUE_ENABLED="false",
+            # a seed set by hand: switched off, it stands in for nothing
+            AUDITTRACE_MODEL_CATALOGUE_SEED='["seeded"]',
+        ),
         TestClient(app) as client,
     ):
         assert get(client).json() == {
@@ -413,15 +496,11 @@ def test_switched_off_the_admin_get_reads_nothing_and_a_put_is_stored(
             "outcome": "off",
             "source": "none",
         }
-        assert put(client, NEW).status_code == 200
-    # the catalogue object is never read while off; the PUT asks for its size cap only
-    assert reads == [POLICY_KEY] and writes.stored == [canonical(NEW)]
-    (row,) = rows()
-    assert json.loads(row.answer)["old"] == {
-        "outcome": "off",
-        "sha256": None,
-        "source": "none",
-    }
+        assert reads == []  # GET while off reads nothing
+        assert previous(put(client, NEW)) == (old["sha256"], old)
+    # the PUT asks for its size cap, then for the document it replaces
+    assert reads == [POLICY_KEY, catalogue_module.BUCKET_KEY]
+    assert writes.stored == [canonical(NEW)]
     catalogue_module.CATALOGUE.reset()
     forget_limits()
 

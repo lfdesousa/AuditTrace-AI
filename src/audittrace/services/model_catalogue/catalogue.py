@@ -179,6 +179,19 @@ class ModelCatalogue:
             return CatalogueState(source, snapshot.outcome, seed)
         return CatalogueState(SOURCE_NONE, snapshot.outcome, None, snapshot.sha256)
 
+    async def stored(self, *, seeded: bool) -> CatalogueState:
+        """What the STORE holds now, for the audit row of a write (operator, 2026-12-30:
+        fresh read on every admin policy PUT). Never the held state, which is not changed:
+        a store that does not answer gives ``unreadable`` and no hash. ``seeded`` False
+        (switched off): no seed stands in for a missing object."""
+        snapshot = await self.reader.stored()
+        if snapshot.outcome == outcomes.STALE:  # the reader's word for a long outage
+            snapshot = ConfigSnapshot[Catalogue](outcomes.UNREADABLE, None, None, None)
+        state = self._state_of(snapshot)
+        if not seeded and state.source == SOURCE_SEED:
+            return CatalogueState(SOURCE_NONE, state.outcome, None)
+        return state
+
     def _cold_start(self, outcome: str) -> CatalogueState:
         seed = self._seed()
         return CatalogueState(SOURCE_COLD_START if seed else SOURCE_NONE, outcome, seed)

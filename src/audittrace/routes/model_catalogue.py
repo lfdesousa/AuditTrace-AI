@@ -2,7 +2,7 @@
 models are offered (APERTUS-ENABLE-AND-SHOWCASE ADDENDUM-2 section 5, ADDENDUM-3 A1/A2).
 
 The catalogue is a FILE in the shared bucket. The order of one ``PUT`` is the read
-policy's: validate with the schema the reader uses, read the document in force (``old``),
+policy's: validate with the schema the reader uses, read the STORED document fresh (``old``),
 write ONE ``policy_change`` row that records the REQUEST, and only when that row is stored
 write the canonical JSON and put it in force here (:meth:`apply_written`, before the
 answer; other replicas follow within the refresh period). Scope: ``audittrace:admin``
@@ -216,7 +216,9 @@ async def put_model_catalogue(
     nothing stored); 401 without a bearer token; 403 without ``audittrace:admin``; 503
     ``model_catalogue_not_recorded`` (nothing applied) or
     ``model_catalogue_store_failed``. The ``policy_change`` row is written BEFORE the
-    object and records the request."""
+    object and records the request. Its ``old`` and ``previous_sha256`` are read from the
+    store for this call, switched off too: null when nothing is stored or the store does
+    not answer."""
     _require_admin(request, user)
     started = time.perf_counter()
     with contextlib.ExitStack() as scope:
@@ -246,7 +248,9 @@ async def put_model_catalogue(
             )
             return _refusal(INVALID, 400)
         sha = hashlib.sha256(data).hexdigest()
-        old = await _in_force()
+        old = await catalogue_module.CATALOGUE.stored(
+            seeded=get_settings().model_catalogue_enabled
+        )
         who = {"user_id": user.user_id, "trace_id": telemetry.current_trace_id_hex()}
         record = _requested(sha) | {
             "old": {

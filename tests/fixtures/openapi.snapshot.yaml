@@ -6921,7 +6921,11 @@ paths:
 
         ``model_catalogue_store_failed``. The ``policy_change`` row is written BEFORE the
 
-        object and records the request.'
+        object and records the request. Its ``old`` and ``previous_sha256`` are read from the
+
+        store for this call, switched off too: null when nothing is stored or the store does
+
+        not answer.'
       operationId: put_model_catalogue_system_models_catalogue_put
       responses:
         '200':
