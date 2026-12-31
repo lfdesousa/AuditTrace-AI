@@ -112,13 +112,13 @@ rolled back to an earlier release while such rows exist. Update a verifier to th
 before relying on it for rows that record an image. The schema downgrade refuses to remove the
 field while any row records an image.
 
-## 3. `failure_class`: one new value for chat turns
+## 3. `failure_class`: the values of chat turns
 
 Chat turns use a closed set of failure classes:
 
 <!-- chat-failure-classes -->
 ```text
-`proxy_timeout` `upstream_error` `upstream_unreachable` `internal_error` `request_refused` `client_disconnected`
+`proxy_timeout` `upstream_error` `upstream_unreachable` `internal_error` `request_refused` `client_disconnected` `model_catalogue_unavailable`
 ```
 
 `client_disconnected` is new: a streamed turn whose client left before the end of the stream.
@@ -141,6 +141,14 @@ of the refused part. The reasons are:
   or an image) holds a link (`http://`, `https://` or `file://`). The service does not fetch media.
 
 The text of a refused link is not kept anywhere: not in the audit row, not in traces, not in logs.
+With the model catalogue switched on, a turn that asks for a model that is not offered is also
+`request_refused`: it is answered HTTP 404 with the error code `model_not_found`, `error_detail`
+is `model_not_found` (no message position), and `model` holds the requested text, cut to 200
+characters.
+
+`model_catalogue_unavailable` is used only with the model catalogue switched on: the list of
+offered models could not be read, so the turn was answered 503 and no model was called.
+
 Other kinds of rows use their own values in this column; none of them uses `request_refused`.
 
 ## 4. Traces: what is removed and what is not
