@@ -2,9 +2,11 @@
 
 Two emissions carry a decorated function's inputs: the DEBUG ``INPUT`` record
 (``call_args`` / ``call_kwargs``) and the span's ``input.value``. A parameter
-with a secret-shaped name is replaced by one marker in both, whether the value
-arrived positionally or by keyword; a pydantic secret is masked wherever it
-sits; ``require_user``'s ``token`` (the raw bearer) is one of those names.
+with a secret-shaped name is replaced by a marker in both, whether the value
+arrived positionally or by keyword (``[REDACTED:bearer]`` when it holds a secret
+registered for the request, ``[REDACTED:secret-param]`` otherwise); a pydantic
+secret is masked wherever it sits; ``require_user``'s ``token`` (the raw bearer)
+is one of those names.
 
 The secret values here are deliberately NOT token-shaped and never registered,
 so the older value scrubber cannot remove them: only the rule under test can.
@@ -16,6 +18,7 @@ or the marker is missing).
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import uuid
@@ -30,9 +33,11 @@ from starlette.requests import Request
 
 from audittrace import telemetry
 from audittrace.auth import require_user
+from audittrace.identity import register_request_secret
 from audittrace.logging_config import log_call, render_payload
 
 MARKER = "[REDACTED:secret-param]"
+BEARER = "[REDACTED:bearer]"
 LOGGER_NAME = "tests.log_call_secret_params"
 log = logging.getLogger(LOGGER_NAME)
 
@@ -138,6 +143,36 @@ SECRET_NAMES = [
     "bearer",
     "presigned_url",
     "signed_url",
+    # plurals, numbered names, further key names
+    "passwords",
+    "auth_tokens",
+    "id_tokens",
+    "password1",
+    "token_2",
+    "creds",
+    "access_keys",
+    "private_keys",
+    "signing_key",
+    "signing_keys",
+    "encryption_key",
+    "encryption_keys",
+    "kms_key",
+    "hmac_key",
+    "dsn",
+    "connection_string",
+    "code_verifier",
+    "client_assertion",
+    # camelCase and acronym forms
+    "accessToken",
+    "clientSecret",
+    "apiKey",
+    "APIKey",
+    "signingKey",
+    "oauth2Token",
+    # any letter case
+    "PASSWORD",
+    "Authorization",
+    "API_KEY",
 ]
 
 PLAIN_NAMES = [
@@ -154,23 +189,30 @@ PLAIN_NAMES = [
     "signature_status",
     "author",
     "session_id",
+    "tokenCount",
+    "password_count2",
+    "maxTokens",
+    "connection",
+    "code",
+    "client_id",
+    "sha256",
 ]
 
 
 @pytest.mark.parametrize("name", SECRET_NAMES)
 @pytest.mark.parametrize("how", ["positional", "keyword"])
 def test_a_secret_named_parameter_reaches_neither_emission(name: str, how: str) -> None:
-    secret = value()
+    planted = value()
     target = decorated(name)
     with capture() as emitted:
         if how == "positional":
-            target("visible-first", secret)
+            target("visible-first", planted)
         else:
-            target("visible-first", **{name: secret})
+            target("visible-first", **{name: planted})
 
-    assert secret not in emitted.everything()
+    assert planted not in emitted.everything()
     # no partial value either
-    assert secret[:16] not in emitted.everything()
+    assert planted[:16] not in emitted.everything()
     assert MARKER in emitted.span_input()
     assert MARKER in emitted.log_input()
     assert "visible-first" in emitted.span_input()
@@ -192,11 +234,11 @@ def test_a_method_masks_the_parameter_after_self() -> None:
         def connect(self, password: str) -> None:
             return None
 
-    secret = value()
+    planted = value()
     with capture() as emitted:
-        Service().connect(secret)
+        Service().connect(planted)
 
-    assert secret not in emitted.everything()
+    assert planted not in emitted.everything()
     assert MARKER in emitted.span_input()
     assert MARKER in emitted.log_input()
 
@@ -220,11 +262,11 @@ def test_a_secret_named_extra_keyword_is_masked() -> None:
     def target(**options: str) -> None:
         return None
 
-    secret = value()
+    planted = value()
     with capture() as emitted:
-        target(client_secret=secret, plain="shown")
+        target(client_secret=planted, plain="shown")
 
-    assert secret not in emitted.everything()
+    assert planted not in emitted.everything()
     assert "shown" in emitted.span_input()
 
 
@@ -233,11 +275,11 @@ def test_an_async_function_is_masked_too() -> None:
     async def target(token: str) -> None:
         return None
 
-    secret = value()
+    planted = value()
     with capture() as emitted:
-        asyncio.run(target(secret))
+        asyncio.run(target(planted))
 
-    assert secret not in emitted.everything()
+    assert planted not in emitted.everything()
     assert MARKER in emitted.span_input()
 
 
@@ -246,6 +288,53 @@ def test_no_value_stays_none() -> None:
         decorated("password")("first", None)
 
     assert MARKER not in emitted.everything()
+
+
+# ── a registered request secret keeps the by-value marker ────────────────────
+
+
+@pytest.mark.parametrize("how", ["positional", "keyword"])
+@pytest.mark.parametrize(
+    "shape", ["{}", "Bearer {}"], ids=["the value itself", "inside a header value"]
+)
+def test_a_registered_value_is_marked_by_the_registry(shape: str, how: str) -> None:
+    """``[REDACTED:bearer]`` says the by-value registry caught the value; the
+    parameter marker would say the same thing with registration broken."""
+    planted = value()
+
+    def run() -> Emitted:
+        register_request_secret(planted)
+        with capture() as emitted:
+            if how == "positional":
+                decorated("authorization")("first", shape.format(planted))
+            else:
+                decorated("authorization")("first", authorization=shape.format(planted))
+        return emitted
+
+    emitted = contextvars.copy_context().run(run)
+
+    assert planted not in emitted.everything()
+    assert BEARER in emitted.span_input()
+    assert BEARER in emitted.log_input()
+    assert MARKER not in emitted.span_input()
+    # the whole value is replaced, not only the registered part
+    assert "Bearer " not in emitted.span_input()
+
+
+def test_another_secret_named_value_keeps_the_parameter_marker() -> None:
+    registered, planted = value(), value()
+
+    def run() -> Emitted:
+        register_request_secret(registered)
+        with capture() as emitted:
+            decorated("password")("first", planted)
+        return emitted
+
+    emitted = contextvars.copy_context().run(run)
+
+    assert planted not in emitted.everything()
+    assert MARKER in emitted.span_input()
+    assert BEARER not in emitted.span_input()
 
 
 # ── pydantic secrets, whatever the parameter is called ───────────────────────
@@ -273,14 +362,14 @@ def test_a_secret_str_argument_is_masked_in_both_emissions(how: str) -> None:
     def target(first: str, material: SecretStr) -> None:
         return None
 
-    secret = SecretStr(value())
+    planted = SecretStr(value())
     with capture() as emitted:
         if how == "positional":
-            target("first", secret)
+            target("first", planted)
         else:
-            target("first", material=secret)
+            target("first", material=planted)
 
-    assert secret.get_secret_value() not in emitted.everything()
+    assert planted.get_secret_value() not in emitted.everything()
     assert MARKER in emitted.span_input()
     assert MARKER in emitted.log_input()
 
@@ -290,16 +379,16 @@ def test_a_secret_str_argument_is_masked_in_both_emissions(how: str) -> None:
 
 @pytest.mark.parametrize("how", ["positional", "keyword"])
 def test_require_user_shows_the_request_and_never_the_token(how: str) -> None:
-    secret = value()
+    planted = value()
     request = Request(
         {"type": "http", "method": "GET", "path": "/whoami", "headers": []}
     )
     with capture("audittrace.auth") as emitted:
         if how == "positional":
-            asyncio.run(require_user(request, secret))
+            asyncio.run(require_user(request, planted))
         else:
-            asyncio.run(require_user(request=request, token=secret))
+            asyncio.run(require_user(request=request, token=planted))
 
-    assert secret not in emitted.everything()
+    assert planted not in emitted.everything()
     assert MARKER in emitted.span_input()
     assert MARKER in emitted.log_input()

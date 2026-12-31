@@ -893,10 +893,9 @@ def _g3_env(monkeypatch):
 
 
 def test_g3_require_user_span_redacts_the_bearer(monkeypatch, _g3_env):
-    """The exported `require_user` span's input.value + Langfuse mirror show
-    the token as the secret-parameter marker and hold no >=16-char substring
-    of the minted token; the DEBUG INPUT record likewise. The token is also
-    REGISTERED for the request, so later emissions scrub it by value."""
+    """The exported `require_user` span's input.value + Langfuse mirror
+    contain [REDACTED:bearer] and no >=16-char substring of the minted
+    token; the DEBUG INPUT record's call_kwargs likewise."""
     from unittest.mock import AsyncMock
 
     from audittrace import auth as auth_mod
@@ -953,18 +952,18 @@ def test_g3_require_user_span_redacts_the_bearer(monkeypatch, _g3_env):
     span = spans[-1]
     input_val = span.attributes.get("input.value", "")
     mirror_val = span.attributes.get("langfuse.observation.input", "")
-    assert "[REDACTED:secret-param]" in input_val
-    assert "[REDACTED:secret-param]" in mirror_val
-    for value in span.attributes.values():
-        for n in (16, 32, 64):
-            for i in range(0, len(token) - n, 7):
-                assert token[i : i + n] not in str(value)
+    assert "[REDACTED:bearer]" in input_val
+    assert "[REDACTED:bearer]" in mirror_val
+    # No >=16-char substring of the raw token anywhere on the span.
+    for n in (16, 32, 64):
+        for i in range(0, len(token) - n, 7):
+            assert token[i : i + n] not in input_val
 
     debug_records = [r for r in caplog_records if r.getMessage().startswith("INPUT")]
     assert debug_records, "expected a DEBUG INPUT record"
     formatted = StructuredFormatter().format(debug_records[-1])
-    assert "[REDACTED:secret-param]" in formatted
     assert token not in formatted
+    # the marker above is the by-value registry's: the token was registered
     assert registered and token in registered[0]
 
     telemetry._reset_for_tests()

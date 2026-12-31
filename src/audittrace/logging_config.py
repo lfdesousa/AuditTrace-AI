@@ -72,7 +72,7 @@ from audittrace.media.redaction import (
     redact_message_list,
     redact_request_fields,
 )
-from audittrace.secret_params import SECRET_MARKER, is_secret_param
+from audittrace.secret_params import REDACTED_PARAM, is_secret_param, masked_value
 
 
 def _is_expected_client_error(exc: BaseException) -> bool:
@@ -663,8 +663,8 @@ def _render_value_inner(
     # A pydantic secret is never rendered, at any depth.
     if isinstance(value, (SecretStr, SecretBytes)):
         if budget is not None:
-            budget.charge(len(json.dumps(SECRET_MARKER, ensure_ascii=False)))
-        return SECRET_MARKER
+            budget.charge(len(json.dumps(REDACTED_PARAM, ensure_ascii=False)))
+        return REDACTED_PARAM
 
     # starlette.requests.Request — method + path only. Checked BEFORE the
     # Mapping branch below (gate REJECT round 1 BLOCKER B1, ratified
@@ -1428,7 +1428,7 @@ def log_call(
             A secret-shaped name (``secret_params``) replaces the whole value: this is
             what keeps ``require_user``'s ``token`` out of both emissions."""
             if value is not None and is_secret_param(name):
-                return SECRET_MARKER
+                return masked_value(value)
             if name == "messages" and isinstance(value, list):
                 return redact_message_list(value)
             if name == "payload" and isinstance(value, dict):
