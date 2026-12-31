@@ -97,6 +97,20 @@ async def test_the_refresh_loop_sleeps_the_interval_of_the_policy(
     assert ticks == [60, 7, 11]
 
 
+async def test_a_defect_in_the_policy_read_is_logged_and_the_catalogue_is_still_read(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def broken() -> Any:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(request_limits, "current", broken)
+    with harness(monkeypatch, DOC) as (cat, _fake, _clock):
+        with caplog.at_level("ERROR", logger=catalogue_module.__name__):
+            await cat.check()
+        assert ids_of(await cat.view()) == ["qwen"]
+    assert any(r.exc_info for r in caplog.records)
+
+
 # ──────────────────────────── the stale limit ────────────────────────────
 
 
