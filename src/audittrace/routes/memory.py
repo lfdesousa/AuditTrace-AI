@@ -593,10 +593,7 @@ async def _write_layer_private(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        logger.error("Memory-layer write failed (layer=%s): %s", layer.value, exc)
-        raise HTTPException(
-            status_code=502, detail="Memory-layer write failed"
-        ) from exc
+        raise backend_failure(exc, WRITE_FAILED) from exc
 
 
 @router.post("/upload")

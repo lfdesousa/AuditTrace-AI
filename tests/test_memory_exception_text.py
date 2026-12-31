@@ -7,6 +7,9 @@ value. Each test pins the exact status and the exact fixed sentence, checks
 that neither the bound value nor the SQL is anywhere in the body, and checks
 that the server log holds the exception with its stack.
 
+The per-document outcomes of ``/memory/index?details=true`` answer the closed
+failure code in ``error``, never the exception's text.
+
 Falsifiability: put ``str(exc)`` / ``{exc}`` back at a site and that site's
 case goes red (the sentence differs and the marker is in the body); drop
 ``exc_info=exc`` and the log assertion goes red.
@@ -18,8 +21,9 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -31,6 +35,7 @@ from audittrace import dependencies
 from audittrace.routes import memory_fold_tail, memory_promote, memory_write_audit
 from tests.memory_truncation_support_a1 import caller
 from tests.test_memory_promote_route import _promote, _upload_session_doc
+from tests.test_memory_routes import _mock_minio_object
 
 MARKER = f"bound-value-{uuid.uuid4().hex}"
 SQL_TABLE = "no_such_audit_table"
@@ -41,7 +46,10 @@ UNAUDITED = "memory audit-write failed — mutation not confirmed audited"
 PROMOTE_UNAUDITED = "memory audit-write failed — promote not confirmed audited"
 NOTHING_REMOVED = "memory audit-write failed — nothing was removed"
 
-LOGGERS = ("audittrace.routes.memory_backend_errors",)
+PDF_LOGGER = "audittrace.routes.memory_pdf.pipeline"
+LOGGERS = ("audittrace.routes.memory_backend_errors", PDF_LOGGER)
+#: The closed code of a PDF failure that no narrower class matches.
+PDF_CODE = "pdf_corrupted_structure"
 
 
 def database_error() -> SQLAlchemyError:
@@ -216,6 +224,124 @@ class TestPromoteStoreFailure:
                 payload={"filename": "p-sem.txt", "target_layer": "semantic"},
             )
         assert_refused(response, 502, WRITE_FAILED, logged, error)
+
+
+# ── 502: the plain upload of a text file ─────────────────────────────────────
+
+
+class TestUploadStoreFailure:
+    def test_upload(self, client: TestClient, logged: _Records) -> None:
+        error = store_error()
+        with (
+            patch(
+                "audittrace.routes.memory._get_minio_client", return_value=MagicMock()
+            ),
+            patch.object(service("episodic"), "write", raised(error)),
+        ):
+            response = client.post(
+                "/memory/upload",
+                params={"layer": "episodic"},
+                files={"file": ("ADR-up.md", b"c", "text/markdown")},
+            )
+        assert_refused(response, 502, WRITE_FAILED, logged, error)
+
+
+# ── 200: the per-document outcomes of /memory/index?details=true ─────────────
+
+
+@contextmanager
+def one_pdf(upsert: AsyncMock) -> Iterator[None]:
+    """The index route's stores, holding one one-page PDF."""
+    stored = MagicMock()
+    stored.list_objects.side_effect = lambda bucket, prefix="", **_kw: (
+        [_mock_minio_object("episodic/papers/a.pdf")] if prefix == "episodic/" else []
+    )
+    body = stored.get_object.return_value
+    body.__enter__.return_value = body
+    body.read.return_value = b"%PDF-1.4 stub"
+    collection = AsyncMock()
+    collection.upsert = upsert
+    chroma = MagicMock()
+    chroma.get_or_create_collection = AsyncMock(return_value=collection)
+    page = MagicMock()
+    page.get_text.return_value = "Body text."
+    page.rect = MagicMock(x0=0.0, y0=0.0, x1=612.0, y1=792.0)
+    page.widgets.return_value = []
+    page.get_images.return_value = []
+    document = MagicMock()
+    document.__enter__.return_value = document
+    document.__iter__.side_effect = lambda: iter([page])
+    document.page_count = 1
+    document.xref_length.return_value = 10
+    document.is_encrypted = False
+    document.needs_pass = False
+    document.embfile_count.return_value = 0
+    reader = MagicMock()
+    reader.open.return_value = document
+    manifest = MagicMock()
+    manifest.get = AsyncMock(return_value=None)
+    manifest.upsert_pdf_metadata = AsyncMock()
+    with (
+        patch("audittrace.routes.memory._get_minio_client", return_value=stored),
+        patch("audittrace.routes.memory.get_chromadb", return_value=chroma),
+        patch(
+            "audittrace.routes.memory.get_memory_manifest_service",
+            return_value=manifest,
+        ),
+        patch.dict("sys.modules", {"pymupdf": reader}),
+        # no embedding server in a unit test: the upsert is what fails
+        patch(
+            "audittrace.routes.memory.embed_via_nomic",
+            AsyncMock(return_value=[[0.0]]),
+        ),
+    ):
+        yield
+
+
+def assert_outcome_has_no_text(
+    response: Any, logged: _Records, error: BaseException
+) -> None:
+    assert response.status_code == 200, response.text
+    [document] = response.json()["documents"]
+    assert document["ok"] is False
+    assert document["error"] == PDF_CODE
+    assert document["extraction_warnings"] == [{"code": PDF_CODE, "page": None}]
+    for leak in (MARKER, SQL_TABLE, "INSERT", "sqlite", "sqlalchemy"):
+        assert leak not in response.text
+    hits = [r for r in logged.records if r.exc_info and r.exc_info[1] is error]
+    assert [r.name for r in hits] == [PDF_LOGGER]
+    assert hits[0].exc_info is not None and hits[0].exc_info[2] is not None
+
+
+class TestIndexDetailsOutcome:
+    def test_bulk_store_failure(self, client: TestClient, logged: _Records) -> None:
+        error = database_error()
+        with one_pdf(raised(error)):
+            response = client.post(
+                "/memory/index",
+                params={"collections": "ai_research_papers", "details": "true"},
+            )
+        assert_outcome_has_no_text(response, logged, error)
+
+    def test_single_file_dry_run(self, client: TestClient, logged: _Records) -> None:
+        error = database_error()
+        with (
+            one_pdf(AsyncMock()),
+            patch(
+                "audittrace.routes.memory._chunk_text",
+                side_effect=error,
+            ),
+        ):
+            response = client.post(
+                "/memory/index",
+                params={
+                    "collections": "ai_research_papers",
+                    "file": "episodic/papers/a.pdf",
+                    "details": "true",
+                    "dry_run": "true",
+                },
+            )
+        assert_outcome_has_no_text(response, logged, error)
 
 
 # ── 500: the audit row cannot be written ─────────────────────────────────────
