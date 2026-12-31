@@ -40,10 +40,12 @@ from decimal import Decimal
 from enum import Enum
 from functools import wraps
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 from uuid import UUID
 
 from opentelemetry import metrics, trace
+from pydantic import SecretBytes, SecretStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from audittrace import telemetry
@@ -70,6 +72,7 @@ from audittrace.media.redaction import (
     redact_message_list,
     redact_request_fields,
 )
+from audittrace.secret_params import SECRET_MARKER, is_secret_param
 
 
 def _is_expected_client_error(exc: BaseException) -> bool:
@@ -656,6 +659,12 @@ def _render_value_inner(
             return projection
     except Exception:  # pragma: no cover - defensive
         pass
+
+    # A pydantic secret is never rendered, at any depth.
+    if isinstance(value, (SecretStr, SecretBytes)):
+        if budget is not None:
+            budget.charge(len(json.dumps(SECRET_MARKER, ensure_ascii=False)))
+        return SECRET_MARKER
 
     # starlette.requests.Request — method + path only. Checked BEFORE the
     # Mapping branch below (gate REJECT round 1 BLOCKER B1, ratified
@@ -1396,28 +1405,46 @@ def log_call(
         log = logger or logging.getLogger(func.__module__)
         is_async = asyncio.iscoroutinefunction(func)
         try:
-            _param_names = list(inspect.signature(func).parameters)
+            _parameters = inspect.signature(func).parameters
         except (TypeError, ValueError):  # pragma: no cover - no signature
-            _param_names = []
+            _parameters = MappingProxyType({})
+        _param_names = list(_parameters)
+        # Where ``*args`` starts: every positional from there on has its name.
+        _var_positional = next(
+            (
+                i
+                for i, p in enumerate(_parameters.values())
+                if p.kind is inspect.Parameter.VAR_POSITIONAL
+            ),
+            None,
+        )
         _returns_messages = "messages" in _param_names
 
         def _safe_value(name: str, value: Any) -> Any:
             """#474: a ``messages`` parameter, or a request-body parameter named ``payload``,
             is redacted for telemetry by name (a positional argument has no key the
             renderer could see): non-object messages replaced, message keys outside the
-            OpenAI schema and request fields outside it become markers."""
+            OpenAI schema and request fields outside it become markers.
+            A secret-shaped name (``secret_params``) replaces the whole value."""
+            if value is not None and is_secret_param(name):
+                return SECRET_MARKER
             if name == "messages" and isinstance(value, list):
                 return redact_message_list(value)
             if name == "payload" and isinstance(value, dict):
                 return redact_request_fields(value)
             return value
 
+        def _positional_name(index: int) -> str:
+            """The parameter a positional argument lands in ("" when none)."""
+            if _var_positional is not None and index >= _var_positional:
+                return _param_names[_var_positional]
+            return _param_names[index] if index < len(_param_names) else ""
+
         def _safe_args(
             args: tuple[Any, ...], kwargs: dict[str, Any]
         ) -> tuple[tuple[Any, ...], dict[str, Any]]:
             safe_args = tuple(
-                _safe_value(_param_names[i], a) if i < len(_param_names) else a
-                for i, a in enumerate(args)
+                _safe_value(_positional_name(i), a) for i, a in enumerate(args)
             )
             return safe_args, {k: _safe_value(k, v) for k, v in kwargs.items()}
 

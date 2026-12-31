@@ -692,7 +692,8 @@ def _detect_agent_from_user_agent(ua: str) -> str:
     return "opencode"  # default to the daily driver
 
 
-@log_call(logger=logger)
+# No input logging: ``token`` is the raw bearer token.
+@log_call(logger=logger, include_input=False)
 async def require_user(
     request: Request,
     token: str | None = Depends(oauth2_scheme),
